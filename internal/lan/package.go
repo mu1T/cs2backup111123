@@ -424,6 +424,42 @@ func isZipSlip(entryName string) bool {
 	return false
 }
 
+// ReadPackageMetadata reads only metadata.json from a LAN Package ZIP without hashing payload files.
+func ReadPackageMetadata(zipPath string) (*PackageMetadata, error) {
+	r, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open zip file: %w", err)
+	}
+	defer r.Close()
+
+	var metadataFile *zip.File
+	for _, f := range r.File {
+		if isZipSlip(f.Name) {
+			return nil, fmt.Errorf("zip-slip path traversal attempt detected in entry: %s", f.Name)
+		}
+		if strings.HasSuffix(filepath.ToSlash(f.Name), "metadata.json") {
+			metadataFile = f
+		}
+	}
+
+	if metadataFile == nil {
+		return nil, fmt.Errorf("missing metadata.json in LAN Package")
+	}
+
+	metaRc, err := metadataFile.Open()
+	if err != nil {
+		return nil, fmt.Errorf("failed to read metadata.json: %w", err)
+	}
+	defer metaRc.Close()
+
+	var metadata PackageMetadata
+	if err := json.NewDecoder(metaRc).Decode(&metadata); err != nil {
+		return nil, fmt.Errorf("failed to decode metadata.json: %w", err)
+	}
+
+	return &metadata, nil
+}
+
 // ValidatePackage inspects a LAN Package ZIP for Zip-Slip vulnerabilities and verifies all file checksums.
 func ValidatePackage(zipPath string) (*PackageValidationResult, error) {
 	r, err := zip.OpenReader(zipPath)

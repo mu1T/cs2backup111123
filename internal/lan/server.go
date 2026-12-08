@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/md5"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -91,6 +93,7 @@ type Server struct {
 	sessions       map[string]time.Time
 	failedAttempts map[string][]time.Time
 	activeConns    atomic.Int64
+	randReader     io.Reader
 }
 
 // NewServer creates a new Server instance with default settings.
@@ -109,16 +112,22 @@ func NewServer() *Server {
 		sessions:       make(map[string]time.Time),
 		failedAttempts: make(map[string][]time.Time),
 	}
-	s.pin = s.generateRandomPIN()
+	if pin, err := s.generatePIN(); err == nil {
+		s.pin = pin
+	}
 	return s
 }
 
-func (s *Server) generateRandomPIN() string {
-	n, err := rand.Int(rand.Reader, big.NewInt(1000000))
-	if err != nil {
-		return "123456"
+func (s *Server) generatePIN() (string, error) {
+	reader := s.randReader
+	if reader == nil {
+		reader = rand.Reader
 	}
-	return fmt.Sprintf("%06d", n.Int64())
+	n, err := rand.Int(reader, big.NewInt(1000000))
+	if err != nil {
+		return "", fmt.Errorf("failed to generate random PIN: %w", err)
+	}
+	return fmt.Sprintf("%06d", n.Int64()), nil
 }
 
 // SetPort configures the listening port (0 for dynamic).
@@ -249,13 +258,17 @@ func (s *Server) GetPIN() string {
 }
 
 // RegeneratePIN generates a new 6-digit random PIN and invalidates previous sessions.
-func (s *Server) RegeneratePIN() string {
+func (s *Server) RegeneratePIN() (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.pin = s.generateRandomPIN()
+	pin, err := s.generatePIN()
+	if err != nil {
+		return "", err
+	}
+	s.pin = pin
 	s.sessions = make(map[string]time.Time)
 	s.failedAttempts = make(map[string][]time.Time)
-	return s.pin
+	return s.pin, nil
 }
 
 // AddZIPBackup adds a ZIP package to shared packages.
@@ -343,13 +356,18 @@ func (s *Server) GetStatus() *LANServerStatus {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	primaryIP := GetLocalIP()
 	primaryURL := ""
 	var allURLs []string
 	if s.running && s.port > 0 {
-		primaryURL = fmt.Sprintf("http://%s:%d", primaryIP, s.port)
-		for _, ip := range GetLocalIPs() {
-			allURLs = append(allURLs, fmt.Sprintf("http://%s:%d", ip, s.port))
+		if s.bindAddress != "" {
+			primaryURL = "http://" + net.JoinHostPort(s.bindAddress, strconv.Itoa(s.port))
+			allURLs = []string{primaryURL}
+		} else {
+			primaryIP := GetLocalIP()
+			primaryURL = fmt.Sprintf("http://%s:%d", primaryIP, s.port)
+			for _, ip := range GetLocalIPs() {
+				allURLs = append(allURLs, fmt.Sprintf("http://%s:%d", ip, s.port))
+			}
 		}
 	}
 
@@ -460,10 +478,6 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 }
 
 func clientIP(r *http.Request) string {
-	if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
-		parts := strings.Split(fwd, ",")
-		return strings.TrimSpace(parts[0])
-	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
@@ -689,7 +703,8 @@ func (s *Server) handleAuth(w http.ResponseWriter, r *http.Request) {
 	pinEnabled := s.pinEnabled
 	s.mu.RUnlock()
 
-	if !pinEnabled || req.PIN == currentPIN {
+	pinMatches := currentPIN != "" && subtle.ConstantTimeCompare([]byte(req.PIN), []byte(currentPIN)) == 1
+	if !pinEnabled || pinMatches {
 		token := s.createSession()
 		http.SetCookie(w, &http.Cookie{
 			Name:     "lan_token",
@@ -754,13 +769,13 @@ func (s *Server) handleBackups(w http.ResponseWriter, r *http.Request) {
 			ContainsCfg: true,
 		}
 
-		if val, err := ValidatePackage(zp); err == nil {
-			item.BackupName = val.Metadata.Name
-			item.ContainsCfg = val.Metadata.ContainsCfg
-			item.ContainsUserdata = val.Metadata.ContainsUserdata
-			item.AccountID = val.Metadata.AccountID
-			if val.Metadata.Created != "" {
-				item.CreatedAt = val.Metadata.Created
+		if meta, err := ReadPackageMetadata(zp); err == nil {
+			item.BackupName = meta.Name
+			item.ContainsCfg = meta.ContainsCfg
+			item.ContainsUserdata = meta.ContainsUserdata
+			item.AccountID = meta.AccountID
+			if meta.Created != "" {
+				item.CreatedAt = meta.Created
 			}
 		}
 
