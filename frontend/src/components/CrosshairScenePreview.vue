@@ -13,11 +13,11 @@ import { CROSSHAIR_ROUND_STYLES, type Crosshair, type SceneMap } from '../types'
 import { buildGeometry, rgbaString, computeScale, scaleSize, type Shape } from '../utils/crosshairGeometry'
 import SvgIcon from './SvgIcon.vue'
 
-import dust2Img from '../assets/maps/game-reference-dust2.png'
-import ancientImg from '../assets/maps/game-reference-ancient.png'
-import nukeImg from '../assets/maps/game-reference-nuke.png'
-import mirageImg from '../assets/maps/game-reference-mirage.png'
-import infernoImg from '../assets/maps/game-reference-inferno.png'
+import dust2Img from '../assets/maps/game-reference-dust2.webp'
+import ancientImg from '../assets/maps/game-reference-ancient.webp'
+import nukeImg from '../assets/maps/game-reference-nuke.webp'
+import mirageImg from '../assets/maps/game-reference-mirage.webp'
+import infernoImg from '../assets/maps/game-reference-inferno.webp'
 
 /**
  * 每张参考图里的有效区域。
