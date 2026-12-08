@@ -315,6 +315,21 @@ func (a *App) CompareSnapshot(accountID, snapshotID string) ([]backup.FileDiffIt
 	return a.appService.CompareSnapshot(accountID, snapshotID)
 }
 
+// UpdateSnapshotNote updates the note of an existing snapshot
+func (a *App) UpdateSnapshotNote(accountID, snapshotID, note string) (*backup.SnapshotInfo, error) {
+	return a.appService.UpdateSnapshotNote(accountID, snapshotID, note)
+}
+
+// ToggleSnapshotPin toggles whether a snapshot is pinned
+func (a *App) ToggleSnapshotPin(accountID, snapshotID string) (*backup.SnapshotInfo, error) {
+	return a.appService.ToggleSnapshotPin(accountID, snapshotID)
+}
+
+// CompareSnapshots compares two snapshots belonging to the same account
+func (a *App) CompareSnapshots(accountID, baseSnapshotID, targetSnapshotID string) ([]backup.FileDiffItem, error) {
+	return a.appService.CompareSnapshots(accountID, baseSnapshotID, targetSnapshotID)
+}
+
 // GetTextDiff compares two strings line-by-line
 func (a *App) GetTextDiff(textA, textB string) (*backup.DiffResult, error) {
 	return a.appService.GetTextDiff(textA, textB)

@@ -67,6 +67,9 @@ export interface AppBindings {
   RestoreSnapshot: (accountID: string, snapshotID: string) => Promise<void>
   DeleteSnapshot: (accountID: string, snapshotID: string) => Promise<void>
   CompareSnapshot: (accountID: string, snapshotID: string) => Promise<FileDiffItem[]>
+  UpdateSnapshotNote: (accountID: string, snapshotID: string, note: string) => Promise<SnapshotInfo>
+  ToggleSnapshotPin: (accountID: string, snapshotID: string) => Promise<SnapshotInfo>
+  CompareSnapshots: (accountID: string, baseSnapshotID: string, targetSnapshotID: string) => Promise<FileDiffItem[]>
   GetTextDiff: (textA: string, textB: string) => Promise<DiffResult>
   IsSteamRunning: () => Promise<boolean>
   IsCS2Running: () => Promise<boolean>

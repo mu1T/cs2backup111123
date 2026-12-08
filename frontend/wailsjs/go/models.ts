@@ -162,6 +162,7 @@ export namespace backup {
 	    account_id: string;
 	    created_at: string;
 	    note: string;
+	    pinned: boolean;
 	    total_files: number;
 	    total_bytes: number;
 	    file_hashes: Record<string, string>;
@@ -176,6 +177,7 @@ export namespace backup {
 	        this.account_id = source["account_id"];
 	        this.created_at = source["created_at"];
 	        this.note = source["note"];
+	        this.pinned = source["pinned"];
 	        this.total_files = source["total_files"];
 	        this.total_bytes = source["total_bytes"];
 	        this.file_hashes = source["file_hashes"];

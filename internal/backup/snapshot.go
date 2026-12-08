@@ -23,6 +23,7 @@ type SnapshotInfo struct {
 	AccountID  string            `json:"account_id"`
 	CreatedAt  string            `json:"created_at"`
 	Note       string            `json:"note"`
+	Pinned     bool              `json:"pinned"`
 	TotalFiles int               `json:"total_files"`
 	TotalBytes int64             `json:"total_bytes"`
 	FileHashes map[string]string `json:"file_hashes"` // relPath -> sha256
@@ -511,6 +512,68 @@ func DeleteSnapshot(backupPath, accountID, snapshotID string) error {
 	// Remove from manifest
 	m.Snapshots = append(m.Snapshots[:foundIdx], m.Snapshots[foundIdx+1:]...)
 	return saveManifest(backupPath, accountID, m)
+}
+
+// UpdateSnapshotNote updates the note of an existing snapshot and persists the manifest atomically.
+func UpdateSnapshotNote(backupPath, accountID, snapshotID, note string) (*SnapshotInfo, error) {
+	if backupPath == "" || accountID == "" || snapshotID == "" {
+		return nil, errors.New("backup path, account ID, and snapshot ID cannot be empty")
+	}
+
+	m, err := loadManifest(backupPath, accountID)
+	if err != nil {
+		return nil, err
+	}
+
+	foundIdx := -1
+	for idx, snap := range m.Snapshots {
+		if snap.ID == snapshotID {
+			foundIdx = idx
+			break
+		}
+	}
+	if foundIdx == -1 {
+		return nil, fmt.Errorf("快照 %s 不存在", snapshotID)
+	}
+
+	m.Snapshots[foundIdx].Note = strings.TrimSpace(note)
+	if err := saveManifest(backupPath, accountID, m); err != nil {
+		return nil, err
+	}
+
+	updated := m.Snapshots[foundIdx]
+	return &updated, nil
+}
+
+// ToggleSnapshotPin toggles the Pinned flag of an existing snapshot and persists the manifest atomically.
+func ToggleSnapshotPin(backupPath, accountID, snapshotID string) (*SnapshotInfo, error) {
+	if backupPath == "" || accountID == "" || snapshotID == "" {
+		return nil, errors.New("backup path, account ID, and snapshot ID cannot be empty")
+	}
+
+	m, err := loadManifest(backupPath, accountID)
+	if err != nil {
+		return nil, err
+	}
+
+	foundIdx := -1
+	for idx, snap := range m.Snapshots {
+		if snap.ID == snapshotID {
+			foundIdx = idx
+			break
+		}
+	}
+	if foundIdx == -1 {
+		return nil, fmt.Errorf("快照 %s 不存在", snapshotID)
+	}
+
+	m.Snapshots[foundIdx].Pinned = !m.Snapshots[foundIdx].Pinned
+	if err := saveManifest(backupPath, accountID, m); err != nil {
+		return nil, err
+	}
+
+	updated := m.Snapshots[foundIdx]
+	return &updated, nil
 }
 
 // RestoreVersion 把一个账号还原到指定的历史版本。

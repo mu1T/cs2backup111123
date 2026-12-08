@@ -285,3 +285,74 @@ func TestCompareSnapshotWithLive_BinaryAndOversizedGuardrails(t *testing.T) {
 		t.Errorf("expected oversized skip notice for huge.log, got %+v", hugeItem.Diff)
 	}
 }
+
+func TestCompareSnapshots(t *testing.T) {
+	tmp := testutil.TempDir(t)
+	steamPath := filepath.Join(tmp, "Steam")
+	backupPath := filepath.Join(tmp, "Backup")
+	accountID := "44446"
+
+	setupTestSteamUserdata(t, steamPath, accountID)
+	cfgDir := filepath.Join(steamPath, "userdata", accountID, "730", "local", "cfg")
+	if err := os.WriteFile(filepath.Join(cfgDir, "removed.cfg"), []byte("echo old\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	snapA, err := CreateSnapshot(steamPath, backupPath, accountID, "快照 A")
+	if err != nil {
+		t.Fatalf("snapA failed: %v", err)
+	}
+
+	// Modify video, remove removed.cfg, add convars + binary file
+	if err := os.WriteFile(filepath.Join(cfgDir, "cs2_video.txt"), []byte(`"VideoConfig" { "setting.csm_quality_level" "1" }`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(cfgDir, "removed.cfg")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfgDir, "cs2_user_convars.vcfg"), []byte(`"convars" { "volume" "0.6" }`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfgDir, "blob.bin"), []byte{0x00, 0x01, 0x02}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	snapB, err := CreateSnapshot(steamPath, backupPath, accountID, "快照 B")
+	if err != nil {
+		t.Fatalf("snapB failed: %v", err)
+	}
+
+	items, err := CompareSnapshots(backupPath, accountID, snapA.ID, snapB.ID)
+	if err != nil {
+		t.Fatalf("CompareSnapshots failed: %v", err)
+	}
+	if items == nil {
+		t.Fatal("expected non-nil slice")
+	}
+
+	byPath := make(map[string]FileDiffItem, len(items))
+	for _, it := range items {
+		byPath[it.RelPath] = it
+	}
+
+	if byPath["local/cfg/cs2_video.txt"].Status != "modified" {
+		t.Errorf("expected cs2_video.txt modified, got %q", byPath["local/cfg/cs2_video.txt"].Status)
+	}
+	if byPath["local/cfg/cs2_user_keys.vcfg"].Status != "identical" {
+		t.Errorf("expected cs2_user_keys.vcfg identical, got %q", byPath["local/cfg/cs2_user_keys.vcfg"].Status)
+	}
+	if byPath["local/cfg/removed.cfg"].Status != "deleted" {
+		t.Errorf("expected removed.cfg deleted, got %q", byPath["local/cfg/removed.cfg"].Status)
+	}
+	if byPath["local/cfg/cs2_user_convars.vcfg"].Status != "added" {
+		t.Errorf("expected cs2_user_convars.vcfg added, got %q", byPath["local/cfg/cs2_user_convars.vcfg"].Status)
+	}
+	blobItem := byPath["local/cfg/blob.bin"]
+	if blobItem.Status != "added" || blobItem.Diff == nil || len(blobItem.Diff.Lines) != 1 || !strings.Contains(blobItem.Diff.Lines[0].Content, "二进制") {
+		t.Errorf("expected binary guardrail for blob.bin, got %+v", blobItem)
+	}
+
+	if _, err := CompareSnapshots(backupPath, accountID, snapA.ID, "nonexistent"); err == nil {
+		t.Error("expected error when target snapshot does not exist")
+	}
+}

@@ -14,17 +14,35 @@ const DefaultRetentionLimit = 10
 // versions 必须按「新 → 旧」排好（manifest 就是这么存的，新版本插在头部）。
 // 返回的 kept 与 dropped 都保持输入顺序。
 //
+// 置顶豁免（额外保留语义）：所有 Pinned == true 的快照永久保留且不占用常规 keep 名额；
+// 其余未置顶快照按新 → 旧保留前 keep 份。
+//
 // keep <= 0 视为「不清理」，全部保留。这是个有意的选择：上限被误设成 0 时，
 // 删光所有历史是灾难性的，而「什么都不删」最多只是占点磁盘。要清空历史应该
 // 走显式的删除操作，不该是设错一个数字的副作用。
-//
-// 这个函数不碰磁盘、不看时间戳格式——只按位置切。所以它的测试是毫秒级的，
-// 而它恰好是整个保留逻辑里唯一有分支的地方。
 func SelectVersionsToKeep(versions []SnapshotInfo, keep int) (kept, dropped []SnapshotInfo) {
-	if keep <= 0 || len(versions) <= keep {
+	if keep <= 0 || len(versions) == 0 {
 		return versions, nil
 	}
-	return versions[:keep], versions[keep:]
+
+	kept = make([]SnapshotInfo, 0, len(versions))
+	unpinnedKept := 0
+	for _, v := range versions {
+		if v.Pinned {
+			kept = append(kept, v)
+			continue
+		}
+		if unpinnedKept < keep {
+			kept = append(kept, v)
+			unpinnedKept++
+		} else {
+			dropped = append(dropped, v)
+		}
+	}
+	if len(dropped) == 0 {
+		return versions, nil
+	}
+	return kept, dropped
 }
 
 // VersionIDs 抽出 ID 列表，用于日志与提示文案。

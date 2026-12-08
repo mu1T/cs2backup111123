@@ -26,6 +26,8 @@ export function ClearLogs():Promise<void>;
 
 export function CompareSnapshot(arg1:string,arg2:string):Promise<Array<backup.FileDiffItem>>;
 
+export function CompareSnapshots(arg1:string,arg2:string,arg3:string):Promise<Array<backup.FileDiffItem>>;
+
 export function ConnectRemoteDevice(arg1:string,arg2:number,arg3:string):Promise<Array<lan.RemoteBackupItem>>;
 
 export function CreateConfigFile(arg1:string,arg2:string):Promise<string>;
@@ -223,3 +225,7 @@ export function StopLANServer():Promise<void>;
 export function SwitchSteamAccount(arg1:string):Promise<void>;
 
 export function ToggleLANPin(arg1:boolean):Promise<void>;
+
+export function ToggleSnapshotPin(arg1:string,arg2:string):Promise<backup.SnapshotInfo>;
+
+export function UpdateSnapshotNote(arg1:string,arg2:string,arg3:string):Promise<backup.SnapshotInfo>;

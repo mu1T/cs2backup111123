@@ -34,6 +34,7 @@ export interface SnapshotInfo {
   account_id: string
   created_at: string
   note: string
+  pinned?: boolean
   total_files: number
   total_bytes: number
   file_hashes: Record<string, string>

@@ -8,8 +8,11 @@ const props = defineProps<{
   visible: boolean
   accountId: string
   snapshotId: string
+  targetSnapshotId?: string
   diffItems: FileDiffItem[]
 }>()
+
+const isPairMode = computed(() => Boolean(props.targetSnapshotId))
 
 const emit = defineEmits<{
   (e: 'close'): void
@@ -109,11 +112,19 @@ const getStatusBadge = (status: string) => {
         <div class="header-left">
           <div class="modal-tag">配置文件对比</div>
           <h3 id="diff-modal-title" class="modal-title">
-            配置对比:
-            <span class="highlight-id">{{ snapshotId }}</span>
-            <span class="text-muted font-normal"> (备份)</span>
-            <span class="compare-arrow"> ⇄ </span>
-            <span class="highlight-live">本地配置</span>
+            <template v-if="isPairMode">
+              快照对比:
+              <span class="highlight-id">{{ snapshotId }}</span>
+              <span class="compare-arrow"> vs </span>
+              <span class="highlight-live">{{ targetSnapshotId }}</span>
+            </template>
+            <template v-else>
+              配置对比:
+              <span class="highlight-id">{{ snapshotId }}</span>
+              <span class="text-muted font-normal"> (备份)</span>
+              <span class="compare-arrow"> ⇄ </span>
+              <span class="highlight-live">本地配置</span>
+            </template>
             <span class="account-tag">账号: {{ accountId }}</span>
           </h3>
         </div>
@@ -209,7 +220,7 @@ const getStatusBadge = (status: string) => {
             <SvgIcon name="check" :size="32" :stroke-width="2.5" />
           </div>
           <h4>两端配置内容完全相同</h4>
-          <p>当前本地配置文件与备份内容完全一致，没有差异。</p>
+          <p>{{ isPairMode ? '两份快照的此配置文件内容完全一致，没有差异。' : '当前本地配置文件与备份内容完全一致，没有差异。' }}</p>
           <button
             class="btn btn-secondary btn-sm"
             style="margin-top: 10px;"
@@ -228,12 +239,12 @@ const getStatusBadge = (status: string) => {
         >
           <div class="sbs-header-row">
             <div class="sbs-col-header left">
-              <span>历史备份 ({{ snapshotId }})</span>
+              <span>{{ isPairMode ? `基准快照 (${snapshotId})` : `历史备份 (${snapshotId})` }}</span>
             </div>
             <div class="sbs-col-header right">
-              <span>本地当前配置 (Steam 目录)</span>
+              <span>{{ isPairMode ? `目标快照 (${targetSnapshotId})` : '本地当前配置 (Steam 目录)' }}</span>
               <button
-                v-if="currentFile"
+                v-if="currentFile && !isPairMode"
                 class="btn-edit-header"
                 title="在内置编辑器中修改此本地文件"
                 @click="handleOpenEditor"

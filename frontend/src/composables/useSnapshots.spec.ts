@@ -7,6 +7,9 @@ const h = vi.hoisted(() => ({
   restoreVersion: vi.fn(),
   deleteSnapshot: vi.fn(),
   compareSnapshot: vi.fn(),
+  updateSnapshotNote: vi.fn(),
+  toggleSnapshotPin: vi.fn(),
+  compareSnapshots: vi.fn(),
 }))
 
 vi.mock('../utils/wails', () => h)
@@ -215,6 +218,88 @@ describe('useSnapshots', () => {
       expect(api.diffVisible.value).toBe(false)
       expect(showMessage).toHaveBeenCalledWith('比对失败: snapshot gone', true)
       expect(api.diffLoading.value).toBe(false)
+    })
+  })
+
+  describe('修改备注与置顶切换', () => {
+    it('updateNote 会 trim 备注、原地更新列表并提示成功', async () => {
+      h.getSnapshots.mockResolvedValue([SNAP])
+      h.updateSnapshotNote.mockResolvedValue({ ...SNAP, note: '新备注' })
+      const { api, showMessage } = setup()
+      await api.load('123')
+
+      const ok = await api.updateNote('123', 'snap_1', '  新备注  ')
+
+      expect(ok).toBe(true)
+      expect(h.updateSnapshotNote).toHaveBeenCalledWith('123', 'snap_1', '新备注')
+      expect(api.list.value[0].note).toBe('新备注')
+      expect(showMessage).toHaveBeenCalledWith('快照 [snap_1] 备注已更新')
+    })
+
+    it('updateNote 失败时返回 false 并报错', async () => {
+      h.updateSnapshotNote.mockRejectedValue(new Error('write failed'))
+      const { api, showMessage } = setup()
+
+      const ok = await api.updateNote('123', 'snap_1', '备注')
+
+      expect(ok).toBe(false)
+      expect(showMessage).toHaveBeenCalledWith('修改快照备注失败: write failed', true)
+    })
+
+    it('togglePin 会更新 pinned 状态并按状态提示', async () => {
+      h.getSnapshots.mockResolvedValue([SNAP])
+      h.toggleSnapshotPin.mockResolvedValueOnce({ ...SNAP, pinned: true })
+      h.toggleSnapshotPin.mockResolvedValueOnce({ ...SNAP, pinned: false })
+      const { api, showMessage } = setup()
+      await api.load('123')
+
+      await api.togglePin('123', SNAP)
+      expect(api.list.value[0].pinned).toBe(true)
+      expect(showMessage).toHaveBeenLastCalledWith('已将快照 [snap_1] 设为置顶快照（豁免自动清理）')
+
+      await api.togglePin('123', api.list.value[0])
+      expect(api.list.value[0].pinned).toBe(false)
+      expect(showMessage).toHaveBeenLastCalledWith('已取消快照 [snap_1] 的置顶状态')
+    })
+  })
+
+  describe('任意两快照对比', () => {
+    it('comparePair 成功后以双快照模式打开 DiffModal', async () => {
+      h.compareSnapshots.mockResolvedValue([
+        { status: 'identical', rel_path: 'a' },
+        { status: 'modified', rel_path: 'b' },
+      ])
+      const { api, logAction } = setup()
+
+      await api.comparePair('123', 'snap_1', 'snap_2')
+
+      expect(h.compareSnapshots).toHaveBeenCalledWith('123', 'snap_1', 'snap_2')
+      expect(api.diffVisible.value).toBe(true)
+      expect(api.diffSnapshotId.value).toBe('snap_1')
+      expect(api.diffTargetSnapshotId.value).toBe('snap_2')
+      expect(api.diffItems.value).toHaveLength(2)
+      expect(logAction).toHaveBeenLastCalledWith('双快照比对完成 [snap_1 vs snap_2]，发现 1 处配置文件变动')
+    })
+
+    it('openDiff 会清空 diffTargetSnapshotId 以切回本地对比模式', async () => {
+      h.compareSnapshots.mockResolvedValue([])
+      h.compareSnapshot.mockResolvedValue([])
+      const { api } = setup()
+
+      await api.comparePair('123', 'snap_1', 'snap_2')
+      expect(api.diffTargetSnapshotId.value).toBe('snap_2')
+
+      await api.openDiff('123', SNAP)
+      expect(api.diffTargetSnapshotId.value).toBe('')
+    })
+
+    it('同一快照对比时提示错误且不调后端', async () => {
+      const { api, showMessage } = setup()
+
+      await api.comparePair('123', 'snap_1', 'snap_1')
+
+      expect(h.compareSnapshots).not.toHaveBeenCalled()
+      expect(showMessage).toHaveBeenCalledWith('请选择两份不同的快照进行对比', true)
     })
   })
 })

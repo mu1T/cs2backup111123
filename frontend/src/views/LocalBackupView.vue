@@ -354,15 +354,30 @@ const {
   modalVisible: snapshotsModalVisible,
   diffVisible: diffModalVisible,
   diffSnapshotId: diffModalSnapshotId,
+  diffTargetSnapshotId: diffModalTargetSnapshotId,
   diffItems,
   diffLoading,
+  compareBaseId,
   load: loadSnapshots,
-  close: closeSnapshotsModal,
+  close: closeSnapshotsModalRaw,
   closeDiff: closeDiffModal,
 } = snaps
 
+const editingSnapId = ref('')
+const editingSnapNote = ref('')
+
+const closeSnapshotsModal = () => {
+  editingSnapId.value = ''
+  editingSnapNote.value = ''
+  closeSnapshotsModalRaw()
+}
+
 /** 打开快照面板。 */
-const openSnapshotsModal = () => snaps.open(selectedAccountId.value)
+const openSnapshotsModal = () => {
+  editingSnapId.value = ''
+  editingSnapNote.value = ''
+  void snaps.open(selectedAccountId.value)
+}
 /** 为当前账号新建快照。 */
 const handleCreateSnapshot = () => snaps.create(selectedAccountId.value)
 /** 还原某个快照。 */
@@ -371,6 +386,38 @@ const handleRestoreSnapshot = (snap: SnapshotInfo) => snaps.restore(selectedAcco
 const handleDeleteSnapshot = (snap: SnapshotInfo) => snaps.remove(selectedAccountId.value, snap)
 /** 比对快照与本地实时配置。 */
 const handleOpenDiff = (snap: SnapshotInfo) => snaps.openDiff(selectedAccountId.value, snap)
+/** 切换快照置顶状态（置顶快照豁免自动清理）。 */
+const handleToggleSnapshotPin = (snap: SnapshotInfo) => snaps.togglePin(selectedAccountId.value, snap)
+/** 开始行内编辑快照备注。 */
+const startEditSnapNote = (snap: SnapshotInfo) => {
+  editingSnapId.value = snap.id
+  editingSnapNote.value = snap.note || ''
+}
+/** 取消行内编辑快照备注。 */
+const cancelEditSnapNote = () => {
+  editingSnapId.value = ''
+  editingSnapNote.value = ''
+}
+/** 保存行内编辑的快照备注。 */
+const saveEditSnapNote = async (snap: SnapshotInfo) => {
+  const ok = await snaps.updateNote(selectedAccountId.value, snap.id, editingSnapNote.value)
+  if (ok) {
+    editingSnapId.value = ''
+    editingSnapNote.value = ''
+  }
+}
+/** 选择对比基准或与基准对比另一份快照。 */
+const handleSnapshotPairAction = (snap: SnapshotInfo) => {
+  if (!compareBaseId.value) {
+    compareBaseId.value = snap.id
+    return
+  }
+  if (compareBaseId.value === snap.id) {
+    compareBaseId.value = ''
+    return
+  }
+  void snaps.comparePair(selectedAccountId.value, compareBaseId.value, snap.id)
+}
 
 // Steam 账号列表：加载、选中、筛选、搜索、备注、复制标识符。这是工作台的中心块。
 const accounts = useAccounts({
@@ -560,7 +607,11 @@ const handleGlobalEsc = (e: KeyboardEvent) => {
   } else if (switchModalVisible.value) {
     closeSwitchModal()
   } else if (snapshotsModalVisible.value) {
-    snapshotsModalVisible.value = false
+    if (editingSnapId.value) {
+      cancelEditSnapNote()
+    } else {
+      closeSnapshotsModal()
+    }
   } else {
     return
   }
@@ -1019,6 +1070,7 @@ onUnmounted(() => {
       :visible="diffModalVisible"
       :account-id="selectedAccountId"
       :snapshot-id="diffModalSnapshotId"
+      :target-snapshot-id="diffModalTargetSnapshotId"
       :diff-items="diffItems"
       @close="diffModalVisible = false"
       @open-editor="handleOpenEditorFromDiff"
@@ -1064,7 +1116,7 @@ onUnmounted(() => {
 
 
     <!-- Snapshots & Diff Modal Dialog (Opened from CommandBar) -->
-    <div v-if="snapshotsModalVisible" class="modal-overlay" @click.self="snapshotsModalVisible = false">
+    <div v-if="snapshotsModalVisible" class="modal-overlay" @click.self="closeSnapshotsModal">
       <div class="snapshots-modal-container" role="dialog" aria-modal="true" aria-labelledby="snapshots-modal-title">
         <div class="snapshots-modal-header">
           <div class="snapshots-modal-title">
@@ -1072,7 +1124,7 @@ onUnmounted(() => {
             <span id="snapshots-modal-title">历史备份与快照对比</span>
             <span class="snapshots-modal-account mono-font" v-if="selectedUser">({{ selectedUser.username }} - {{ selectedAccountId }})</span>
           </div>
-          <button class="shield-close-btn" title="关闭" @click="snapshotsModalVisible = false">
+          <button class="shield-close-btn" title="关闭" @click="closeSnapshotsModal">
             <SvgIcon name="close" size="14" />
           </button>
         </div>
@@ -1095,6 +1147,14 @@ onUnmounted(() => {
               <span>创建新快照</span>
             </button>
           </div>
+          <div v-if="compareBaseId" class="snap-compare-banner">
+            <span>
+              已选对比基准 <strong class="mono-font">{{ compareBaseId }}</strong>，点击其他快照的「与基准对比」即可查看差异
+            </span>
+            <button class="btn-winui-ctrl btn-xs" @click="compareBaseId = ''">
+              取消选择
+            </button>
+          </div>
         </div>
 
         <div class="snapshots-modal-body">
@@ -1112,20 +1172,79 @@ onUnmounted(() => {
               v-for="(snap, index) in snapshots"
               :key="snap.id"
               class="snapshot-item-card"
+              :class="{ 'is-pinned': snap.pinned, 'is-compare-base': compareBaseId === snap.id }"
             >
               <div class="snap-info-col">
                 <div class="snap-id-line">
                   <span class="snap-id-badge mono-font">{{ snap.id }}</span>
+                  <span v-if="snap.pinned" class="snap-pinned-badge" title="置顶快照：自动清理时额外豁免保留">
+                    <SvgIcon name="pin" size="11" />
+                    置顶
+                  </span>
                   <span v-if="index === 0" class="snap-latest-badge" title="最近一次备份，局域网共享给对方的就是这一版">最近</span>
+                  <span v-if="compareBaseId === snap.id" class="snap-base-badge">对比基准</span>
                   <span class="snap-time">{{ formatDateTime(snap.created_at) }}</span>
                   <span class="snap-meta">{{ snap.total_files }} 个文件 · {{ formatBytes(snap.total_bytes) }}</span>
                 </div>
-                <div class="snap-note-line">
+                <div v-if="editingSnapId === snap.id" class="snap-note-edit-row">
+                  <input
+                    v-model="editingSnapNote"
+                    type="text"
+                    class="winui-input snap-inline-note-input"
+                    placeholder="输入快照备注（留空清空备注）"
+                    @keyup.enter="saveEditSnapNote(snap)"
+                    @keyup.esc.stop="cancelEditSnapNote"
+                  />
+                  <button
+                    class="btn-winui-primary btn-xs"
+                    :disabled="actionLoading"
+                    @click="saveEditSnapNote(snap)"
+                  >
+                    保存
+                  </button>
+                  <button
+                    class="btn-winui-ctrl btn-xs"
+                    :disabled="actionLoading"
+                    @click="cancelEditSnapNote"
+                  >
+                    取消
+                  </button>
+                </div>
+                <div v-else class="snap-note-line">
                   <SvgIcon :name="snap.note ? 'file-text' : 'backup'" size="12" class="text-muted" />
-                  <span>{{ snap.note || '自动备份（无备注）' }}</span>
+                  <span class="snap-note-text">{{ snap.note || '自动备份（无备注）' }}</span>
+                  <button
+                    class="snap-note-edit-btn"
+                    :disabled="actionLoading"
+                    title="修改快照备注"
+                    @click="startEditSnapNote(snap)"
+                  >
+                    <SvgIcon name="edit" size="11" />
+                  </button>
                 </div>
               </div>
               <div class="snap-actions-row">
+                <button
+                  class="btn-winui-ctrl btn-sm"
+                  :class="{ 'btn-pin-active': snap.pinned }"
+                  :disabled="actionLoading"
+                  :title="snap.pinned ? '取消置顶（恢复参与自动清理）' : '设为置顶快照（豁免自动清理）'"
+                  @click="handleToggleSnapshotPin(snap)"
+                >
+                  <SvgIcon name="pin" size="12" />
+                  <span>{{ snap.pinned ? '取消置顶' : '置顶' }}</span>
+                </button>
+                <button
+                  v-if="snapshots.length >= 2"
+                  class="btn-winui-ctrl btn-sm"
+                  :class="{ 'btn-pair-active': compareBaseId && compareBaseId !== snap.id }"
+                  :disabled="actionLoading || diffLoading"
+                  :title="compareBaseId === snap.id ? '取消对比基准' : compareBaseId ? `将此快照与基准 [${compareBaseId}] 对比` : '设为双快照对比基准'"
+                  @click="handleSnapshotPairAction(snap)"
+                >
+                  <SvgIcon name="columns" size="12" />
+                  <span>{{ compareBaseId === snap.id ? '取消基准' : compareBaseId ? '与基准对比' : '设为基准' }}</span>
+                </button>
                 <button
                   class="btn-winui-ctrl btn-sm"
                   :disabled="actionLoading || diffLoading"
@@ -1133,7 +1252,7 @@ onUnmounted(() => {
                   @click="handleOpenDiff(snap)"
                 >
                   <SvgIcon name="columns" size="12" />
-                  <span>对比差异</span>
+                  <span>对比本地</span>
                 </button>
                 <button
                   class="btn-winui-ctrl btn-sm"
@@ -2980,8 +3099,8 @@ onUnmounted(() => {
 
 /* Modals */
 .snapshots-modal-container {
-  width: 90%;
-  max-width: 720px;
+  width: 92%;
+  max-width: 820px;
   background: #2c2c2c;
   border: 1px solid rgba(255, 255, 255, 0.09);
   border-radius: var(--radius-card);
@@ -3134,7 +3253,118 @@ onUnmounted(() => {
 .snap-actions-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 6px;
+}
+
+.snapshot-item-card.is-pinned {
+  border-color: rgba(245, 158, 11, 0.35);
+  background: rgba(245, 158, 11, 0.05);
+}
+
+.snapshot-item-card.is-compare-base {
+  border-color: rgba(96, 165, 250, 0.55);
+  background: rgba(59, 130, 246, 0.08);
+}
+
+.snap-pinned-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.32);
+}
+
+.snap-base-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #93c5fd;
+  background: rgba(59, 130, 246, 0.2);
+  border: 1px solid rgba(96, 165, 250, 0.4);
+}
+
+.snap-compare-banner {
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: rgba(59, 130, 246, 0.12);
+  border: 1px solid rgba(96, 165, 250, 0.3);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: #bfdbfe;
+}
+
+.snap-note-edit-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.snap-inline-note-input {
+  flex: 1;
+  min-width: 140px;
+  height: 26px;
+  padding: 2px 8px;
+  font-size: 12px;
+}
+
+.snap-note-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.snap-note-edit-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.45);
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.snap-note-edit-btn:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.btn-xs {
+  height: 26px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.btn-pin-active {
+  color: #fbbf24;
+  border-color: rgba(245, 158, 11, 0.4);
+  background: rgba(245, 158, 11, 0.12);
+}
+
+.btn-pair-active {
+  color: #93c5fd;
+  border-color: rgba(96, 165, 250, 0.45);
+  background: rgba(59, 130, 246, 0.14);
 }
 
 /* Steam Confirm Dialog (WinUI 3 style) */
