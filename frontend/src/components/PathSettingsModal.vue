@@ -131,7 +131,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleGlobalKeydown))
 async function loadRetention() {
   try {
     const n = await getBackupRetention()
-    retentionInput.value = n > 0 ? n : 10
+    retentionInput.value = typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : 10
   } catch {
     retentionInput.value = 10
   }
@@ -243,17 +243,6 @@ const handleSave = async () => {
                   <SvgIcon name="external-link" :size="13" />
                 </button>
               </div>
-            <div class="form-col">
-              <label class="field-label">历史版本上限:</label>
-              <input
-                v-model.number="retentionInput"
-                type="number"
-                min="1"
-                max="100"
-                class="input-control"
-                title="每个账号保留多少个历史备份版本；超出时自动清理最旧的。填 0 表示不清理"
-              />
-            </div>
             </div>
           </div>
 
@@ -271,6 +260,21 @@ const handleSave = async () => {
                 <button class="btn btn-secondary btn-sm" :disabled="!backupInput" title="在资源管理器中打开" @click="handleOpen(backupInput)">
                   <SvgIcon name="external-link" :size="13" />
                 </button>
+              </div>
+              <div class="retention-field">
+                <label for="retention-limit-input" class="retention-label">历史快照保留上限</label>
+                <div class="retention-input-row">
+                  <input
+                    id="retention-limit-input"
+                    v-model.number="retentionInput"
+                    type="number"
+                    min="0"
+                    max="100"
+                    class="input-control retention-input"
+                    title="每个账号保留的历史快照数量；超出时自动清理最旧版本，0 表示不自动清理"
+                  />
+                  <span class="label-hint">0 表示不自动清理</span>
+                </div>
               </div>
             </div>
           </div>
@@ -408,6 +412,29 @@ const handleSave = async () => {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.retention-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.retention-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+}
+
+.retention-input-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.retention-input {
+  width: 96px;
 }
 
 .error-banner {
