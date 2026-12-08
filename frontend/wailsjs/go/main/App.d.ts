@@ -105,6 +105,8 @@ export function HasUserRollback(arg1:string):Promise<boolean>;
 
 export function ImportVideoPreset(arg1:string,arg2:string,arg3:boolean):Promise<video.VideoPreset>;
 
+export function IsCS2Running():Promise<boolean>;
+
 export function IsSteamRunning():Promise<boolean>;
 
 export function ListGameCFGFiles():Promise<Array<backup.GameCFGFile>>;

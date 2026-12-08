@@ -321,6 +321,11 @@ func (a *App) IsSteamRunning() (bool, error) {
 	return a.appService.IsSteamRunning()
 }
 
+// IsCS2Running checks whether cs2.exe is running
+func (a *App) IsCS2Running() (bool, error) {
+	return a.appService.IsCS2Running()
+}
+
 // ShutdownSteam gracefully exits Steam with a 5-second wait timeout before fallback termination
 func (a *App) ShutdownSteam() error {
 	return a.appService.ShutdownSteam()

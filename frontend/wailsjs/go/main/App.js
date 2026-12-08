@@ -194,6 +194,10 @@ export function ImportVideoPreset(arg1, arg2, arg3) {
   return window['go']['main']['App']['ImportVideoPreset'](arg1, arg2, arg3);
 }
 
+export function IsCS2Running() {
+  return window['go']['main']['App']['IsCS2Running']();
+}
+
 export function IsSteamRunning() {
   return window['go']['main']['App']['IsSteamRunning']();
 }

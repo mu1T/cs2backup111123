@@ -10,6 +10,10 @@ func isSteamRunningOS() (bool, error) {
 	return false, nil
 }
 
+func isCS2RunningOS() (bool, error) {
+	return false, nil
+}
+
 func terminateSteamOS() error {
 	return nil
 }

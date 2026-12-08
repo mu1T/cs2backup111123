@@ -1,11 +1,18 @@
 import { ref } from 'vue'
-import { isSteamRunning, startSteam, shutdownSteam, switchSteamAccount } from '../utils/wails'
+import { isSteamRunning, isCS2Running, startSteam, shutdownSteam, switchSteamAccount } from '../utils/wails'
 import type { UserCardInfo } from '../types'
+
+const CS2_RUNNING_SWITCH_BLOCK_MSG = '检测到 CS2 正在运行，请先退出游戏后再切换账号'
+
+function isCS2RunningError(err: unknown): boolean {
+  const msg = String((err as Error)?.message || err || '')
+  return /cs2 is (currently )?running/i.test(msg) || msg.includes('检测到 CS2 正在运行')
+}
 
 export interface UseSteamProcessOptions {
   showMessage: (msg: string, isError?: boolean) => void
   logAction: (msg: string) => void
-  /** 切号成功后账号列表要重读（remember_password 等状态会变）。 */
+  /** 切换账号成功后账号列表要重读（remember_password 等状态会变）。 */
   reloadUsers: () => Promise<void>
 }
 
@@ -13,7 +20,7 @@ export interface UseSteamProcessOptions {
  * Steam 客户端进程与账号切换。
  *
  * 从 LocalBackupView 里搬出来的：六个状态标志 + 五个动作，和另外几十个 ref
- * 混在一起时，「切号到底刷新了哪些东西」要靠通读整个文件才能回答。
+ * 混在一起时，「切换账号到底刷新了哪些东西」要靠通读整个文件才能回答。
  */
 export function useSteamProcess(opts: UseSteamProcessOptions) {
   const isSteamActive = ref(false)
@@ -57,7 +64,7 @@ export function useSteamProcess(opts: UseSteamProcessOptions) {
    * 启动 Steam。
    *
    * @param launchGame true 表示连 CS2 一起拉起来（-applaunch 730），
-   *   false 只后台启动客户端——切号之后走的是后者。
+   *   false 只后台启动客户端——切换账号之后走的是后者。
    */
   async function start(launchGame = true) {
     steamActionLoading.value = true
@@ -76,13 +83,25 @@ export function useSteamProcess(opts: UseSteamProcessOptions) {
     }
   }
 
-  /** 点账号卡上的「切换」：先开确认框，不直接切。 */
-  function requestSwitch(u: UserCardInfo) {
+  /** 点账号卡上的「切换账号」：先检查 CS2 是否在运行，未运行才开确认框。 */
+  async function requestSwitch(u: UserCardInfo) {
+    try {
+      if (await isCS2Running()) {
+        opts.showMessage(CS2_RUNNING_SWITCH_BLOCK_MSG, true)
+        opts.logAction(CS2_RUNNING_SWITCH_BLOCK_MSG)
+        return
+      }
+    } catch (err) {
+      const msg = (err as Error)?.message || String(err)
+      opts.showMessage(`检测 CS2 运行状态失败: ${msg}`, true)
+      opts.logAction(`检测 CS2 运行状态失败: ${msg}`)
+      return
+    }
     switchTargetUser.value = u
     switchModalVisible.value = true
   }
 
-  /** 确认框里点了确认。切号会让 Steam 重启，所以成功后要重查进程状态。 */
+  /** 确认框里点了确认。切换账号会让 Steam 重启，所以成功后要重查进程状态。 */
   async function confirmSwitch() {
     const u = switchTargetUser.value
     if (!u) return
@@ -98,9 +117,14 @@ export function useSteamProcess(opts: UseSteamProcessOptions) {
       await opts.reloadUsers()
       await checkSteamStatus()
     } catch (err) {
-      const msg = (err as Error)?.message || err
-      opts.showMessage(`切换 Steam 账号失败: ${msg}`, true)
-      opts.logAction(`切换 Steam 账号失败: ${msg}`)
+      if (isCS2RunningError(err)) {
+        opts.showMessage(CS2_RUNNING_SWITCH_BLOCK_MSG, true)
+        opts.logAction(CS2_RUNNING_SWITCH_BLOCK_MSG)
+      } else {
+        const msg = (err as Error)?.message || err
+        opts.showMessage(`切换 Steam 账号失败: ${msg}`, true)
+        opts.logAction(`切换 Steam 账号失败: ${msg}`)
+      }
     } finally {
       switchActionLoading.value = false
     }

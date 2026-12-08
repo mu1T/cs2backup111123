@@ -63,6 +63,7 @@ export interface AppBindings {
   CompareSnapshot: (accountID: string, snapshotID: string) => Promise<FileDiffItem[]>
   GetTextDiff: (textA: string, textB: string) => Promise<DiffResult>
   IsSteamRunning: () => Promise<boolean>
+  IsCS2Running: () => Promise<boolean>
   ShutdownSteam: () => Promise<void>
   StartSteam: (launchGame?: boolean) => Promise<void>
   StartCS2Game: () => Promise<void>

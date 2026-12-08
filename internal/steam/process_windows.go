@@ -13,7 +13,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func isSteamRunningOS() (bool, error) {
+func isAnyProcessRunningOS(targets ...string) (bool, error) {
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
 		return false, fmt.Errorf("failed to create toolhelp32 snapshot: %w", err)
@@ -29,8 +29,10 @@ func isSteamRunningOS() (bool, error) {
 
 	for {
 		name := windows.UTF16ToString(entry.ExeFile[:])
-		if strings.EqualFold(name, "steam.exe") || strings.EqualFold(name, "steamwebhelper.exe") {
-			return true, nil
+		for _, target := range targets {
+			if strings.EqualFold(name, target) {
+				return true, nil
+			}
 		}
 
 		if err := windows.Process32Next(snap, &entry); err != nil {
@@ -39,6 +41,14 @@ func isSteamRunningOS() (bool, error) {
 	}
 
 	return false, nil
+}
+
+func isSteamRunningOS() (bool, error) {
+	return isAnyProcessRunningOS("steam.exe", "steamwebhelper.exe")
+}
+
+func isCS2RunningOS() (bool, error) {
+	return isAnyProcessRunningOS("cs2.exe")
 }
 
 func terminateSteamOS() error {

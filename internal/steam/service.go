@@ -282,6 +282,11 @@ func (s *Service) IsSteamRunning() (bool, error) {
 	return IsSteamRunning()
 }
 
+// IsCS2Running checks if cs2.exe is currently running.
+func (s *Service) IsCS2Running() (bool, error) {
+	return IsCS2Running()
+}
+
 // ShutdownSteam requests Steam to gracefully exit (-shutdown), waiting up to 5s before fallback termination.
 func (s *Service) ShutdownSteam() error {
 	path := s.GetSteamPath()
