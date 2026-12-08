@@ -374,10 +374,11 @@ func CreateSnapshotWithRetention(steamPath, backupPath, accountID, note string, 
 		return nil, nil, err
 	}
 
-	// Mirror to userdata_backup for legacy compatibility
+	// Mirror to userdata_backup atomically for legacy compatibility
 	legacyDst := filepath.Join(backupPath, "userdata_backup", accountID, "730")
-	_ = os.RemoveAll(legacyDst)
-	_ = CopyDir(targetDir, legacyDst)
+	if err := syncLegacyMirrorAtomic(targetDir, legacyDst); err != nil {
+		return nil, nil, fmt.Errorf("快照已创建但刷新镜像失败: %w", err)
+	}
 
 	// 最后才裁剪：先保证新版本和镜像都落好了，再动旧版本。
 	// 裁剪失败不影响本次备份成功——用户拿到的是「历史没清掉」，不是「备份没做成」。
@@ -527,10 +528,60 @@ func RestoreVersion(steamPath, backupPath, accountID, versionID string, keep int
 
 	// 3. 镜像刷到被还原的版本——局域网共享打的包要跟着变。
 	legacyDst := filepath.Join(backupPath, "userdata_backup", accountID, "730")
-	_ = os.RemoveAll(legacyDst)
-	if err := CopyDir(versionDir, legacyDst); err != nil {
+	if err := syncLegacyMirrorAtomic(versionDir, legacyDst); err != nil {
 		return dropped, fmt.Errorf("还原成功但刷新镜像失败: %w", err)
 	}
 
 	return dropped, nil
+}
+
+// syncLegacyMirrorAtomic copies srcDir into a sibling staging directory and swaps it
+// into dstDir using backup-swap, rolling back the previous mirror if promotion fails.
+func syncLegacyMirrorAtomic(srcDir, dstDir string) error {
+	fi, err := os.Stat(srcDir)
+	if err != nil || !fi.IsDir() {
+		if err != nil {
+			return fmt.Errorf("mirror source does not exist %s: %w", srcDir, err)
+		}
+		return fmt.Errorf("mirror source is not a directory: %s", srcDir)
+	}
+
+	parent := filepath.Dir(dstDir)
+	if err := os.MkdirAll(parent, 0755); err != nil {
+		return fmt.Errorf("failed to create mirror parent %s: %w", parent, err)
+	}
+
+	ts := time.Now().UnixNano()
+	tmpDir := fmt.Sprintf("%s.tmp.%d", dstDir, ts)
+	if err := CopyDir(srcDir, tmpDir); err != nil {
+		_ = os.RemoveAll(tmpDir)
+		return fmt.Errorf("failed to stage mirror %s: %w", tmpDir, err)
+	}
+
+	_, statErr := os.Stat(dstDir)
+	if statErr == nil {
+		oldDir := fmt.Sprintf("%s.old.%d", dstDir, ts)
+		if err := os.Rename(dstDir, oldDir); err != nil {
+			_ = os.RemoveAll(tmpDir)
+			return fmt.Errorf("failed to rotate existing mirror %s: %w", dstDir, err)
+		}
+		if err := os.Rename(tmpDir, dstDir); err != nil {
+			_ = os.Rename(oldDir, dstDir)
+			_ = os.RemoveAll(tmpDir)
+			return fmt.Errorf("failed to promote staged mirror %s: %w", dstDir, err)
+		}
+		_ = os.RemoveAll(oldDir)
+		return nil
+	}
+
+	if !os.IsNotExist(statErr) {
+		_ = os.RemoveAll(tmpDir)
+		return fmt.Errorf("failed to inspect mirror target %s: %w", dstDir, statErr)
+	}
+
+	if err := os.Rename(tmpDir, dstDir); err != nil {
+		_ = os.RemoveAll(tmpDir)
+		return fmt.Errorf("failed to promote staged mirror %s: %w", dstDir, err)
+	}
+	return nil
 }

@@ -16,16 +16,29 @@ import (
 
 // Service provides userdata and CS2 game configuration backup and restore functionality.
 type Service struct {
-	mu         sync.RWMutex
-	configDir  string
-	cacheMgr   *steam.CacheManager
-	steamPath  string
-	backupPath string
+	mu           sync.RWMutex
+	accountLocks sync.Map // accountID (string) -> *sync.Mutex
+	configDir    string
+	cacheMgr     *steam.CacheManager
+	steamPath    string
+	backupPath   string
 	// cs2Path 是用户手动指定的 game/csgo/cfg；空串表示交给自动探测。
 	// 一台机器装多份 CS2、或游戏不在 Steam 默认库时用它兜底。
 	cs2Path string
 	// retentionLimit 是每个账号保留的历史版本数，<=0 表示不清理。
 	retentionLimit int
+}
+
+// lockAccount acquires a per-account mutex to serialize write operations on the same account
+// without blocking operations on different accounts.
+func (s *Service) lockAccount(accountID string) func() {
+	if accountID == "" {
+		return func() {}
+	}
+	actual, _ := s.accountLocks.LoadOrStore(accountID, &sync.Mutex{})
+	mu := actual.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
 }
 
 // NewService creates a new backup Service initialized with saved configuration if available.
@@ -206,6 +219,9 @@ func (s *Service) BackupUserWithReport(accountID string) ([]string, error) {
 		return nil, errors.New("account ID cannot be empty")
 	}
 
+	unlock := s.lockAccount(accountID)
+	defer unlock()
+
 	s.mu.RLock()
 	sp := s.steamPath
 	bp := s.backupPath
@@ -226,6 +242,9 @@ func (s *Service) BackupUserWithReport(accountID string) ([]string, error) {
 // 与 RestoreUser 的区别：RestoreUser 只认 userdata_backup 镜像（最新那份），
 // 这个方法能回到任意一个历史版本，并且还原后会把镜像刷到该版本。
 func (s *Service) RestoreVersion(accountID, versionID string) ([]string, error) {
+	unlock := s.lockAccount(accountID)
+	defer unlock()
+
 	s.mu.RLock()
 	sp := s.steamPath
 	bp := s.backupPath
@@ -260,6 +279,9 @@ func (s *Service) PreviewPrune(accountID string) ([]string, error) {
 
 // ApplyPrune 按当前上限收敛，返回被删的版本 ID。
 func (s *Service) ApplyPrune(accountID string) ([]string, error) {
+	unlock := s.lockAccount(accountID)
+	defer unlock()
+
 	s.mu.RLock()
 	bp := s.backupPath
 	keep := s.retentionLimit
@@ -306,6 +328,9 @@ func (s *Service) RestoreUser(targetAccountID, sourceAccountID string) error {
 	if sourceAccountID == "" {
 		sourceAccountID = targetAccountID
 	}
+
+	unlock := s.lockAccount(targetAccountID)
+	defer unlock()
 
 	s.mu.RLock()
 	sp := s.steamPath
@@ -574,6 +599,9 @@ func (s *Service) HasUserRollback(accountID string) bool {
 
 // RollbackUserRestore restores the pre-restore rollback snapshot back to the account's userdata/730 directory.
 func (s *Service) RollbackUserRestore(accountID string) error {
+	unlock := s.lockAccount(accountID)
+	defer unlock()
+
 	s.mu.RLock()
 	sp := s.steamPath
 	bp := s.backupPath
@@ -707,6 +735,9 @@ func (s *Service) GetBackedUpAccounts() ([]string, error) {
 
 // GetSnapshots retrieves all snapshots for the specified account ID.
 func (s *Service) GetSnapshots(accountID string) ([]SnapshotInfo, error) {
+	unlock := s.lockAccount(accountID)
+	defer unlock()
+
 	s.mu.RLock()
 	bp := s.backupPath
 	cd := s.configDir
@@ -717,6 +748,9 @@ func (s *Service) GetSnapshots(accountID string) ([]SnapshotInfo, error) {
 
 // CreateSnapshot creates a new immutable snapshot of the account's userdata/730.
 func (s *Service) CreateSnapshot(accountID, note string) (*SnapshotInfo, error) {
+	unlock := s.lockAccount(accountID)
+	defer unlock()
+
 	s.mu.RLock()
 	sp := s.steamPath
 	bp := s.backupPath
@@ -727,6 +761,9 @@ func (s *Service) CreateSnapshot(accountID, note string) (*SnapshotInfo, error) 
 
 // RestoreSnapshot restores the specified snapshot into the target account userdata.
 func (s *Service) RestoreSnapshot(targetAccountID, snapshotID string) error {
+	unlock := s.lockAccount(targetAccountID)
+	defer unlock()
+
 	s.mu.RLock()
 	sp := s.steamPath
 	bp := s.backupPath
@@ -737,6 +774,9 @@ func (s *Service) RestoreSnapshot(targetAccountID, snapshotID string) error {
 
 // DeleteSnapshot deletes the specified snapshot from disk and manifest.
 func (s *Service) DeleteSnapshot(accountID, snapshotID string) error {
+	unlock := s.lockAccount(accountID)
+	defer unlock()
+
 	s.mu.RLock()
 	bp := s.backupPath
 	s.mu.RUnlock()

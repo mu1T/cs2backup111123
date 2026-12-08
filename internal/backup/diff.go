@@ -1,12 +1,19 @@
 package backup
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 )
+
+// MaxDiffFileSize caps single-file size for line-by-line Myers diff to prevent excessive memory allocation.
+const MaxDiffFileSize = 2 * 1024 * 1024
+
+const binarySniffBytes = 8 * 1024
 
 // DiffType represents the status of a line in a diff.
 type DiffType string
@@ -301,24 +308,85 @@ func GetTextDiff(textA, textB string) (*DiffResult, error) {
 	return ComputeTextDiff(linesA, linesB), nil
 }
 
-// CompareConfigFiles reads and compares two files line-by-line.
-func CompareConfigFiles(pathA, pathB string) (*DiffResult, error) {
-	var linesA, linesB []string
-
-	if pathA != "" {
-		if data, err := os.ReadFile(pathA); err == nil {
-			linesA = splitLines(string(data))
-		} else if !os.IsNotExist(err) {
-			return nil, fmt.Errorf("failed to read file A %s: %w", pathA, err)
+// checkDiffGuardrail inspects a file before reading it into memory for line-level diffing.
+// It rejects files exceeding MaxDiffFileSize or containing a NUL byte in the first 8 KB.
+func checkDiffGuardrail(path string) (skipReason string, exists bool, err error) {
+	if path == "" {
+		return "", false, nil
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", false, nil
 		}
+		return "", false, err
+	}
+	if fi.Size() > MaxDiffFileSize {
+		return "文件超过 2 MB，已跳过行级对比", true, nil
 	}
 
-	if pathB != "" {
-		if data, err := os.ReadFile(pathB); err == nil {
-			linesB = splitLines(string(data))
-		} else if !os.IsNotExist(err) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", false, err
+	}
+	defer f.Close()
+
+	var buf [binarySniffBytes]byte
+	n, readErr := f.Read(buf[:])
+	if readErr != nil && readErr != io.EOF {
+		return "", false, readErr
+	}
+	if bytes.IndexByte(buf[:n], 0) >= 0 {
+		return "二进制文件，已跳过文本对比", true, nil
+	}
+	return "", true, nil
+}
+
+func skippedDiffResult(reason string) *DiffResult {
+	return &DiffResult{
+		Lines: []DiffLine{
+			{
+				Type:    DiffSame,
+				Content: reason,
+			},
+		},
+	}
+}
+
+// CompareConfigFiles reads and compares two files line-by-line.
+func CompareConfigFiles(pathA, pathB string) (*DiffResult, error) {
+	reasonA, existsA, err := checkDiffGuardrail(pathA)
+	if err != nil {
+		return nil, fmt.Errorf("failed to inspect file A %s: %w", pathA, err)
+	}
+	if reasonA != "" {
+		return skippedDiffResult(reasonA), nil
+	}
+
+	reasonB, existsB, err := checkDiffGuardrail(pathB)
+	if err != nil {
+		return nil, fmt.Errorf("failed to inspect file B %s: %w", pathB, err)
+	}
+	if reasonB != "" {
+		return skippedDiffResult(reasonB), nil
+	}
+
+	var linesA, linesB []string
+
+	if existsA {
+		data, err := os.ReadFile(pathA)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read file A %s: %w", pathA, err)
+		}
+		linesA = splitLines(string(data))
+	}
+
+	if existsB {
+		data, err := os.ReadFile(pathB)
+		if err != nil {
 			return nil, fmt.Errorf("failed to read file B %s: %w", pathB, err)
 		}
+		linesB = splitLines(string(data))
 	}
 
 	return ComputeTextDiff(linesA, linesB), nil
