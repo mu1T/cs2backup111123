@@ -510,7 +510,6 @@ const launchOptionPresets = [
   { label: '-freq 240', desc: '240Hz 刷新率' },
   { label: '-freq 144', desc: '144Hz 刷新率' },
   { label: '+exec autoexec.cfg', desc: '自动执行 autoexec' },
-  { label: '-tickrate 128', desc: '128 Tickrate' },
   { label: '+fps_max 0', desc: '解除帧率上限' },
   { label: '-high', desc: '高 CPU 优先级' },
   { label: '-allow_third_party_software', desc: '允许第三方录屏滤镜' },
@@ -1337,7 +1336,7 @@ onUnmounted(() => {
               v-model="editLaunchOptionsInput"
               class="launch-textarea mono-font"
               rows="4"
-              placeholder="例如: -novid -freq 240 +exec autoexec.cfg -tickrate 128 +fps_max 0"
+              placeholder="例如: -novid -freq 240 +exec autoexec.cfg +fps_max 0"
             ></textarea>
           </div>
         </div>

@@ -33,6 +33,7 @@ config/crosshair_presets.json
 /GLOSSARY.md
 /.scratch/
 /docs/
+/prototypes/
 
 # 本地临时产物（测试二进制、探针）
 .tmp/
