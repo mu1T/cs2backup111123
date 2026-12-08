@@ -184,6 +184,87 @@ func TestValidatePackageTampered(t *testing.T) {
 	}
 }
 
+func TestReadPackageMetadata_LightweightWithoutHashingPayload(t *testing.T) {
+	tempDir := testutil.TempDir(t)
+
+	userdataDir := filepath.Join(tempDir, "730", "local", "cfg")
+	if err := os.MkdirAll(userdataDir, 0755); err != nil {
+		t.Fatalf("mkdir userdataDir failed: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(userdataDir, "cs2_video.txt"), []byte("original"), 0644); err != nil {
+		t.Fatalf("write cs2_video.txt failed: %v", err)
+	}
+
+	zipPath := filepath.Join(tempDir, "orig.zip")
+	_, err := CreateLANPackage(PackageOptions{
+		AccountID:       "987654321",
+		Name:            "LightweightMetaTest",
+		IncludeUserdata: true,
+		UserdataDir:     filepath.Join(tempDir, "730"),
+		OutputPath:      zipPath,
+	})
+	if err != nil {
+		t.Fatalf("CreateLANPackage failed: %v", err)
+	}
+
+	// Build a tampered zip where cs2_video.txt content no longer matches metadata.json SHA-256.
+	tamperedZipPath := filepath.Join(tempDir, "tampered_meta.zip")
+	r, err := zip.OpenReader(zipPath)
+	if err != nil {
+		t.Fatalf("open orig zip failed: %v", err)
+	}
+	defer r.Close()
+
+	buf := new(bytes.Buffer)
+	zw := zip.NewWriter(buf)
+	for _, f := range r.File {
+		w, err := zw.Create(f.Name)
+		if err != nil {
+			t.Fatalf("create zip entry %s failed: %v", f.Name, err)
+		}
+		if strings.HasSuffix(f.Name, "cs2_video.txt") {
+			_, _ = w.Write([]byte("TAMPERED_PAYLOAD_CONTENT"))
+		} else {
+			rc, err := f.Open()
+			if err != nil {
+				t.Fatalf("open entry %s failed: %v", f.Name, err)
+			}
+			data := make([]byte, f.UncompressedSize64)
+			_, _ = rc.Read(data)
+			rc.Close()
+			_, _ = w.Write(data)
+		}
+	}
+	zw.Close()
+	if err := os.WriteFile(tamperedZipPath, buf.Bytes(), 0644); err != nil {
+		t.Fatalf("write tampered zip failed: %v", err)
+	}
+
+	// ReadPackageMetadata should succeed by reading only metadata.json.
+	meta, err := ReadPackageMetadata(tamperedZipPath)
+	if err != nil {
+		t.Fatalf("ReadPackageMetadata failed: %v", err)
+	}
+	if meta.Name != "LightweightMetaTest" {
+		t.Errorf("meta.Name = %q; want LightweightMetaTest", meta.Name)
+	}
+	if meta.AccountID != "987654321" {
+		t.Errorf("meta.AccountID = %q; want 987654321", meta.AccountID)
+	}
+	if !meta.ContainsUserdata || meta.ContainsCfg {
+		t.Errorf("meta flags = (userdata:%v, cfg:%v); want (true, false)", meta.ContainsUserdata, meta.ContainsCfg)
+	}
+
+	// ValidatePackage must still perform full SHA-256 verification and detect tampering.
+	valResult, err := ValidatePackage(tamperedZipPath)
+	if err != nil {
+		t.Fatalf("ValidatePackage returned unexpected error: %v", err)
+	}
+	if valResult.AllValid {
+		t.Errorf("ValidatePackage should still detect tampered payload (AllValid=false)")
+	}
+}
+
 func TestGenerateRestoreBat_ActiveCopy(t *testing.T) {
 	bat := GenerateRestoreBat(true, true, "123456789")
 	if !strings.Contains(bat, "xcopy") {

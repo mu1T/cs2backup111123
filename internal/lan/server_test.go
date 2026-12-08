@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -123,7 +124,10 @@ func TestPINAuthAndRateLimit(t *testing.T) {
 	}
 
 	// 3. Clear rate limit by regenerating PIN / resetting failed attempts
-	newPIN := s.RegeneratePIN()
+	newPIN, err := s.RegeneratePIN()
+	if err != nil {
+		t.Fatalf("RegeneratePIN failed: %v", err)
+	}
 	if len(newPIN) != 6 {
 		t.Errorf("regenerated PIN invalid: %s", newPIN)
 	}
@@ -162,6 +166,126 @@ func TestPINAuthAndRateLimit(t *testing.T) {
 
 	if backupsResp.StatusCode != http.StatusOK {
 		t.Errorf("expected 200 OK with valid token, got %d", backupsResp.StatusCode)
+	}
+}
+
+func TestPINAuthRateLimit_IgnoresXForwardedFor(t *testing.T) {
+	s := NewServer()
+	s.SetPort(0)
+	s.SetPINEnabled(true)
+	s.SetPIN("654321")
+
+	if err := s.Start(); err != nil {
+		t.Fatalf("failed to start server: %v", err)
+	}
+	defer s.Stop()
+
+	baseURL := fmt.Sprintf("http://127.0.0.1:%d", s.GetPort())
+	client := &http.Client{Timeout: 2 * time.Second}
+
+	for i := 1; i <= 5; i++ {
+		req, err := http.NewRequest(http.MethodPost, baseURL+"/api/lan/auth", strings.NewReader(`{"pin":"000000"}`))
+		if err != nil {
+			t.Fatalf("attempt %d build request failed: %v", i, err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Forwarded-For", fmt.Sprintf("10.0.0.%d", i))
+
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("attempt %d failed: %v", i, err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("attempt %d: expected 401 Unauthorized, got %d", i, resp.StatusCode)
+		}
+	}
+
+	req, err := http.NewRequest(http.MethodPost, baseURL+"/api/lan/auth", strings.NewReader(`{"pin":"000000"}`))
+	if err != nil {
+		t.Fatalf("attempt 6 build request failed: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Forwarded-For", "10.0.0.99")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("attempt 6 failed: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 Too Many Requests despite spoofed X-Forwarded-For, got %d", resp.StatusCode)
+	}
+}
+
+type failingRandReader struct {
+	err error
+}
+
+func (f failingRandReader) Read([]byte) (int, error) {
+	return 0, f.err
+}
+
+func TestRegeneratePIN_ReturnsErrorOnRandFailure(t *testing.T) {
+	s := NewServer()
+	s.SetPIN("884210")
+	s.randReader = failingRandReader{err: errors.New("entropy unavailable")}
+
+	pin, err := s.RegeneratePIN()
+	if err == nil {
+		t.Fatalf("expected error when random source fails, got nil (pin=%q)", pin)
+	}
+	if pin == "123456" || pin != "" {
+		t.Fatalf("expected empty PIN on error (never fallback 123456), got %q", pin)
+	}
+	if got := s.GetPIN(); got != "884210" {
+		t.Fatalf("existing PIN should remain unchanged on error: got %q, want %q", got, "884210")
+	}
+}
+
+func TestPINAuth_EmptyPINGuardAndVerification(t *testing.T) {
+	s := NewServer()
+	s.SetPort(0)
+	s.SetPINEnabled(true)
+	s.SetPIN("")
+
+	if err := s.Start(); err != nil {
+		t.Fatalf("failed to start server: %v", err)
+	}
+	defer s.Stop()
+
+	baseURL := fmt.Sprintf("http://127.0.0.1:%d", s.GetPort())
+	client := &http.Client{Timeout: 2 * time.Second}
+
+	resp, err := client.Post(baseURL+"/api/lan/auth", "application/json", strings.NewReader(`{"pin":""}`))
+	if err != nil {
+		t.Fatalf("empty pin auth request failed: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 when server PIN is empty, got %d", resp.StatusCode)
+	}
+
+	s.SetPIN("907153")
+	for _, wrong := range []string{"", "90715", "9071530", "907154"} {
+		body := fmt.Sprintf(`{"pin":%q}`, wrong)
+		r, err := client.Post(baseURL+"/api/lan/auth", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatalf("wrong pin %q request failed: %v", wrong, err)
+		}
+		r.Body.Close()
+		if r.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("wrong pin %q: expected 401, got %d", wrong, r.StatusCode)
+		}
+	}
+
+	okResp, err := client.Post(baseURL+"/api/lan/auth", "application/json", strings.NewReader(`{"pin":"907153"}`))
+	if err != nil {
+		t.Fatalf("valid pin request failed: %v", err)
+	}
+	okResp.Body.Close()
+	if okResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for valid PIN, got %d", okResp.StatusCode)
 	}
 }
 
@@ -273,6 +397,110 @@ func TestBackupsListAndDownload(t *testing.T) {
 	}
 	if !hasRestore {
 		t.Errorf("downloaded local zip missing restore.bat")
+	}
+}
+
+func TestHandleBackups_ListsMetadataWithoutFullValidation(t *testing.T) {
+	tempDir := testutil.TempDir(t)
+
+	userdataDir := filepath.Join(tempDir, "730", "local", "cfg")
+	if err := os.MkdirAll(userdataDir, 0755); err != nil {
+		t.Fatalf("mkdir userdataDir failed: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(userdataDir, "cs2_video.txt"), []byte("original_video_cfg"), 0644); err != nil {
+		t.Fatalf("write cs2_video.txt failed: %v", err)
+	}
+
+	origZip := filepath.Join(tempDir, "orig.zip")
+	_, err := CreateLANPackage(PackageOptions{
+		AccountID:       "777888",
+		Name:            "FastList_Backup",
+		IncludeUserdata: true,
+		UserdataDir:     filepath.Join(tempDir, "730"),
+		OutputPath:      origZip,
+	})
+	if err != nil {
+		t.Fatalf("CreateLANPackage failed: %v", err)
+	}
+
+	// Tamper with payload content while keeping metadata.json intact.
+	tamperedZip := filepath.Join(tempDir, "CS2Backup_Tampered.zip")
+	r, err := zip.OpenReader(origZip)
+	if err != nil {
+		t.Fatalf("open orig zip failed: %v", err)
+	}
+	defer r.Close()
+
+	buf := new(bytes.Buffer)
+	zw := zip.NewWriter(buf)
+	for _, f := range r.File {
+		w, err := zw.Create(f.Name)
+		if err != nil {
+			t.Fatalf("create entry %s failed: %v", f.Name, err)
+		}
+		if strings.HasSuffix(f.Name, "cs2_video.txt") {
+			_, _ = w.Write([]byte("tampered_non_metadata_content"))
+		} else {
+			rc, err := f.Open()
+			if err != nil {
+				t.Fatalf("open entry %s failed: %v", f.Name, err)
+			}
+			_, _ = io.Copy(w, rc)
+			rc.Close()
+		}
+	}
+	zw.Close()
+	if err := os.WriteFile(tamperedZip, buf.Bytes(), 0644); err != nil {
+		t.Fatalf("write tampered zip failed: %v", err)
+	}
+
+	// Confirm full validation rejects the tampered payload.
+	val, err := ValidatePackage(tamperedZip)
+	if err != nil {
+		t.Fatalf("ValidatePackage unexpected error: %v", err)
+	}
+	if val.AllValid {
+		t.Fatalf("expected tampered zip to fail full validation")
+	}
+
+	s := NewServer()
+	s.SetPort(0)
+	s.SetPINEnabled(false)
+	s.AddZIPBackup(tamperedZip)
+
+	if err := s.Start(); err != nil {
+		t.Fatalf("start failed: %v", err)
+	}
+	defer s.Stop()
+
+	resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/api/lan/backups", s.GetPort()))
+	if err != nil {
+		t.Fatalf("GET /api/lan/backups failed: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 OK, got %d", resp.StatusCode)
+	}
+
+	var data struct {
+		Backups []SharedBackupItem `json:"backups"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
+		t.Fatalf("decode backups failed: %v", err)
+	}
+	if len(data.Backups) != 1 {
+		t.Fatalf("expected 1 backup item, got %d", len(data.Backups))
+	}
+	item := data.Backups[0]
+	if item.BackupName != "FastList_Backup" {
+		t.Errorf("BackupName = %q; want FastList_Backup", item.BackupName)
+	}
+	if item.AccountID != "777888" {
+		t.Errorf("AccountID = %q; want 777888", item.AccountID)
+	}
+	if !item.ContainsUserdata || item.ContainsCfg {
+		t.Errorf("flags = (userdata:%v, cfg:%v); want (true, false)", item.ContainsUserdata, item.ContainsCfg)
 	}
 }
 

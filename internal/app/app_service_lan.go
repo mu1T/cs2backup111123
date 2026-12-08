@@ -102,7 +102,10 @@ func (s *AppService) RegenerateLANPin() (string, error) {
 	if srv == nil {
 		return "", fmt.Errorf("lan server not initialized")
 	}
-	newPIN := srv.RegeneratePIN()
+	newPIN, err := srv.RegeneratePIN()
+	if err != nil {
+		return "", err
+	}
 	s.LogSuccess(fmt.Sprintf("已重新生成局域网访问 PIN 码: %s", newPIN))
 	return newPIN, nil
 }

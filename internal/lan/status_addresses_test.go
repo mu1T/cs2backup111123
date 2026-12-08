@@ -1,6 +1,9 @@
 package lan
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
 
 /**
  * 「可选的本机地址」必须与运行状态无关。
@@ -45,5 +48,27 @@ func TestGetStatus_ReflectsBindAddress(t *testing.T) {
 	srv.SetBindAddress("  10.147.20.5  ")
 	if got := srv.GetStatus().BindAddress; got != "10.147.20.5" {
 		t.Errorf("应去掉首尾空白后写入，实际 %q", got)
+	}
+}
+
+/** 绑定 Shared NIC 启动后，URL 与 AllURLs 均应以 bindAddress 为准，不混入其他网卡地址。 */
+func TestGetStatus_UsesBindAddressForURLAndAllURLs(t *testing.T) {
+	srv := NewServer()
+	srv.SetBindAddress("127.0.0.1")
+	srv.SetPort(0)
+
+	if err := srv.Start(); err != nil {
+		t.Fatalf("failed to start server bound to 127.0.0.1: %v", err)
+	}
+	defer srv.Stop()
+
+	status := srv.GetStatus()
+	wantURL := fmt.Sprintf("http://127.0.0.1:%d", srv.GetPort())
+
+	if status.URL != wantURL {
+		t.Errorf("status.URL = %q; want %q", status.URL, wantURL)
+	}
+	if len(status.AllURLs) != 1 || status.AllURLs[0] != wantURL {
+		t.Errorf("status.AllURLs = %v; want [%s]", status.AllURLs, wantURL)
 	}
 }
