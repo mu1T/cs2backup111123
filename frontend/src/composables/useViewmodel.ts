@@ -49,7 +49,7 @@ function formatCompact(value: number): string {
 }
 
 /**
- * 生成单行分号分隔的 CS2 控制台持枪视角指令。
+ * 生成多行换行的 CS2 控制台持枪视角指令。
  * 强制将 `viewmodel_presetpos 0` 排在首位，确保自定义三轴偏移生效。
  */
 export function formatViewmodelConsoleCommands(vm: ViewmodelConfig): string {
@@ -61,7 +61,7 @@ export function formatViewmodelConsoleCommands(vm: ViewmodelConfig): string {
     `viewmodel_offset_y ${formatCompact(clamped.offset_y)}`,
     `viewmodel_offset_z ${formatCompact(clamped.offset_z)}`,
     `cl_prefer_lefthanded ${clamped.left_handed ? 1 : 0}`,
-  ].join('; ')
+  ].join('\n')
 }
 
 /**

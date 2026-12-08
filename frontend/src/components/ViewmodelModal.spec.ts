@@ -69,7 +69,7 @@ const LOAD_RESULT: ViewmodelLoadResult = {
 const PRESETS: ViewmodelPreset[] = [
   {
     id: 'official-desktop',
-    name: 'Desktop (桌面)',
+    name: 'Desktop',
     category: 'official',
     builtin: true,
     viewmodel: { fov: 60, offset_x: 1, offset_y: 1, offset_z: -1.5, presetpos: 1, left_handed: false },
@@ -198,7 +198,7 @@ describe('ViewmodelModal', () => {
     const copyBtn = wrapper.findAll('.footer-left .btn').find((b) => b.text().includes('复制控制台指令'))
     await copyBtn!.trigger('click')
     await flushPromises()
-    expect(writeTextMock).toHaveBeenCalledWith(expect.stringContaining('viewmodel_presetpos 0;'))
+    expect(writeTextMock).toHaveBeenCalledWith(expect.stringContaining('viewmodel_presetpos 0\n'))
 
     // 写入 autoexec.cfg 并触发 saved 事件
     const saveBtn = wrapper.find('.footer-right .btn-primary')

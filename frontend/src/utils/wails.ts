@@ -1584,7 +1584,7 @@ export const defaultViewmodel = (): ViewmodelConfig => ({
 const MOCK_BUILTIN_VIEWMODEL_PRESETS: ViewmodelPreset[] = [
   {
     id: 'official-desktop',
-    name: 'Desktop (桌面)',
+    name: 'Desktop',
     category: 'official',
     builtin: true,
     viewmodel: { fov: 60, offset_x: 1, offset_y: 1, offset_z: -1.5, presetpos: 1, left_handed: false },
@@ -1592,7 +1592,7 @@ const MOCK_BUILTIN_VIEWMODEL_PRESETS: ViewmodelPreset[] = [
   },
   {
     id: 'official-couch',
-    name: 'Couch (客厅)',
+    name: 'Couch',
     category: 'official',
     builtin: true,
     viewmodel: { fov: 54, offset_x: 0, offset_y: 0, offset_z: -2, presetpos: 2, left_handed: false },
@@ -1600,7 +1600,7 @@ const MOCK_BUILTIN_VIEWMODEL_PRESETS: ViewmodelPreset[] = [
   },
   {
     id: 'official-classic',
-    name: 'Classic (经典)',
+    name: 'Classic',
     category: 'official',
     builtin: true,
     viewmodel: { fov: 68, offset_x: 2.5, offset_y: 0, offset_z: -1.5, presetpos: 3, left_handed: false },

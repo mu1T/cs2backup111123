@@ -76,9 +76,9 @@ func proPresetItem(id, name string, fov, x, y, z float64, presetPos int, leftHan
 // BuiltinPresets 返回全部内置 Viewmodel Preset（官方三档在前，职业选手在后）。
 func BuiltinPresets() []Preset {
 	return []Preset{
-		officialPresetItem("official-desktop", "Desktop (桌面)", PresetPosDesktop, "CS2 官方预设 1 · 居中偏近，视野 60"),
-		officialPresetItem("official-couch", "Couch (客厅)", PresetPosCouch, "CS2 官方预设 2 · 紧凑低视野，适合远距大屏"),
-		officialPresetItem("official-classic", "Classic (经典)", PresetPosClassic, "CS2 官方预设 3 · 职业赛场最常用基准"),
+		officialPresetItem("official-desktop", "Desktop", PresetPosDesktop, "CS2 官方预设 1 · 居中偏近，视野 60"),
+		officialPresetItem("official-couch", "Couch", PresetPosCouch, "CS2 官方预设 2 · 紧凑低视野，适合远距大屏"),
+		officialPresetItem("official-classic", "Classic", PresetPosClassic, "CS2 官方预设 3 · 职业赛场最常用基准"),
 
 		proPresetItem("pro-donk", "donk", 68, 2.5, 0, -1.5, PresetPosClassic, false, "Spirit · 经典 68 FOV 标准持枪"),
 		proPresetItem("pro-zywoo", "ZywOo", 68, 2.5, 0, -1.5, PresetPosClassic, false, "Vitality · 经典 68 FOV 标准持枪"),

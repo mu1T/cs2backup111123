@@ -50,7 +50,7 @@ const SAMPLE_LOAD_RESULT: ViewmodelLoadResult = {
 const SAMPLE_PRESETS: ViewmodelPreset[] = [
   {
     id: 'official-classic',
-    name: 'Classic (经典)',
+    name: 'Classic',
     category: 'official',
     builtin: true,
     viewmodel: { fov: 68, offset_x: 2.5, offset_y: 0, offset_z: -1.5, presetpos: 3, left_handed: false },
@@ -217,7 +217,7 @@ describe('useViewmodel', () => {
 
     const copied = await vm.copyCommands()
     expect(copyText).toHaveBeenCalledWith(copied)
-    expect(copied.startsWith('viewmodel_presetpos 0;')).toBe(true)
+    expect(copied.startsWith('viewmodel_presetpos 0\n')).toBe(true)
 
     const exportedPath = await vm.exportCfg()
     expect(exportedPath).toContain('viewmodel.cfg')
@@ -246,7 +246,14 @@ describe('useViewmodel', () => {
         left_handed: true,
       }),
     ).toBe(
-      'viewmodel_presetpos 0; viewmodel_fov 68; viewmodel_offset_x 2.5; viewmodel_offset_y 0; viewmodel_offset_z -1.5; cl_prefer_lefthanded 1',
+      [
+        'viewmodel_presetpos 0',
+        'viewmodel_fov 68',
+        'viewmodel_offset_x 2.5',
+        'viewmodel_offset_y 0',
+        'viewmodel_offset_z -1.5',
+        'cl_prefer_lefthanded 1',
+      ].join('\n'),
     )
 
     expect(

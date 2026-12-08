@@ -41,7 +41,6 @@ const {
   ghostViewmodel,
   showGhost,
   aspectMode,
-  backgroundMode,
   showCrosshair,
   hiddenBuiltinPresets,
   officialPresets,
@@ -273,7 +272,7 @@ onUnmounted(() => {
             <AsyncViewmodelCanvas
               :viewmodel="draft"
               :aspect-mode="aspectMode"
-              :background-id="backgroundMode"
+              background-id="mirage"
               :crosshair="crosshair"
               :ghost-viewmodel="ghostViewmodel"
               :show-ghost="showGhost"
@@ -295,25 +294,6 @@ onUnmounted(() => {
                 </option>
               </select>
             </label>
-
-            <div class="segmented" role="group" aria-label="背景模式">
-              <button
-                type="button"
-                class="segment"
-                :class="{ active: backgroundMode === 'mirage' }"
-                @click="backgroundMode = 'mirage'"
-              >
-                Mirage 实景
-              </button>
-              <button
-                type="button"
-                class="segment"
-                :class="{ active: backgroundMode === 'solid' }"
-                @click="backgroundMode = 'solid'"
-              >
-                纯色背景
-              </button>
-            </div>
 
             <div class="segmented" role="group" aria-label="持枪左右手">
               <button
@@ -376,7 +356,7 @@ onUnmounted(() => {
 
           <div class="command-preview-strip">
             <span class="command-preview-label">控制台指令</span>
-            <code class="command-preview-code mono-font">{{ consoleCommands }}</code>
+            <pre class="command-preview-code mono-font">{{ consoleCommands }}</pre>
           </div>
         </section>
 
@@ -653,9 +633,9 @@ onUnmounted(() => {
   position: relative;
   display: flex;
   flex-direction: column;
-  width: 1120px;
-  max-width: 96vw;
-  max-height: 92vh;
+  width: 1380px;
+  max-width: 97vw;
+  max-height: 94vh;
   background-color: var(--bg-surface, #262626);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-lg, 8px);
@@ -823,7 +803,7 @@ onUnmounted(() => {
 
 .dialog-body {
   display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(320px, 0.95fr);
+  grid-template-columns: minmax(0, 1fr) 340px;
   gap: 16px;
   padding: 14px 18px;
   overflow-y: auto;
@@ -930,9 +910,10 @@ onUnmounted(() => {
 
 .command-preview-strip {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 10px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 8px 10px;
   border-radius: var(--radius-control);
   border: 1px solid var(--border-color);
   background: rgba(0, 0, 0, 0.24);
@@ -945,10 +926,11 @@ onUnmounted(() => {
 }
 
 .command-preview-code {
+  margin: 0;
   color: var(--color-text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.5;
 }
 
 .controls-column {
