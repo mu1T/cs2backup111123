@@ -20,6 +20,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"cs2backup/internal/version"
 )
 
 // SharedBackupItem represents a backup item available for LAN download.
@@ -106,7 +108,7 @@ func NewServer() *Server {
 	s := &Server{
 		port:           8765,
 		shareName:      hostname,
-		appVersion:     "2.0.0",
+		appVersion:     version.Version,
 		pinEnabled:     false,
 		sharedLocals:   make(map[string]SharedLocalInfo),
 		sessions:       make(map[string]time.Time),

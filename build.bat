@@ -36,6 +36,22 @@ if errorlevel 1 (
     )
 )
 
+:: Resolve application version: CLI arg -> latest git tag -> wails.json productVersion
+set "APP_VERSION=%~1"
+if "!APP_VERSION!"=="" (
+    for /f "delims=" %%V in ('git describe --tags --abbrev=0 2^>nul') do set "APP_VERSION=%%V"
+)
+if "!APP_VERSION!"=="" (
+    for /f "delims=" %%V in ('powershell -NoProfile -Command "(Get-Content -Raw 'wails.json' | ConvertFrom-Json).info.productVersion" 2^>nul') do set "APP_VERSION=%%V"
+)
+if "!APP_VERSION!"=="" set "APP_VERSION=0.0.0"
+
+:: Strip leading v/V prefix if present
+if /i "!APP_VERSION:~0,1!"=="v" set "APP_VERSION=!APP_VERSION:~1!"
+
+echo   Version: !APP_VERSION!
+echo ========================================================
+
 :: 1. Build frontend bundle
 echo [1/3] Building production frontend bundle via Vite...
 cd frontend
@@ -47,25 +63,31 @@ if errorlevel 1 (
 )
 cd ..
 
-:: 2. Ensure Windows resource syso with embedded icon and manifest
-echo [2/3] Checking Windows resources and embedded application icon...
-if not exist "rsrc_windows_amd64.syso" (
-    where go-winres >nul 2>&1
-    if errorlevel 1 (
-        if exist "%USERPROFILE%\go\bin\go-winres.exe" (
-            set "PATH=%PATH%;%USERPROFILE%\go\bin"
-        ) else (
-            echo Installing go-winres to compile Windows application resources...
-            go install github.com/tc-hib/go-winres@latest
-            set "PATH=%PATH%;%USERPROFILE%\go\bin"
+:: 2. Always regenerate Windows resource syso with current version, icon and manifest
+echo [2/3] Generating Windows resources (rsrc_windows_amd64.syso) for version !APP_VERSION!...
+where go-winres >nul 2>&1
+if errorlevel 1 (
+    if exist "%USERPROFILE%\go\bin\go-winres.exe" (
+        set "PATH=%PATH%;%USERPROFILE%\go\bin"
+    ) else (
+        echo Installing go-winres to compile Windows application resources...
+        go install github.com/tc-hib/go-winres@latest
+        if errorlevel 1 (
+            echo [ERROR] Failed to install go-winres!
+            exit /b 1
         )
+        set "PATH=%PATH%;%USERPROFILE%\go\bin"
     )
-    go-winres simply --arch amd64 --icon img/app_icon.ico --manifest gui --product-version 2.0.0 --file-version 2.0.0 --product-name "CS2 Config Backup & Sync" --file-description "CS2 Config Backup & Sync Desktop Application" --copyright "Copyright 2026" --original-filename cs2backup.exe
+)
+go-winres simply --arch amd64 --icon img/app_icon.ico --manifest gui --product-version !APP_VERSION! --file-version !APP_VERSION! --product-name "CS2 Config Backup & Sync" --file-description "CS2 Config Backup & Sync Desktop Application" --copyright "Copyright 2026" --original-filename cs2backup.exe
+if errorlevel 1 (
+    echo [ERROR] go-winres resource generation failed!
+    exit /b 1
 )
 
-:: 3. Compile portable Windows executable
+:: 3. Compile portable Windows executable with injected version
 echo [3/3] Compiling portable single-file executable cs2backup.exe...
-go build -tags "desktop,production" -ldflags "-s -w -H windowsgui" -o cs2backup.exe .
+go build -tags "desktop,production" -ldflags "-s -w -H windowsgui -X cs2backup/internal/version.Version=!APP_VERSION!" -o cs2backup.exe .
 if errorlevel 1 (
     echo [ERROR] Go compilation failed!
     exit /b 1
@@ -77,8 +99,9 @@ for %%F in (cs2backup.exe) do set size=%%~zF
 set /a sizeMB=!size! / 1048576
 echo ========================================================
 echo   BUILD SUCCESSFUL!
-echo   Output: %~dp0cs2backup.exe
-echo   Size:   !size! bytes [~!sizeMB! MB]
+echo   Version: !APP_VERSION!
+echo   Output:  %~dp0cs2backup.exe
+echo   Size:    !size! bytes [~!sizeMB! MB]
 echo ========================================================
 exit /b 0
 

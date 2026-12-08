@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"cs2backup/internal/version"
 )
 
 const (
@@ -62,7 +64,7 @@ func NewDiscoveryService(httpPort int, shareName, appVersion string) *DiscoveryS
 		shareName = "CS2-Client"
 	}
 	if appVersion == "" {
-		appVersion = "2.0.0"
+		appVersion = version.Version
 	}
 	return &DiscoveryService{
 		udpPort:    DefaultUDPPort,
