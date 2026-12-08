@@ -20,7 +20,7 @@
  * 重新生成绑定：`wails generate module`（需要 Wails v2 CLI）。
  */
 
-import type { backup, crosshair, lan, steam, video } from '../../wailsjs/go/models'
+import type { backup, crosshair, lan, steam, video, viewmodel } from '../../wailsjs/go/models'
 import type {
   Crosshair,
   UserCardInfo,
@@ -29,6 +29,10 @@ import type {
   VideoPreset,
   GameCFGFile,
   FileDiffItem,
+  ViewmodelConfig,
+  ViewmodelLoadResult,
+  ViewmodelWriteReport,
+  ViewmodelPreset,
 } from './index'
 
 /** 只取数据字段，把方法剔掉。 */
@@ -52,6 +56,10 @@ assertCovers<Covers<LANServerStatus, lan.LANServerStatus>>()
 assertCovers<Covers<VideoPreset, video.VideoPreset>>()
 assertCovers<Covers<GameCFGFile, backup.GameCFGFile>>()
 assertCovers<Covers<FileDiffItem, backup.FileDiffItem>>()
+assertCovers<Covers<ViewmodelConfig, viewmodel.Viewmodel>>()
+assertCovers<Covers<ViewmodelLoadResult, viewmodel.LoadResult>>()
+assertCovers<Covers<ViewmodelWriteReport, viewmodel.WriteReport>>()
+assertCovers<Covers<ViewmodelPreset, viewmodel.Preset>>()
 
 // 引用一下，避免被判为未使用。
 void assertCovers
