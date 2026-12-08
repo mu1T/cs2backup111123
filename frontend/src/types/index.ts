@@ -39,6 +39,15 @@ export interface SnapshotInfo {
   file_hashes: Record<string, string>
 }
 
+export const ALL_RESTORE_CATEGORIES = ['keys', 'convars', 'video', 'machine', 'other'] as const
+export type RestoreCategory = (typeof ALL_RESTORE_CATEGORIES)[number]
+
+export interface RestoreResult {
+  dropped_versions: string[]
+  selective: boolean
+  categories: string[]
+}
+
 // Diff types
 export type DiffType = 'same' | 'add' | 'del' | 'mod'
 

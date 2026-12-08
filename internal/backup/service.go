@@ -242,6 +242,15 @@ func (s *Service) BackupUserWithReport(accountID string) ([]string, error) {
 // 与 RestoreUser 的区别：RestoreUser 只认 userdata_backup 镜像（最新那份），
 // 这个方法能回到任意一个历史版本，并且还原后会把镜像刷到该版本。
 func (s *Service) RestoreVersion(accountID, versionID string) ([]string, error) {
+	res, err := s.RestoreVersionSelective(accountID, versionID, nil)
+	if res == nil {
+		return nil, err
+	}
+	return res.DroppedVersions, err
+}
+
+// RestoreVersionSelective 把账号还原到指定历史版本（支持按分类选择性还原），并在还原前自动留底。
+func (s *Service) RestoreVersionSelective(accountID, snapshotID string, categories []string) (*RestoreResult, error) {
 	unlock := s.lockAccount(accountID)
 	defer unlock()
 
@@ -254,7 +263,7 @@ func (s *Service) RestoreVersion(accountID, versionID string) ([]string, error) 
 	if sp == "" || bp == "" {
 		return nil, errors.New("steam path or backup path is not configured")
 	}
-	return RestoreVersion(sp, bp, accountID, versionID, keep)
+	return RestoreVersionSelective(sp, bp, accountID, snapshotID, keep, categories)
 }
 
 // PreviewPrune 返回「如果现在按上限收敛，会删掉哪些版本」，一个都不删。
@@ -322,11 +331,22 @@ func (s *Service) SetRetentionLimit(n int) error {
 // RestoreUser creates a rollback snapshot of current target userdata/730,
 // and copies backupPath/userdata_backup/<sourceAccountID>/730 into target userdata/730.
 func (s *Service) RestoreUser(targetAccountID, sourceAccountID string) error {
+	return s.RestoreUserSelective(targetAccountID, sourceAccountID, nil)
+}
+
+// RestoreUserSelective restores userdata/730 from backupPath/userdata_backup/<sourceAccountID>/730
+// into target userdata/730, either in full or restricted to selected categories.
+func (s *Service) RestoreUserSelective(targetAccountID, sourceAccountID string, categories []string) error {
 	if targetAccountID == "" {
 		return errors.New("target account ID cannot be empty")
 	}
 	if sourceAccountID == "" {
 		sourceAccountID = targetAccountID
+	}
+
+	selected, _, isFull, err := normalizeRestoreCategories(categories)
+	if err != nil {
+		return err
 	}
 
 	unlock := s.lockAccount(targetAccountID)
@@ -335,6 +355,7 @@ func (s *Service) RestoreUser(targetAccountID, sourceAccountID string) error {
 	s.mu.RLock()
 	sp := s.steamPath
 	bp := s.backupPath
+	keep := s.retentionLimit
 	s.mu.RUnlock()
 
 	if sp == "" || bp == "" {
@@ -349,7 +370,7 @@ func (s *Service) RestoreUser(targetAccountID, sourceAccountID string) error {
 	dst := filepath.Join(sp, "userdata", targetAccountID, "730")
 	rollbackDir := filepath.Join(bp, "restore_originals", "user_730", targetAccountID)
 
-	// Save rollback point of existing destination data if present
+	// Save rollback point and automatic pre-restore snapshot of existing destination data if present.
 	if fi, err := os.Stat(dst); err == nil && fi.IsDir() {
 		if _, err := os.Stat(rollbackDir); err == nil {
 			_ = os.RemoveAll(rollbackDir)
@@ -357,12 +378,20 @@ func (s *Service) RestoreUser(targetAccountID, sourceAccountID string) error {
 		if err := CopyDir(dst, rollbackDir); err != nil {
 			return fmt.Errorf("failed to create rollback snapshot at %s: %w", rollbackDir, err)
 		}
-		if err := os.RemoveAll(dst); err != nil {
-			return fmt.Errorf("failed to clear destination directory %s: %w", dst, err)
+		if _, _, err := createSnapshotInternal(sp, bp, targetAccountID, "还原前自动留底", keep, false); err != nil {
+			return fmt.Errorf("还原前自动历史版本留底失败，已中止: %w", err)
+		}
+		if isFull {
+			if err := os.RemoveAll(dst); err != nil {
+				return fmt.Errorf("failed to clear destination directory %s: %w", dst, err)
+			}
 		}
 	}
 
-	return CopyDir(src, dst)
+	if isFull {
+		return CopyDir(src, dst)
+	}
+	return CopyDirFiltered(src, dst, selected)
 }
 
 // BackupGameCFG backs up CS2 game configuration files according to the specified mode ("all", "custom", "selected").

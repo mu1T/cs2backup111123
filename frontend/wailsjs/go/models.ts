@@ -141,6 +141,22 @@ export namespace backup {
 	        this.read_only = source["read_only"];
 	    }
 	}
+	export class RestoreResult {
+	    dropped_versions: string[];
+	    selective: boolean;
+	    categories: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new RestoreResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.dropped_versions = source["dropped_versions"];
+	        this.selective = source["selective"];
+	        this.categories = source["categories"];
+	    }
+	}
 	export class SnapshotInfo {
 	    id: string;
 	    account_id: string;

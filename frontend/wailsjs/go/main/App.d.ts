@@ -148,7 +148,11 @@ export function RestoreSnapshot(arg1:string,arg2:string):Promise<void>;
 
 export function RestoreUser(arg1:string,arg2:string):Promise<void>;
 
+export function RestoreUserSelective(arg1:string,arg2:string,arg3:Array<string>):Promise<void>;
+
 export function RestoreVersion(arg1:string,arg2:string):Promise<void>;
+
+export function RestoreVersionSelective(arg1:string,arg2:string,arg3:Array<string>):Promise<backup.RestoreResult>;
 
 export function RollbackGameCFG():Promise<number>;
 
