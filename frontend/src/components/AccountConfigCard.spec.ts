@@ -20,7 +20,11 @@ const mountCard = (props: Record<string, unknown> = {}, summary: Partial<Account
   return mount(AccountConfigCard, {
     props: {
       user: USER,
-      summary: { video: { ...base.video, ...summary.video }, crosshair: { ...base.crosshair, ...summary.crosshair } },
+      summary: {
+        video: { ...base.video, ...summary.video },
+        crosshair: { ...base.crosshair, ...summary.crosshair },
+        viewmodel: { ...base.viewmodel, ...summary.viewmodel },
+      },
       ...props,
     },
   })
@@ -128,6 +132,24 @@ describe('AccountConfigCard 事件', () => {
     wrapper.findAll('.account-actions-area > button').forEach((b) =>
       expect(b.attributes('disabled')).toBeDefined()
     )
+  })
+  it('持枪视角摘要条展示参数与来源，点击按钮抛出 open-viewmodel', async () => {
+    const wrapper = mountCard(
+      {},
+      {
+        viewmodel: {
+          text: 'FOV 68 · X 2.5 Y 0 Z -1.5 · 右手',
+          sourceLabel: '来自 autoexec.cfg',
+          fromAutoexec: true,
+          loading: false,
+        },
+      },
+    )
+    expect(wrapper.find('.viewmodel-metric').text()).toBe('FOV 68 · X 2.5 Y 0 Z -1.5 · 右手')
+    expect(wrapper.find('.viewmodel-source-badge').text()).toContain('来自 autoexec.cfg')
+
+    await wrapper.find('.viewmodel-summary-actions .btn-chip-action').trigger('click')
+    expect(wrapper.emitted('open-viewmodel')).toHaveLength(1)
   })
 })
 

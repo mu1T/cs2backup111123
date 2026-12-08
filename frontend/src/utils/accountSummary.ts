@@ -1,11 +1,9 @@
+import type { ViewmodelConfig, ViewmodelLoadResult } from '../types'
+
 /**
- * 账号卡片上的两条摘要：画质与准星。
+ * 账号卡片上的三条摘要：画质、准星与持枪视角。
  *
- * 这两个摘要原本是九个独立 prop，穿过 seam 只为在卡片里拼两行字：
- * 父视图因此成了「画质怎么显示」「准星开关怎么翻译成人话」的唯一知情者，
- * 卡片的 spec 也要准备九项 fixture 才能渲染。
- *
- * 现在拼字符串的活在这一层做完，卡片只收一个对象。
+ * 拼字符串的活在这一层做完，卡片只收一个对象。
  * 新增一条摘要信息 = 这里加字段 + 卡片加一行，父视图不用动。
  */
 
@@ -37,9 +35,22 @@ export interface CrosshairSummary {
   toggleOff: boolean
 }
 
+/** 持枪视角摘要条。 */
+export interface ViewmodelSummary {
+  /** 例如「FOV 68 · X 2.5 Y 0 Z -1.5 · 右手」。空串表示尚未读取。 */
+  text: string
+  /** 生效来源标签，例如「来自 autoexec.cfg」「来自本地配置」「引擎默认」。 */
+  sourceLabel: string
+  /** 是否由 autoexec.cfg 覆盖生效，供徽标换色用。 */
+  fromAutoexec: boolean
+  /** 正在读取持枪视角设置。 */
+  loading: boolean
+}
+
 export interface AccountSummary {
   video: VideoSummary
   crosshair: CrosshairSummary
+  viewmodel: ViewmodelSummary
 }
 
 export function emptyAccountSummary(): AccountSummary {
@@ -53,6 +64,7 @@ export function emptyAccountSummary(): AccountSummary {
       loading: false,
     },
     crosshair: { text: '', shareCode: '', toggleLabel: '', toggleOff: false },
+    viewmodel: { text: '', sourceLabel: '', fromAutoexec: false, loading: false },
   }
 }
 
@@ -66,4 +78,40 @@ export function describeCrosshairToggle(raw: string): { label: string; off: bool
   if (!v) return { label: '跟随游戏内设置', off: false }
   if (v === '0' || v === 'false') return { label: '已关闭', off: true }
   return { label: '已开启', off: false }
+}
+
+function formatCompactNumber(value: number): string {
+  if (!Number.isFinite(value)) return '0'
+  const rounded = Math.round(value * 100) / 100
+  return String(rounded === 0 ? 0 : rounded)
+}
+
+/**
+ * 格式化持枪视角摘要文案，例如「FOV 68 · X 2.5 Y 0 Z -1.5 · 右手」。
+ */
+export function formatViewmodelSummary(vm: ViewmodelConfig | null | undefined): string {
+  if (!vm) return ''
+  const fov = formatCompactNumber(vm.fov)
+  const x = formatCompactNumber(vm.offset_x)
+  const y = formatCompactNumber(vm.offset_y)
+  const z = formatCompactNumber(vm.offset_z)
+  const hand = vm.left_handed ? '左手' : '右手'
+  return `FOV ${fov} · X ${x} Y ${y} Z ${z} · ${hand}`
+}
+
+/**
+ * 将后端三层聚合读取结果翻译为面向用户的生效来源标签。
+ */
+export function describeViewmodelSource(
+  result: Pick<ViewmodelLoadResult, 'from_autoexec' | 'sources'> | null | undefined,
+): { label: string; fromAutoexec: boolean } {
+  if (!result) return { label: '', fromAutoexec: false }
+  if (result.from_autoexec) {
+    return { label: '来自 autoexec.cfg', fromAutoexec: true }
+  }
+  const sourceValues = Object.values(result.sources || {})
+  if (sourceValues.some((src) => src === 'user_convars' || src === 'machine_convars')) {
+    return { label: '来自本地配置', fromAutoexec: false }
+  }
+  return { label: '引擎默认', fromAutoexec: false }
 }

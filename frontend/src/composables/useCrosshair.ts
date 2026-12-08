@@ -1,7 +1,7 @@
 import { ref } from 'vue'
 import { describeCrosshair } from '../utils/crosshairGeometry'
 import { getCrosshairState } from '../utils/wails'
-import type { CrosshairSaveResult } from '../types'
+import type { Crosshair, CrosshairSaveResult } from '../types'
 
 export interface UseCrosshairOptions {
   /** 弹一条提示条。 */
@@ -24,6 +24,7 @@ export function useCrosshair(opts: UseCrosshairOptions) {
   const summary = ref('')
   const shareCode = ref('')
   const toggle = ref('')
+  const currentCrosshair = ref<Crosshair | null>(null)
 
   /** 重读 autoexec.cfg 里的准星设置。读不到不算错——没配 Steam 路径时本来就读不到。 */
   async function load() {
@@ -32,10 +33,12 @@ export function useCrosshair(opts: UseCrosshairOptions) {
       summary.value = describeCrosshair(state.parsed.crosshair)
       shareCode.value = state.share_code
       toggle.value = state.parsed.display_toggle
+      currentCrosshair.value = state.parsed.crosshair
     } catch (err) {
       summary.value = ''
       shareCode.value = ''
       toggle.value = ''
+      currentCrosshair.value = null
       console.warn('Failed to load crosshair state:', err)
     }
   }
@@ -71,5 +74,5 @@ export function useCrosshair(opts: UseCrosshairOptions) {
     opts.logAction('准星设置已写入 autoexec.cfg')
   }
 
-  return { modalVisible, summary, shareCode, toggle, load, open, close, handleSaved }
+  return { modalVisible, summary, shareCode, toggle, currentCrosshair, load, open, close, handleSaved }
 }

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
-import type { UserCardInfo, SnapshotInfo, VideoPreset, CrosshairSaveResult } from '../types'
+import { ref, computed, defineAsyncComponent, onMounted, onUnmounted } from 'vue'
+import type { UserCardInfo, SnapshotInfo, VideoPreset, CrosshairSaveResult, ViewmodelWriteReport } from '../types'
 import SvgIcon from '../components/SvgIcon.vue'
 import DiffModal from '../components/DiffModal.vue'
 import VideoSettingsModal from '../components/VideoSettingsModal.vue'
@@ -25,6 +25,7 @@ import { describeCrosshairToggle, type AccountSummary } from '../utils/accountSu
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
 import { useCrosshair } from '../composables/useCrosshair'
+import { useViewmodel } from '../composables/useViewmodel'
 import { usePaths } from '../composables/usePaths'
 import { useSteamProcess } from '../composables/useSteamProcess'
 import { useVideoSummary } from '../composables/useVideoSummary'
@@ -57,6 +58,7 @@ const {
   summary: crosshairSummary,
   shareCode: crosshairShareCode,
   toggle: crosshairToggle,
+  currentCrosshair,
   load: loadCrosshairSummary,
   open: openCrosshairModal,
   close: closeCrosshairModal,
@@ -65,6 +67,27 @@ const {
   showMessage,
   logAction: (msg) => emit('log-action', msg),
 })
+
+// 持枪视角工坊弹窗采用异步懒加载，确保 Three.js 拆入独立 chunk 不影响首屏。
+const ViewmodelModal = defineAsyncComponent(() => import('../components/ViewmodelModal.vue'))
+
+const {
+  modalVisible: viewmodelModalVisible,
+  summaryText: viewmodelSummaryText,
+  sourceLabel: viewmodelSourceLabel,
+  fromAutoexec: viewmodelFromAutoexec,
+  loading: viewmodelLoading,
+  load: loadViewmodelSummary,
+  open: openViewmodelModal,
+  close: closeViewmodelModal,
+  handleSaved: handleViewmodelSavedRaw,
+} = useViewmodel({
+  showMessage,
+  logAction: (msg) => emit('log-action', msg),
+})
+
+const handleViewmodelSaved = (report: ViewmodelWriteReport) =>
+  handleViewmodelSavedRaw(report, selectedAccountId.value)
 
 // 三个路径（Steam / 备份 / 手动 CS2 目录）与「打开资源管理器」。
 const {
@@ -91,6 +114,9 @@ const {
     await loadBackedUpAccounts()
     await loadCfgFiles()
     await loadCrosshairSummary()
+    if (selectedAccountId.value && selectedAccountId.value !== 'game_cfg') {
+      await loadViewmodelSummary(selectedAccountId.value)
+    }
   },
 })
 
@@ -362,6 +388,7 @@ const accounts = useAccounts({
       await loadSnapshots(aid)
       await loadLaunchOptions(aid)
       await loadAccountVideoSummary(aid)
+      await loadViewmodelSummary(aid)
     }
   },
 })
@@ -414,6 +441,12 @@ const accountSummary = computed<AccountSummary>(() => {
       toggleLabel: toggle.label,
       toggleOff: toggle.off,
     },
+    viewmodel: {
+      text: viewmodelSummaryText.value,
+      sourceLabel: viewmodelSourceLabel.value,
+      fromAutoexec: viewmodelFromAutoexec.value,
+      loading: viewmodelLoading.value,
+    },
   }
 })
 
@@ -454,6 +487,7 @@ const selectUser = async (u: UserCardInfo) => {
   await loadSnapshots(u.account_id)
   await loadLaunchOptions(u.account_id)
   await loadAccountVideoSummary(u.account_id)
+  await loadViewmodelSummary(u.account_id)
   await checkRollbackStatus()
 }
 
@@ -507,7 +541,15 @@ const handleGlobalEsc = (e: KeyboardEvent) => {
   if (e.key !== 'Escape') return
   // 优先级更高的小弹窗自行处理 Esc，避免一次按键关闭两层
   if (confirmState.value.visible) return
-  if (videoModalVisible.value || isTextEditorOpen.value || restoreSourceModalVisible.value || diffModalVisible.value) return
+  if (
+    videoModalVisible.value ||
+    viewmodelModalVisible.value ||
+    crosshairModalVisible.value ||
+    isTextEditorOpen.value ||
+    restoreSourceModalVisible.value ||
+    diffModalVisible.value
+  )
+    return
 
   if (launchOptionsSteamPromptVisible.value) {
     confirmSaveLaunchOptions(false)
@@ -929,6 +971,7 @@ onUnmounted(() => {
             @restore="openRestoreSourceModal"
             @rollback="handleRollbackUser"
             @open-crosshair="openCrosshairModal"
+            @open-viewmodel="openViewmodelModal"
           />
 
           <!-- Dedicated Shared Game CFG Workbench Card (When Shared Game CFG is selected) -->
@@ -1003,6 +1046,18 @@ onUnmounted(() => {
       :username="selectedUser?.username || ''"
       @close="closeCrosshairModal"
       @saved="handleCrosshairSaved"
+    />
+
+    <!-- Viewmodel Workshop Modal (Async lazy chunk for Three.js) -->
+    <ViewmodelModal
+      v-if="viewmodelModalVisible"
+      :visible="viewmodelModalVisible"
+      :account-id="selectedAccountId"
+      :username="selectedUser?.username || ''"
+      :video-settings="currentRawVideoSettings"
+      :crosshair="currentCrosshair"
+      @close="closeViewmodelModal"
+      @saved="handleViewmodelSaved"
     />
 
 

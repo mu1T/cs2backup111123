@@ -21,7 +21,7 @@ const props = withDefaults(
     copyOptionsSuccess?: boolean
     actionLoading?: boolean
     canRollback?: boolean
-    /** 画质与准星两条摘要，字符串已在这一层拼好。 */
+    /** 画质、准星与持枪视角三条摘要，字符串已在这一层拼好。 */
     summary?: AccountSummary
   }>(),
   {
@@ -47,6 +47,7 @@ defineEmits<{
   (e: 'restore'): void
   (e: 'rollback'): void
   (e: 'open-crosshair'): void
+  (e: 'open-viewmodel'): void
 }>()
 
 /**
@@ -248,6 +249,44 @@ const defaultPreset = computed(() => {
         >
           <SvgIcon name="sliders" size="12" />
           <span>调整准星</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- 持枪视角摘要条：FOV / 三轴偏移 / 左右手 / 生效来源 + 打开工坊 -->
+    <div class="viewmodel-summary-strip">
+      <div class="viewmodel-summary-meta">
+        <SvgIcon name="eye" size="13" class="text-accent" />
+        <span class="viewmodel-metric mono-font" :title="summary.viewmodel.text">
+          {{
+            summary.viewmodel.loading
+              ? '正在读取持枪视角…'
+              : summary.viewmodel.text || '未检测到持枪视角配置'
+          }}
+        </span>
+        <span
+          v-if="summary.viewmodel.sourceLabel"
+          class="viewmodel-source-badge"
+          :class="{ autoexec: summary.viewmodel.fromAutoexec }"
+          :title="
+            summary.viewmodel.fromAutoexec
+              ? '当前持枪视角由 autoexec.cfg 覆盖生效'
+              : '当前持枪视角来自 CS2 本地配置或引擎默认'
+          "
+        >
+          <SvgIcon :name="summary.viewmodel.fromAutoexec ? 'check' : 'info'" size="11" />
+          <span>{{ summary.viewmodel.sourceLabel }}</span>
+        </span>
+      </div>
+      <div class="viewmodel-summary-actions">
+        <button
+          class="btn-chip-action"
+          :disabled="actionLoading"
+          title="打开持枪视角工坊：1:1 实时预览、预设管理、一键写入 autoexec.cfg"
+          @click="$emit('open-viewmodel')"
+        >
+          <SvgIcon name="eye" size="12" />
+          <span>调整持枪视角</span>
         </button>
       </div>
     </div>
@@ -520,6 +559,51 @@ const defaultPreset = computed(() => {
   background: var(--status-warning-fill);
 }
 .crosshair-summary-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+/* 持枪视角摘要条：与画质、准星摘要条保持同构布局 */
+.viewmodel-summary-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 12px;
+  background: rgba(0, 0, 0, 0.18);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-control);
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+.viewmodel-summary-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.viewmodel-metric {
+  color: var(--color-text);
+  font-size: 12px;
+}
+.viewmodel-source-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  color: var(--color-text-muted);
+  background: rgba(255, 255, 255, 0.05);
+}
+.viewmodel-source-badge.autoexec {
+  color: #b6e8af;
+  background: var(--status-success-fill);
+}
+.viewmodel-summary-actions {
   display: flex;
   align-items: center;
   gap: 6px;
