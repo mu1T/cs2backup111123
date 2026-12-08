@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import type { ActiveTab } from '../types'
 import SvgIcon from './SvgIcon.vue'
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     activeTab: ActiveTab
     version?: string
@@ -14,6 +15,13 @@ withDefaults(
   }
 )
 
+const displayVersion = computed(() => {
+  const v = props.version.trim()
+  if (!v) return ''
+  if (/^v/i.test(v) || v.toLowerCase() === 'dev') return v
+  return `v${v}`
+})
+
 const emit = defineEmits<{
   (e: 'change-tab', tab: ActiveTab): void
   (e: 'open-lan'): void
@@ -24,7 +32,7 @@ const emit = defineEmits<{
   <header class="topbar">
     <div class="brand">
       <img src="/app_icon.ico" alt="" class="brand-app-icon" aria-hidden="true" />
-      <span v-if="version" class="version-badge mono-font">v{{ version }}</span>
+      <span v-if="displayVersion" class="version-badge mono-font">{{ displayVersion }}</span>
     </div>
 
     <nav class="nav-tabs" role="tablist">

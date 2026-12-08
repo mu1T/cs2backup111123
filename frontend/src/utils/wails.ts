@@ -49,7 +49,7 @@ export const getAppInfo = async (): Promise<AppInfo> => {
   }
   return {
     name: 'CS2 Config Backup & Sync',
-    version: '2.0.0 (Web/Dev)',
+    version: 'dev',
     description: 'CS2 个人配置备份与局域网同步工具',
     os: 'browser',
     arch: 'x64',

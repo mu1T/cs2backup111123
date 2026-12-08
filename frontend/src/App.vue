@@ -25,7 +25,7 @@ const logs = ref<LogEntry[]>([])
 const lanRunning = ref(false)
 const appInfo = ref<AppInfo>({
   name: 'CS2 Config Backup & Sync',
-  version: '2.0.0',
+  version: '',
   description: 'CS2 配置备份与同步',
   os: 'windows',
   arch: 'amd64',
