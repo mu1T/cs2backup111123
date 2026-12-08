@@ -14,6 +14,7 @@ const wailsMocks = vi.hoisted(() => ({
   hideBuiltinViewmodelPreset: vi.fn(),
   restoreBuiltinViewmodelPresets: vi.fn(),
   listHiddenBuiltinViewmodelPresets: vi.fn(),
+  setWindowFullscreen: vi.fn(),
 }))
 
 vi.mock('../utils/wails', () => wailsMocks)
@@ -207,5 +208,51 @@ describe('ViewmodelModal', () => {
     expect(wailsMocks.saveViewmodelToAutoexec).toHaveBeenCalledTimes(1)
     expect(wrapper.emitted('saved')?.[0]).toEqual([WRITE_REPORT])
     expect(wrapper.find('.toast-banner').text()).toContain('覆盖 2 项，新增 1 项')
+  })
+
+  it('支持全屏预览、悬浮调参、Esc 优先退出全屏与卸载兜底还原', async () => {
+    wailsMocks.setWindowFullscreen.mockResolvedValue(undefined)
+    const wrapper = mountModal({
+      visible: true,
+      accountId: '123456',
+      username: 'PlayerOne',
+    })
+    await flushPromises()
+
+    // 进入全屏预览
+    const fsBtn = wrapper.findAll('.preview-toolbar button').find((b) => b.text().includes('全屏预览'))
+    expect(fsBtn).toBeDefined()
+    await fsBtn!.trigger('click')
+    await flushPromises()
+
+    expect(wailsMocks.setWindowFullscreen).toHaveBeenCalledWith(true)
+    expect(wrapper.find('.winui-dialog.is-fullscreen').exists()).toBe(true)
+    expect(wrapper.find('.fullscreen-hud').exists()).toBe(true)
+
+    // 全屏悬浮调参条可实时修改 fov 并联动 3D 画布
+    const hudFovRange = wrapper.find('.fullscreen-hud input[aria-label="全屏 viewmodel_fov 滑杆"]')
+    expect(hudFovRange.exists()).toBe(true)
+    await hudFovRange.setValue('62')
+    expect(wrapper.find('.viewmodel-canvas-stub').attributes('data-fov')).toBe('62')
+
+    // 收起与展开悬浮调参滑杆
+    const collapseBtn = wrapper.findAll('.fullscreen-hud button').find((b) => b.text().includes('收起调参'))
+    expect(collapseBtn).toBeDefined()
+    await collapseBtn!.trigger('click')
+    expect(wrapper.find('.fullscreen-hud-sliders').exists()).toBe(false)
+
+    // 按 Esc 优先退出全屏而不关闭弹窗
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await flushPromises()
+    expect(wailsMocks.setWindowFullscreen).toHaveBeenLastCalledWith(false)
+    expect(wrapper.find('.winui-dialog.is-fullscreen').exists()).toBe(false)
+    expect(wrapper.emitted('close')).toBeUndefined()
+
+    // 再次进入全屏后直接卸载组件，应自动兜底退出全屏
+    await fsBtn!.trigger('click')
+    await flushPromises()
+    expect(wailsMocks.setWindowFullscreen).toHaveBeenLastCalledWith(true)
+    wrapper.unmount()
+    expect(wailsMocks.setWindowFullscreen).toHaveBeenLastCalledWith(false)
   })
 })

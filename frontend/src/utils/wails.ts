@@ -4,6 +4,7 @@ import { mockUsers, createMockGameCFGFiles, createMockUserCFGFiles, createMockSn
 // 用它而不是直接写 App.X，是为了让调用签名由 Go 侧决定——
 // 后端改了参数或方法名，这里会编译失败，而不是运行时静默返回 undefined。
 import * as App from '../../wailsjs/go/main/App'
+import { WindowFullscreen, WindowUnfullscreen } from '../../wailsjs/runtime/runtime'
 import type { crosshair as WireCrosshair, viewmodel as WireViewmodel } from '../../wailsjs/go/models'
 
 /**
@@ -1829,4 +1830,32 @@ export const listHiddenBuiltinViewmodelPresets = async (): Promise<ViewmodelPres
   }
   const hidden = readMockHiddenViewmodelPresets()
   return MOCK_BUILTIN_VIEWMODEL_PRESETS.filter((p) => hidden.includes(p.id))
+}
+
+/**
+ * 切换桌面应用窗口全屏状态：
+ * Wails 桌面端调用原生 WindowFullscreen / WindowUnfullscreen；
+ * 浏览器预览模式降级调用 Fullscreen API。
+ */
+export const setWindowFullscreen = async (enabled: boolean): Promise<void> => {
+  if (typeof window === 'undefined') return
+  if (window.runtime) {
+    if (enabled) {
+      WindowFullscreen()
+    } else {
+      WindowUnfullscreen()
+    }
+    return
+  }
+  try {
+    if (enabled) {
+      if (!document.fullscreenElement && document.documentElement?.requestFullscreen) {
+        await document.documentElement.requestFullscreen()
+      }
+    } else if (document.fullscreenElement && document.exitFullscreen) {
+      await document.exitFullscreen()
+    }
+  } catch {
+    // 浏览器可能拦截非手势触发的全屏切换，忽略并保留页面内全屏布局
+  }
 }

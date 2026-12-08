@@ -4,6 +4,7 @@ import SvgIcon from './SvgIcon.vue'
 import type { Crosshair, ViewmodelPreset, ViewmodelWriteReport } from '../types'
 import { ASPECT_MODES, VIEWMODEL_LIMITS, type AspectModeKey } from '../utils/viewmodelProjection'
 import { formatViewmodelWriteReport, useViewmodel } from '../composables/useViewmodel'
+import { setWindowFullscreen } from '../utils/wails'
 
 /**
  * 懒加载 Three.js 3D 持枪视角画布：
@@ -72,7 +73,31 @@ const showSavePreset = ref(false)
 const presetName = ref('')
 const toastMsg = ref('')
 const toastType = ref<'success' | 'error'>('success')
+const isFullscreen = ref(false)
+const fullscreenHudCollapsed = ref(false)
 let toastTimer: number | undefined
+
+async function enterFullscreen() {
+  if (isFullscreen.value) return
+  isFullscreen.value = true
+  fullscreenHudCollapsed.value = false
+  await setWindowFullscreen(true)
+}
+
+async function exitFullscreen() {
+  if (!isFullscreen.value) return
+  isFullscreen.value = false
+  fullscreenHudCollapsed.value = false
+  await setWindowFullscreen(false)
+}
+
+function toggleFullscreen() {
+  if (isFullscreen.value) {
+    void exitFullscreen()
+  } else {
+    void enterFullscreen()
+  }
+}
 
 function showToast(msg: string, type: 'success' | 'error' = 'success') {
   toastMsg.value = msg
@@ -187,13 +212,26 @@ async function handleSaveToAutoexec() {
 }
 
 function close() {
+  if (isFullscreen.value) {
+    void exitFullscreen()
+  }
   emit('close')
 }
 
 function handleKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape' && props.visible) {
+  if (!props.visible) return
+  if (e.key === 'F11') {
     e.preventDefault()
-    close()
+    toggleFullscreen()
+    return
+  }
+  if (e.key === 'Escape') {
+    e.preventDefault()
+    if (isFullscreen.value) {
+      void exitFullscreen()
+    } else {
+      close()
+    }
   }
 }
 
@@ -209,6 +247,9 @@ watch(
       initAspectFromVideoSettings(props.videoSettings)
       await Promise.all([load(props.accountId), loadPresets()])
     } else {
+      if (isFullscreen.value) {
+        void exitFullscreen()
+      }
       window.removeEventListener('keydown', handleKeydown)
     }
   },
@@ -216,15 +257,19 @@ watch(
 )
 
 onUnmounted(() => {
+  if (isFullscreen.value) {
+    void exitFullscreen()
+  }
   window.removeEventListener('keydown', handleKeydown)
   if (toastTimer) window.clearTimeout(toastTimer)
 })
 </script>
 
 <template>
-  <div v-if="visible" class="modal-backdrop" @click.self="close">
+  <div v-if="visible" class="modal-backdrop" :class="{ 'is-fullscreen-backdrop': isFullscreen }" @click.self="close">
     <div
       class="winui-dialog"
+      :class="{ 'is-fullscreen': isFullscreen }"
       role="dialog"
       aria-modal="true"
       aria-labelledby="viewmodel-dialog-title"
@@ -242,7 +287,7 @@ onUnmounted(() => {
               <span class="scope-badge">1:1 标定预览</span>
             </div>
             <p class="modal-subtitle">
-              写入 game/csgo/cfg/autoexec.cfg 独立受管区块，自动置顶 viewmodel_presetpos 0 且不干扰准星与其他脚本
+              写入 game/csgo/cfg/autoexec.cfg
             </p>
           </div>
         </div>
@@ -351,6 +396,170 @@ onUnmounted(() => {
               >
                 <SvgIcon name="close" :size="11" />
               </button>
+            </div>
+
+            <button
+              type="button"
+              class="btn-toggle-chip btn-fullscreen-trigger"
+              title="铺满整块显示器直观预览 1:1 比例变化 (F11)"
+              @click="enterFullscreen"
+            >
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" />
+              </svg>
+              <span>全屏预览</span>
+            </button>
+          </div>
+
+          <div v-if="isFullscreen" class="fullscreen-hud">
+            <div class="fullscreen-hud-bar">
+              <div class="fullscreen-hud-left">
+                <label class="toolbar-select-wrap">
+                  <span class="toolbar-label">比例</span>
+                  <select
+                    class="select-compact"
+                    :value="aspectMode"
+                    aria-label="全屏显示比例与拉伸模式"
+                    @change="onSelectAspect(($event.target as HTMLSelectElement).value)"
+                  >
+                    <option v-for="mode in aspectModeList" :key="mode.key" :value="mode.key">
+                      {{ mode.label }}
+                    </option>
+                  </select>
+                </label>
+
+                <div class="segmented" role="group" aria-label="全屏持枪左右手">
+                  <button
+                    type="button"
+                    class="segment"
+                    :class="{ active: !isLeftHanded }"
+                    @click="updateDraft({ left_handed: false })"
+                  >
+                    右手
+                  </button>
+                  <button
+                    type="button"
+                    class="segment"
+                    :class="{ active: isLeftHanded }"
+                    @click="updateDraft({ left_handed: true })"
+                  >
+                    左手
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  class="btn-toggle-chip"
+                  :class="{ active: showCrosshair }"
+                  @click="showCrosshair = !showCrosshair"
+                >
+                  <span>叠加准星</span>
+                </button>
+
+                <button
+                  type="button"
+                  class="btn-toggle-chip"
+                  @click="handlePinGhost"
+                >
+                  <span>锁定对比虚影</span>
+                </button>
+                <button
+                  v-if="ghostViewmodel"
+                  type="button"
+                  class="btn-toggle-chip"
+                  :class="{ active: showGhost }"
+                  @click="showGhost = !showGhost"
+                >
+                  <span>{{ showGhost ? '虚影开' : '虚影关' }}</span>
+                </button>
+              </div>
+
+              <div class="fullscreen-hud-right">
+                <button
+                  type="button"
+                  class="btn-toggle-chip"
+                  @click="fullscreenHudCollapsed = !fullscreenHudCollapsed"
+                >
+                  <span>{{ fullscreenHudCollapsed ? '展开调参' : '收起调参' }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-primary btn-sm"
+                  @click="exitFullscreen"
+                >
+                  <span>退出全屏 (Esc)</span>
+                </button>
+              </div>
+            </div>
+
+            <div v-if="!fullscreenHudCollapsed" class="fullscreen-hud-sliders">
+              <div class="hud-slider-item">
+                <div class="hud-slider-label">
+                  <span>FOV</span>
+                  <span class="mono-font">{{ draft.fov }}</span>
+                </div>
+                <input
+                  type="range"
+                  class="winui-range"
+                  :min="VIEWMODEL_LIMITS.fov[0]"
+                  :max="VIEWMODEL_LIMITS.fov[1]"
+                  step="0.5"
+                  :value="draft.fov"
+                  aria-label="全屏 viewmodel_fov 滑杆"
+                  @input="onNumberInput('fov', ($event.target as HTMLInputElement).value)"
+                />
+              </div>
+
+              <div class="hud-slider-item">
+                <div class="hud-slider-label">
+                  <span>X (左右)</span>
+                  <span class="mono-font">{{ draft.offset_x }}</span>
+                </div>
+                <input
+                  type="range"
+                  class="winui-range"
+                  :min="VIEWMODEL_LIMITS.x[0]"
+                  :max="VIEWMODEL_LIMITS.x[1]"
+                  step="0.1"
+                  :value="draft.offset_x"
+                  aria-label="全屏 viewmodel_offset_x 滑杆"
+                  @input="onNumberInput('offset_x', ($event.target as HTMLInputElement).value)"
+                />
+              </div>
+
+              <div class="hud-slider-item">
+                <div class="hud-slider-label">
+                  <span>Y (前后)</span>
+                  <span class="mono-font">{{ draft.offset_y }}</span>
+                </div>
+                <input
+                  type="range"
+                  class="winui-range"
+                  :min="VIEWMODEL_LIMITS.y[0]"
+                  :max="VIEWMODEL_LIMITS.y[1]"
+                  step="0.1"
+                  :value="draft.offset_y"
+                  aria-label="全屏 viewmodel_offset_y 滑杆"
+                  @input="onNumberInput('offset_y', ($event.target as HTMLInputElement).value)"
+                />
+              </div>
+
+              <div class="hud-slider-item">
+                <div class="hud-slider-label">
+                  <span>Z (上下)</span>
+                  <span class="mono-font">{{ draft.offset_z }}</span>
+                </div>
+                <input
+                  type="range"
+                  class="winui-range"
+                  :min="VIEWMODEL_LIMITS.z[0]"
+                  :max="VIEWMODEL_LIMITS.z[1]"
+                  step="0.1"
+                  :value="draft.offset_z"
+                  aria-label="全屏 viewmodel_offset_z 滑杆"
+                  @input="onNumberInput('offset_z', ($event.target as HTMLInputElement).value)"
+                />
+              </div>
             </div>
           </div>
 
@@ -1110,6 +1319,118 @@ onUnmounted(() => {
 .group-hint {
   font-size: 11.5px;
   color: var(--color-text-muted);
+}
+
+.modal-backdrop.is-fullscreen-backdrop {
+  padding: 0;
+  background-color: #05070a;
+  backdrop-filter: none;
+}
+
+.winui-dialog.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  max-width: none;
+  max-height: none;
+  border: none;
+  border-radius: 0;
+  background-color: #05070a;
+  box-shadow: none;
+  animation: none;
+}
+
+.winui-dialog.is-fullscreen .dialog-header,
+.winui-dialog.is-fullscreen .dialog-footer,
+.winui-dialog.is-fullscreen .controls-column,
+.winui-dialog.is-fullscreen .preview-toolbar,
+.winui-dialog.is-fullscreen .command-preview-strip {
+  display: none;
+}
+
+.winui-dialog.is-fullscreen .dialog-body {
+  display: flex;
+  flex: 1;
+  padding: 0;
+  overflow: hidden;
+  align-items: center;
+  justify-content: center;
+  background: #05070a;
+}
+
+.winui-dialog.is-fullscreen .preview-column {
+  width: 100%;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+
+.winui-dialog.is-fullscreen .preview-stage-wrap {
+  width: min(100vw, calc(100vh * 16 / 9));
+  border: none;
+  border-radius: 0;
+}
+
+.btn-fullscreen-trigger {
+  margin-left: auto;
+}
+
+.fullscreen-hud {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  width: min(920px, calc(100vw - 32px));
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(15, 18, 24, 0.84);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.48);
+  z-index: 1500;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.fullscreen-hud-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.fullscreen-hud-left,
+.fullscreen-hud-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.fullscreen-hud-sliders {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.hud-slider-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.hud-slider-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--color-text-secondary);
 }
 
 .dialog-footer {
