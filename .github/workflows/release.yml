@@ -84,16 +84,22 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($version)) {
             throw "Unable to resolve release version from tag '$tag'"
           }
+          $fileVersion = ($version -split '[-+]', 2)[0]
+          if ([string]::IsNullOrWhiteSpace($fileVersion)) {
+            throw "Unable to resolve numeric file version from version '$version'"
+          }
 
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "file_version=$fileVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "publish=$publish" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          Write-Host "Resolved tag=$tag version=$version publish=$publish"
+          Write-Host "Resolved tag=$tag version=$version file_version=$fileVersion publish=$publish"
 
       - name: Generate Windows resources
         shell: pwsh
         env:
           APP_VERSION: ${{ steps.meta.outputs.version }}
+          FILE_VERSION: ${{ steps.meta.outputs.file_version }}
         run: |
           go install github.com/tc-hib/go-winres@latest
           $goBin = (go env GOPATH) + "\bin"
@@ -103,7 +109,7 @@ jobs:
             --icon img/app_icon.ico `
             --manifest gui `
             --product-version $env:APP_VERSION `
-            --file-version $env:APP_VERSION `
+            --file-version $env:FILE_VERSION `
             --product-name "CS2 Config Backup & Sync" `
             --file-description "CS2 Config Backup & Sync Desktop Application" `
             --copyright "Copyright 2026" `

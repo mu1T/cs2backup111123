@@ -333,28 +333,34 @@ func (cm *CacheManager) GetSavedBackupPath() string {
 	return ""
 }
 
-// SaveBackupPath writes backup_path to config/config.json, preserving all other existing fields.
-// GetBackupRetention 读取「每个账号保留多少个历史版本」。没配过就返回 0，
-// 由调用方决定默认值（备份包用 10）。
-func (cm *CacheManager) GetBackupRetention() int {
+// GetBackupRetention 读取「每个账号保留多少个历史版本」。
+// 未配置时返回 nil，由调用方决定默认值（备份包用 10）；
+// 显式配置为 0 时返回指向 0 的指针，以区分「从未设置」与「用户关闭自动清理」。
+func (cm *CacheManager) GetBackupRetention() *int {
 	cm.mu.RLock()
 	defer cm.mu.RUnlock()
 
 	data, err := os.ReadFile(cm.configPath)
 	if err != nil {
-		return 0
+		return nil
 	}
 	var raw map[string]interface{}
 	if err := json.Unmarshal(data, &raw); err != nil {
-		return 0
+		return nil
 	}
-	switch v := raw["backup_retention"].(type) {
+	val, exists := raw["backup_retention"]
+	if !exists || val == nil {
+		return nil
+	}
+	switch v := val.(type) {
 	case float64:
-		return int(v)
+		n := int(v)
+		return &n
 	case int:
-		return v
+		n := v
+		return &n
 	}
-	return 0
+	return nil
 }
 
 // SaveBackupRetention 持久化历史版本保留上限。
@@ -377,6 +383,7 @@ func (cm *CacheManager) SaveBackupRetention(n int) error {
 	return werr
 }
 
+// SaveBackupPath writes backup_path to config/config.json, preserving all other existing fields.
 func (cm *CacheManager) SaveBackupPath(backupPath string) error {
 	cm.mu.Lock()
 	defer cm.mu.Unlock()

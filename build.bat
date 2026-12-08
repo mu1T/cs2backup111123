@@ -49,7 +49,12 @@ if "!APP_VERSION!"=="" set "APP_VERSION=0.0.0"
 :: Strip leading v/V prefix if present
 if /i "!APP_VERSION:~0,1!"=="v" set "APP_VERSION=!APP_VERSION:~1!"
 
-echo   Version: !APP_VERSION!
+:: Strip prerelease/build metadata (-... / +...) for Windows numeric --file-version
+set "FILE_VERSION="
+for /f "tokens=1 delims=-+" %%V in ("!APP_VERSION!") do set "FILE_VERSION=%%V"
+if "!FILE_VERSION!"=="" set "FILE_VERSION=0.0.0"
+
+echo   Version: !APP_VERSION! (file-version: !FILE_VERSION!)
 echo ========================================================
 
 :: 1. Build frontend bundle
@@ -79,7 +84,7 @@ if errorlevel 1 (
         set "PATH=%PATH%;%USERPROFILE%\go\bin"
     )
 )
-go-winres simply --arch amd64 --icon img/app_icon.ico --manifest gui --product-version !APP_VERSION! --file-version !APP_VERSION! --product-name "CS2 Config Backup & Sync" --file-description "CS2 Config Backup & Sync Desktop Application" --copyright "Copyright 2026" --original-filename cs2backup.exe
+go-winres simply --arch amd64 --icon img/app_icon.ico --manifest gui --product-version !APP_VERSION! --file-version !FILE_VERSION! --product-name "CS2 Config Backup & Sync" --file-description "CS2 Config Backup & Sync Desktop Application" --copyright "Copyright 2026" --original-filename cs2backup.exe
 if errorlevel 1 (
     echo [ERROR] go-winres resource generation failed!
     exit /b 1

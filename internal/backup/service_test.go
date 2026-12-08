@@ -798,3 +798,86 @@ func TestRestoreGameCFGVersion_MissingFails(t *testing.T) {
 		t.Errorf("失败不该改动本地文件，实际 %q", string(got))
 	}
 }
+
+func TestRetentionLimit_PersistsZeroAcrossRestart(t *testing.T) {
+	t.Run("fresh config without field defaults to DefaultRetentionLimit", func(t *testing.T) {
+		configDir := testutil.TempDir(t)
+		cm, err := steam.NewCacheManager(configDir)
+		if err != nil {
+			t.Fatalf("NewCacheManager failed: %v", err)
+		}
+		svc, err := NewService(configDir, cm)
+		if err != nil {
+			t.Fatalf("NewService failed: %v", err)
+		}
+		if got := svc.GetRetentionLimit(); got != DefaultRetentionLimit {
+			t.Fatalf("expected default retention %d, got %d", DefaultRetentionLimit, got)
+		}
+	})
+
+	t.Run("legacy config.json without backup_retention defaults to DefaultRetentionLimit", func(t *testing.T) {
+		configDir := testutil.TempDir(t)
+		legacyJSON := `{"steam_path": "C:\\Steam", "backup_path": "D:\\Backups"}`
+		if err := os.WriteFile(filepath.Join(configDir, "config.json"), []byte(legacyJSON), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cm, err := steam.NewCacheManager(configDir)
+		if err != nil {
+			t.Fatalf("NewCacheManager failed: %v", err)
+		}
+		svc, err := NewService(configDir, cm)
+		if err != nil {
+			t.Fatalf("NewService failed: %v", err)
+		}
+		if got := svc.GetRetentionLimit(); got != DefaultRetentionLimit {
+			t.Fatalf("expected legacy config default retention %d, got %d", DefaultRetentionLimit, got)
+		}
+	})
+
+	t.Run("explicitly saved 0 persists across Service restart", func(t *testing.T) {
+		configDir := testutil.TempDir(t)
+		cm, err := steam.NewCacheManager(configDir)
+		if err != nil {
+			t.Fatalf("NewCacheManager failed: %v", err)
+		}
+		svc, err := NewService(configDir, cm)
+		if err != nil {
+			t.Fatalf("NewService failed: %v", err)
+		}
+		if err := svc.SetRetentionLimit(0); err != nil {
+			t.Fatalf("SetRetentionLimit(0) failed: %v", err)
+		}
+		if got := svc.GetRetentionLimit(); got != 0 {
+			t.Fatalf("expected retention 0 immediately after set, got %d", got)
+		}
+
+		// Simulate app restart with fresh CacheManager and Service
+		cm2, err := steam.NewCacheManager(configDir)
+		if err != nil {
+			t.Fatalf("reload NewCacheManager failed: %v", err)
+		}
+		svc2, err := NewService(configDir, cm2)
+		if err != nil {
+			t.Fatalf("reload NewService failed: %v", err)
+		}
+		if got := svc2.GetRetentionLimit(); got != 0 {
+			t.Fatalf("expected persisted retention 0 after restart, got %d", got)
+		}
+
+		// Also verify updating to a positive value persists across restart
+		if err := svc2.SetRetentionLimit(5); err != nil {
+			t.Fatalf("SetRetentionLimit(5) failed: %v", err)
+		}
+		cm3, err := steam.NewCacheManager(configDir)
+		if err != nil {
+			t.Fatalf("reload 3 NewCacheManager failed: %v", err)
+		}
+		svc3, err := NewService(configDir, cm3)
+		if err != nil {
+			t.Fatalf("reload 3 NewService failed: %v", err)
+		}
+		if got := svc3.GetRetentionLimit(); got != 5 {
+			t.Fatalf("expected persisted retention 5 after restart, got %d", got)
+		}
+	})
+}

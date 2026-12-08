@@ -139,3 +139,41 @@ func TestCacheManager_SaveBackupPathPreservesConfig(t *testing.T) {
 		t.Errorf("expected steam_path 'C:\\Steam' preserved, got %q", sp)
 	}
 }
+
+func TestCacheManager_BackupRetentionPersistence(t *testing.T) {
+	tempDir := testutil.TempDir(t)
+	cm, err := NewCacheManager(tempDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Unset returns nil
+	if got := cm.GetBackupRetention(); got != nil {
+		t.Fatalf("expected nil when backup_retention is unset, got %d", *got)
+	}
+
+	// Explicitly saving 0 returns non-nil pointer to 0 across reload
+	if err := cm.SaveBackupRetention(0); err != nil {
+		t.Fatalf("SaveBackupRetention(0) failed: %v", err)
+	}
+	cm2, err := NewCacheManager(tempDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := cm2.GetBackupRetention()
+	if got == nil {
+		t.Fatal("expected non-nil pointer after saving 0, got nil")
+	}
+	if *got != 0 {
+		t.Fatalf("expected persisted value 0, got %d", *got)
+	}
+
+	// Saving positive value returns pointer to that value
+	if err := cm2.SaveBackupRetention(7); err != nil {
+		t.Fatalf("SaveBackupRetention(7) failed: %v", err)
+	}
+	got = cm2.GetBackupRetention()
+	if got == nil || *got != 7 {
+		t.Fatalf("expected persisted value 7, got %v", got)
+	}
+}

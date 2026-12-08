@@ -43,8 +43,12 @@ func NewService(configDir string, cacheMgr *steam.CacheManager) (*Service, error
 	if cacheMgr != nil {
 		svc.steamPath = cacheMgr.GetSavedSteamPath()
 		svc.cs2Path = cacheMgr.GetSavedCS2Path()
-		if n := cacheMgr.GetBackupRetention(); n > 0 {
-			svc.retentionLimit = n
+		if n := cacheMgr.GetBackupRetention(); n != nil {
+			if *n < 0 {
+				svc.retentionLimit = 0
+			} else {
+				svc.retentionLimit = *n
+			}
 		}
 		savedBackup := cacheMgr.GetSavedBackupPath()
 		if savedBackup != "" {
