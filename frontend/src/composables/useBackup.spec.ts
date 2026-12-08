@@ -7,7 +7,9 @@ const h = vi.hoisted(() => ({
   getRemoteBackups: vi.fn(),
   backupUser: vi.fn(),
   restoreUser: vi.fn(),
+  restoreUserSelective: vi.fn(),
   restoreSnapshot: vi.fn(),
+  restoreVersionSelective: vi.fn(),
   rollbackUserRestore: vi.fn(),
   hasUserRollback: vi.fn(),
   hasGameCFGRollback: vi.fn(),
@@ -179,6 +181,51 @@ describe('useBackup', () => {
       await api.confirmRestore('123', { type: 'self', sourceId: '123' })
 
       expect(h.restoreUser).toHaveBeenCalledWith('123', '123')
+    })
+
+    it('选择性还原快照时调 restoreVersionSelective 并提示选择性还原', async () => {
+      h.restoreVersionSelective.mockResolvedValue({
+        dropped_versions: [],
+        selective: true,
+        categories: ['keys', 'convars'],
+      })
+      h.hasUserRollback.mockResolvedValue(true)
+      h.hasGameCFGRollback.mockResolvedValue(false)
+      const { api, showMessage, reloadSnapshots, reloadAccountDetail } = setup()
+
+      await api.confirmRestore('123', {
+        type: 'snapshot',
+        sourceId: 'snap1',
+        categories: ['keys', 'convars'],
+      })
+
+      expect(h.restoreVersionSelective).toHaveBeenCalledWith('123', 'snap1', ['keys', 'convars'])
+      expect(h.restoreSnapshot).not.toHaveBeenCalled()
+      expect(reloadSnapshots).toHaveBeenCalledWith('123')
+      expect(reloadAccountDetail).toHaveBeenCalledWith('123')
+      expect(showMessage).toHaveBeenCalledWith(expect.stringContaining('选择性还原'))
+    })
+
+    it('选择性跨号还原时调 restoreUserSelective', async () => {
+      h.restoreUserSelective.mockResolvedValue(undefined)
+      h.hasUserRollback.mockResolvedValue(true)
+      h.hasGameCFGRollback.mockResolvedValue(false)
+      const { api, showMessage } = setup()
+
+      await api.confirmRestore('target', {
+        type: 'other',
+        sourceId: 'source',
+        categories: ['keys', 'convars', 'machine', 'other'],
+      })
+
+      expect(h.restoreUserSelective).toHaveBeenCalledWith('target', 'source', [
+        'keys',
+        'convars',
+        'machine',
+        'other',
+      ])
+      expect(h.restoreUser).not.toHaveBeenCalled()
+      expect(showMessage).toHaveBeenCalledWith(expect.stringContaining('选择性还原'))
     })
 
     it('还原失败时报错，弹窗已经关了（避免用户以为没点上）', async () => {

@@ -1,4 +1,4 @@
-import type { AppInfo, LogEntry, LogLevel, UserCardInfo, SnapshotInfo, FileDiffItem, DiffResult, VideoConfigData, VideoPreset, LANServerStatus, LANPackageInfo, DiscoveredDevice, RemoteBackupItem, DownloadedBackupResult, GameCFGFile, DisplayMode, Crosshair, CrosshairState, CrosshairSaveResult, CrosshairPreset, CrosshairConvar, CrosshairCommandPreview, ViewmodelConfig, ViewmodelLoadResult, ViewmodelWriteReport, ViewmodelPreset } from '../types'
+import type { AppInfo, LogEntry, LogLevel, UserCardInfo, SnapshotInfo, RestoreResult, FileDiffItem, DiffResult, VideoConfigData, VideoPreset, LANServerStatus, LANPackageInfo, DiscoveredDevice, RemoteBackupItem, DownloadedBackupResult, GameCFGFile, DisplayMode, Crosshair, CrosshairState, CrosshairSaveResult, CrosshairPreset, CrosshairConvar, CrosshairCommandPreview, ViewmodelConfig, ViewmodelLoadResult, ViewmodelWriteReport, ViewmodelPreset } from '../types'
 import { mockUsers, createMockGameCFGFiles, createMockUserCFGFiles, createMockSnapshots } from '../mocks/data'
 // 生成的绑定层：每个函数就是 App.X 的薄封装。
 // 用它而不是直接写 App.X，是为了让调用签名由 Go 侧决定——
@@ -342,6 +342,19 @@ export const backupUser = async (accountID: string): Promise<void> => {
 export const restoreUser = async (targetAccountID: string, sourceAccountID?: string): Promise<void> => {
   if (window.go?.main?.App?.RestoreUser) {
     return await App.RestoreUser(targetAccountID, sourceAccountID || targetAccountID)
+  }
+}
+
+/**
+ * Selectively restores specified categories of userdata for the given target account ID.
+ */
+export const restoreUserSelective = async (
+  targetAccountID: string,
+  sourceAccountID: string,
+  categories: string[]
+): Promise<void> => {
+  if (window.go?.main?.App?.RestoreUserSelective) {
+    return await App.RestoreUserSelective(targetAccountID, sourceAccountID || targetAccountID, categories)
   }
 }
 
@@ -911,6 +924,25 @@ export const setLANRateLimit = async (bytesPerSec: number): Promise<void> => {
 export const restoreVersion = async (accountID: string, versionID: string): Promise<void> => {
   if (window.go?.main?.App?.RestoreVersion) {
     await App.RestoreVersion(accountID, versionID)
+  }
+}
+
+/**
+ * 把账号按所选分类选择性还原到指定历史版本（快照），还原前自动留底。
+ */
+export const restoreVersionSelective = async (
+  accountID: string,
+  snapshotID: string,
+  categories: string[]
+): Promise<RestoreResult> => {
+  if (window.go?.main?.App?.RestoreVersionSelective) {
+    return wire<RestoreResult>(await App.RestoreVersionSelective(accountID, snapshotID, categories))
+  }
+  const normalized = categories.length > 0 ? categories : ['keys', 'convars', 'video', 'machine', 'other']
+  return {
+    dropped_versions: [],
+    selective: normalized.length > 0 && normalized.length < 5,
+    categories: normalized,
   }
 }
 

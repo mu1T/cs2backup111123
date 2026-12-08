@@ -217,6 +217,11 @@ func (a *App) RestoreUser(targetAccountID, sourceAccountID string) error {
 	return a.appService.RestoreUser(targetAccountID, sourceAccountID)
 }
 
+// RestoreUserSelective restores selected categories of userdata/<sourceAccountID>/730 into target userdata/<targetAccountID>/730
+func (a *App) RestoreUserSelective(accountID, sourceAccountID string, categories []string) error {
+	return a.appService.RestoreUserSelective(accountID, sourceAccountID, categories)
+}
+
 // ListUserCFGFiles scans userdata/<accountID>/730/local/cfg for the config editor
 func (a *App) ListUserCFGFiles(accountID string) ([]backup.GameCFGFile, error) {
 	return a.appService.ListUserCFGFiles(accountID)
@@ -543,6 +548,11 @@ func (a *App) SetLANRateLimit(bytesPerSec int) error {
 // RestoreVersion 把账号还原到指定历史版本，还原前会自动留底。
 func (a *App) RestoreVersion(accountID, versionID string) error {
 	return a.appService.RestoreVersion(accountID, versionID)
+}
+
+// RestoreVersionSelective 把账号按所选分类选择性还原到指定历史版本，还原前会自动留底。
+func (a *App) RestoreVersionSelective(accountID, snapshotID string, categories []string) (*backup.RestoreResult, error) {
+	return a.appService.RestoreVersionSelective(accountID, snapshotID, categories)
 }
 
 // ListGameCFGVersions 返回通用 CFG 的历史版本，最新的在前。

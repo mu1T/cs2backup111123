@@ -34,28 +34,46 @@ func (s *AppService) BackupUser(accountID string) error {
 	return nil
 }
 
-// RestoreVersion 把账号还原到指定历史版本。
+// RestoreVersionSelective 把账号还原到指定历史版本（支持选择性还原）。
 //
 // 还原前会自动留一个「还原前自动留底」的版本，所以还原本身可以再撤销。
-func (s *AppService) RestoreVersion(accountID, versionID string) error {
+func (s *AppService) RestoreVersionSelective(accountID, snapshotID string, categories []string) (*backup.RestoreResult, error) {
 	s.mu.RLock()
 	svc := s.backupService
 	s.mu.RUnlock()
 	if svc == nil {
-		return fmt.Errorf("backup service not initialized")
+		return nil, fmt.Errorf("backup service not initialized")
 	}
 
-	s.LogInfo(fmt.Sprintf("正在把账号 [%s] 还原到历史版本 [%s]...", accountID, versionID))
-	dropped, err := svc.RestoreVersion(accountID, versionID)
+	if backup.IsFullRestoreSelection(categories) {
+		s.LogInfo(fmt.Sprintf("正在把账号 [%s] 还原到历史版本 [%s]...", accountID, snapshotID))
+	} else {
+		s.LogInfo(fmt.Sprintf("正在把账号 [%s] 选择性还原到历史版本 [%s] (范围: %s)...", accountID, snapshotID, strings.Join(categories, ", ")))
+	}
+
+	res, err := svc.RestoreVersionSelective(accountID, snapshotID, categories)
 	if err != nil {
-		s.LogError(fmt.Sprintf("还原账号 [%s] 到版本 [%s] 失败: %v", accountID, versionID, err))
-		return err
+		s.LogError(fmt.Sprintf("还原账号 [%s] 到版本 [%s] 失败: %v", accountID, snapshotID, err))
+		return res, err
 	}
-	s.LogSuccess(fmt.Sprintf("账号 [%s] 已还原到版本 [%s]", accountID, versionID))
-	if len(dropped) > 0 {
-		s.LogInfo(fmt.Sprintf("历史版本超出上限，已清理最旧的 %d 个: %s", len(dropped), strings.Join(dropped, ", ")))
+
+	if res != nil && res.Selective {
+		s.LogSuccess(fmt.Sprintf("账号 [%s] 已选择性还原到版本 [%s] (范围: %s)", accountID, snapshotID, strings.Join(res.Categories, ", ")))
+	} else {
+		s.LogSuccess(fmt.Sprintf("账号 [%s] 已还原到版本 [%s]", accountID, snapshotID))
 	}
-	return nil
+	if res != nil && len(res.DroppedVersions) > 0 {
+		s.LogInfo(fmt.Sprintf("历史版本超出上限，已清理最旧的 %d 个: %s", len(res.DroppedVersions), strings.Join(res.DroppedVersions, ", ")))
+	}
+	return res, nil
+}
+
+// RestoreVersion 把账号还原到指定历史版本。
+//
+// 还原前会自动留一个「还原前自动留底」的版本，所以还原本身可以再撤销。
+func (s *AppService) RestoreVersion(accountID, versionID string) error {
+	_, err := s.RestoreVersionSelective(accountID, versionID, nil)
+	return err
 }
 
 // ListGameCFGVersions 返回通用 CFG 的历史版本，最新的在前。
@@ -153,6 +171,11 @@ func (s *AppService) SetBackupRetention(n int) error {
 
 // RestoreUser restores userdata/<sourceAccountID>/730 into target userdata/<targetAccountID>/730.
 func (s *AppService) RestoreUser(targetAccountID, sourceAccountID string) error {
+	return s.RestoreUserSelective(targetAccountID, sourceAccountID, nil)
+}
+
+// RestoreUserSelective restores selected categories of userdata/<sourceAccountID>/730 into target userdata/<targetAccountID>/730.
+func (s *AppService) RestoreUserSelective(targetAccountID, sourceAccountID string, categories []string) error {
 	s.mu.RLock()
 	svc := s.backupService
 	s.mu.RUnlock()
@@ -160,12 +183,20 @@ func (s *AppService) RestoreUser(targetAccountID, sourceAccountID string) error 
 		return fmt.Errorf("backup service not initialized")
 	}
 
-	s.LogInfo(fmt.Sprintf("开始恢复用户配置至 [目标 AccountID %s] (来源: %s)...", targetAccountID, sourceAccountID))
-	if err := svc.RestoreUser(targetAccountID, sourceAccountID); err != nil {
-		s.LogError(fmt.Sprintf("恢复用户 [AccountID %s] 失败: %v", targetAccountID, err))
+	if backup.IsFullRestoreSelection(categories) {
+		s.LogInfo(fmt.Sprintf("开始还原用户配置至 [目标 AccountID %s] (来源: %s)...", targetAccountID, sourceAccountID))
+	} else {
+		s.LogInfo(fmt.Sprintf("开始选择性还原用户配置至 [目标 AccountID %s] (来源: %s, 范围: %s)...", targetAccountID, sourceAccountID, strings.Join(categories, ", ")))
+	}
+	if err := svc.RestoreUserSelective(targetAccountID, sourceAccountID, categories); err != nil {
+		s.LogError(fmt.Sprintf("还原用户 [AccountID %s] 失败: %v", targetAccountID, err))
 		return err
 	}
-	s.LogSuccess(fmt.Sprintf("用户 [AccountID %s] Userdata 配置恢复成功 (已生成安全回滚存档)", targetAccountID))
+	if backup.IsFullRestoreSelection(categories) {
+		s.LogSuccess(fmt.Sprintf("用户 [AccountID %s] Userdata 配置还原成功 (已生成安全回滚存档)", targetAccountID))
+	} else {
+		s.LogSuccess(fmt.Sprintf("用户 [AccountID %s] Userdata 选择性还原成功 (范围: %s, 已生成安全回滚存档)", targetAccountID, strings.Join(categories, ", ")))
+	}
 	return nil
 }
 

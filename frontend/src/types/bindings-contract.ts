@@ -25,6 +25,7 @@ import type {
   Crosshair,
   UserCardInfo,
   SnapshotInfo,
+  RestoreResult,
   LANServerStatus,
   VideoPreset,
   GameCFGFile,
@@ -51,6 +52,7 @@ function assertCovers<T extends true>(): T | void {
 // 准星：19 个字段，最容易漏的是 2026-09 重构后新增的像素制字段。
 assertCovers<Covers<Crosshair, crosshair.Crosshair>>()
 assertCovers<Covers<SnapshotInfo, backup.SnapshotInfo>>()
+assertCovers<Covers<RestoreResult, backup.RestoreResult>>()
 assertCovers<Covers<UserCardInfo, steam.UserCardInfo>>()
 assertCovers<Covers<LANServerStatus, lan.LANServerStatus>>()
 assertCovers<Covers<VideoPreset, video.VideoPreset>>()

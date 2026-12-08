@@ -10,6 +10,7 @@ import type {
   LogEntry,
   UserCardInfo,
   SnapshotInfo,
+  RestoreResult,
   FileDiffItem,
   DiffResult,
   VideoConfigData,
@@ -54,6 +55,7 @@ export interface AppBindings {
   SelectCS2Directory: () => Promise<string>
   BackupUser: (accountID: string) => Promise<void>
   RestoreUser: (targetAccountID: string, sourceAccountID: string) => Promise<void>
+  RestoreUserSelective: (accountID: string, sourceAccountID: string, categories: string[]) => Promise<void>
   BackupGameCFG: (mode: string, selectedFiles: string[]) => Promise<number>
   RestoreGameCFG: () => Promise<number>
   ListGameCFGFiles: () => Promise<GameCFGFile[]>
@@ -133,6 +135,7 @@ export interface AppBindings {
   GetBackupRetention: () => Promise<number>
   SetBackupRetention: (n: number) => Promise<void>
   RestoreVersion: (accountID: string, versionID: string) => Promise<void>
+  RestoreVersionSelective: (accountID: string, snapshotID: string, categories: string[]) => Promise<RestoreResult>
   PreviewBackupPrune: (accountID: string) => Promise<string[]>
   ApplyBackupPrune: (accountID: string) => Promise<string[]>
   ListGameCFGVersions: () => Promise<string[]>

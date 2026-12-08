@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
-import type { SnapshotInfo, UserCardInfo } from '../types'
+import { ALL_RESTORE_CATEGORIES, type RestoreCategory, type SnapshotInfo, type UserCardInfo } from '../types'
 import SvgIcon from './SvgIcon.vue'
 import { useFocusTrap } from '../utils/a11y'
 
@@ -22,16 +22,46 @@ const props = withDefaults(defineProps<Props>(), {
 })
 
 const emit = defineEmits<{
-  (e: 'confirm', payload: { type: 'self' | 'other' | 'snapshot'; sourceId: string }): void
+  (e: 'confirm', payload: { type: 'self' | 'other' | 'snapshot'; sourceId: string; categories: RestoreCategory[] }): void
   (e: 'close'): void
 }>()
 
 export type RestoreSourceType = 'self' | 'other' | 'snapshot'
 
+interface RestoreCategoryOption {
+  id: RestoreCategory
+  label: string
+  hint: string
+}
+
+const RESTORE_CATEGORY_OPTIONS: RestoreCategoryOption[] = [
+  { id: 'keys', label: '按键绑定', hint: 'cs2_user_keys*.vcfg' },
+  { id: 'convars', label: '游戏参数', hint: 'cs2_user_convars*.vcfg' },
+  { id: 'video', label: '画质设置', hint: 'cs2_video.txt' },
+  { id: 'machine', label: '机器参数', hint: 'cs2_machine_convars*.vcfg' },
+  { id: 'other', label: '其他文件', hint: '730/ 内其余文件' },
+]
+
 const selectedType = ref<RestoreSourceType>('self')
 const selectedOtherAccount = ref('')
 const selectedSnapshotId = ref('')
+const selectedCategories = ref<RestoreCategory[]>([...ALL_RESTORE_CATEGORIES])
 const dialogRef = ref<HTMLElement | null>(null)
+
+const isAllCategoriesSelected = computed(() => selectedCategories.value.length === ALL_RESTORE_CATEGORIES.length)
+const isKeepVideoPresetActive = computed(
+  () =>
+    selectedCategories.value.length === ALL_RESTORE_CATEGORIES.length - 1 &&
+    !selectedCategories.value.includes('video')
+)
+
+const selectAllCategories = () => {
+  selectedCategories.value = [...ALL_RESTORE_CATEGORIES]
+}
+
+const selectKeepVideoCategories = () => {
+  selectedCategories.value = ALL_RESTORE_CATEGORIES.filter((cat) => cat !== 'video')
+}
 
 useFocusTrap(
   computed(() => props.visible),
@@ -50,6 +80,7 @@ watch(
   () => props.visible,
   (val) => {
     if (val) {
+      selectedCategories.value = [...ALL_RESTORE_CATEGORIES]
       if (hasSelfBackup.value) {
         selectedType.value = 'self'
       } else if (props.snapshots.length > 0) {
@@ -111,6 +142,9 @@ const formatSnapshotTime = (iso: string): string => {
 }
 
 const canConfirm = computed(() => {
+  if (selectedCategories.value.length === 0) {
+    return false
+  }
   if (selectedType.value === 'self') {
     return hasSelfBackup.value
   }
@@ -133,9 +167,12 @@ const handleConfirm = () => {
     sourceId = selectedSnapshotId.value
   }
 
+  const orderedCategories = ALL_RESTORE_CATEGORIES.filter((cat) => selectedCategories.value.includes(cat))
+
   emit('confirm', {
     type: selectedType.value,
     sourceId,
+    categories: orderedCategories,
   })
 }
 
@@ -311,6 +348,63 @@ onUnmounted(() => window.removeEventListener('keydown', handleGlobalKeydown))
                 </div>
               </div>
             </label>
+          </div>
+
+          <!-- Selective Restore Categories -->
+          <div class="restore-scope-section">
+            <div class="scope-header">
+              <div class="scope-title-group">
+                <span class="scope-title">还原范围（选择性还原）</span>
+                <span class="scope-count">{{ selectedCategories.length }} / {{ ALL_RESTORE_CATEGORIES.length }}</span>
+              </div>
+              <div class="scope-quick-actions">
+                <button
+                  type="button"
+                  class="scope-chip-btn"
+                  :class="{ active: isAllCategoriesSelected }"
+                  data-testid="scope-select-all"
+                  @click="selectAllCategories"
+                >
+                  全选
+                </button>
+                <button
+                  type="button"
+                  class="scope-chip-btn"
+                  :class="{ active: isKeepVideoPresetActive }"
+                  data-testid="scope-keep-video"
+                  @click="selectKeepVideoCategories"
+                >
+                  保留画质
+                </button>
+              </div>
+            </div>
+
+            <div class="scope-grid">
+              <label
+                v-for="item in RESTORE_CATEGORY_OPTIONS"
+                :key="item.id"
+                class="scope-item"
+                :class="{ checked: selectedCategories.includes(item.id) }"
+              >
+                <input
+                  v-model="selectedCategories"
+                  type="checkbox"
+                  :value="item.id"
+                  :data-testid="`category-${item.id}`"
+                />
+                <span class="scope-item-text">
+                  <span class="scope-item-label">{{ item.label }}</span>
+                  <span class="scope-item-hint">{{ item.hint }}</span>
+                </span>
+              </label>
+            </div>
+
+            <p v-if="selectedCategories.length === 0" class="scope-error-hint">
+              请至少选择 1 项还原范围后再确认还原。
+            </p>
+            <p v-else-if="!isAllCategoriesSelected" class="scope-selective-hint">
+              当前为选择性还原：仅覆写已勾选分类的文件，未勾选分类及目录内其余文件将原样保留。
+            </p>
           </div>
 
           <!-- Rollback Notice Banner -->
@@ -545,6 +639,135 @@ onUnmounted(() => window.removeEventListener('keydown', handleGlobalKeydown))
 
 .subcontrol-select {
   width: 100%;
+}
+
+.restore-scope-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+}
+
+.scope-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.scope-title-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.scope-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.scope-count {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background-color: var(--tone-accent-weak);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.scope-quick-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.scope-chip-btn {
+  padding: 3px 8px;
+  font-size: 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  background-color: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.scope-chip-btn:hover {
+  border-color: var(--accent);
+  color: var(--color-text);
+}
+
+.scope-chip-btn.active {
+  border-color: var(--accent);
+  background-color: var(--tone-accent-weak);
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.scope-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.scope-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  background-color: var(--bg-surface);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.scope-item:hover {
+  border-color: var(--stroke-3);
+}
+
+.scope-item.checked {
+  border-color: var(--accent);
+  background-color: var(--tone-accent-weak);
+}
+
+.scope-item input[type='checkbox'] {
+  margin-top: 2px;
+}
+
+.scope-item-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.scope-item-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.scope-item-hint {
+  font-size: 11px;
+  color: var(--color-text-muted);
+  word-break: break-all;
+}
+
+.scope-error-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-danger, #e5534b);
+}
+
+.scope-selective-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-text-secondary);
 }
 
 .rollback-tip-banner {

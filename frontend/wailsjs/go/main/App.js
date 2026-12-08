@@ -278,8 +278,16 @@ export function RestoreUser(arg1, arg2) {
   return window['go']['main']['App']['RestoreUser'](arg1, arg2);
 }
 
+export function RestoreUserSelective(arg1, arg2, arg3) {
+  return window['go']['main']['App']['RestoreUserSelective'](arg1, arg2, arg3);
+}
+
 export function RestoreVersion(arg1, arg2) {
   return window['go']['main']['App']['RestoreVersion'](arg1, arg2);
+}
+
+export function RestoreVersionSelective(arg1, arg2, arg3) {
+  return window['go']['main']['App']['RestoreVersionSelective'](arg1, arg2, arg3);
 }
 
 export function RollbackGameCFG() {

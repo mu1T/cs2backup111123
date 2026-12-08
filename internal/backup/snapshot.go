@@ -257,6 +257,10 @@ func CreateSnapshot(steamPath, backupPath, accountID, note string) (*SnapshotInf
 //
 // keep <= 0 表示不清理（见 SelectVersionsToKeep 的注释）。
 func CreateSnapshotWithRetention(steamPath, backupPath, accountID, note string, keep int) (*SnapshotInfo, []string, error) {
+	return createSnapshotInternal(steamPath, backupPath, accountID, note, keep, true)
+}
+
+func createSnapshotInternal(steamPath, backupPath, accountID, note string, keep int, syncMirror bool) (*SnapshotInfo, []string, error) {
 	if steamPath == "" || backupPath == "" {
 		return nil, nil, errors.New("steam path and backup path must be configured")
 	}
@@ -375,9 +379,11 @@ func CreateSnapshotWithRetention(steamPath, backupPath, accountID, note string, 
 	}
 
 	// Mirror to userdata_backup atomically for legacy compatibility
-	legacyDst := filepath.Join(backupPath, "userdata_backup", accountID, "730")
-	if err := syncLegacyMirrorAtomic(targetDir, legacyDst); err != nil {
-		return nil, nil, fmt.Errorf("快照已创建但刷新镜像失败: %w", err)
+	if syncMirror {
+		legacyDst := filepath.Join(backupPath, "userdata_backup", accountID, "730")
+		if err := syncLegacyMirrorAtomic(targetDir, legacyDst); err != nil {
+			return nil, nil, fmt.Errorf("快照已创建但刷新镜像失败: %w", err)
+		}
 	}
 
 	// 最后才裁剪：先保证新版本和镜像都落好了，再动旧版本。
@@ -427,11 +433,22 @@ func pruneSnapshots(backupPath, accountID string, keep int) ([]string, error) {
 
 // RestoreSnapshot creates a pre-restore rollback then restores the specified snapshot files.
 func RestoreSnapshot(steamPath, backupPath, targetAccountID, snapshotID string) error {
+	return RestoreSnapshotSelective(steamPath, backupPath, targetAccountID, snapshotID, nil)
+}
+
+// RestoreSnapshotSelective creates a pre-restore rollback then restores either all files
+// (when categories is empty or contains all 5 categories) or only files matching categories.
+func RestoreSnapshotSelective(steamPath, backupPath, targetAccountID, snapshotID string, categories []string) error {
 	if steamPath == "" || backupPath == "" {
 		return errors.New("steam path and backup path must be configured")
 	}
 	if targetAccountID == "" || snapshotID == "" {
 		return errors.New("target account ID and snapshot ID cannot be empty")
+	}
+
+	selected, _, isFull, err := normalizeRestoreCategories(categories)
+	if err != nil {
+		return err
 	}
 
 	snapDir := filepath.Join(backupPath, "snapshots", targetAccountID, snapshotID)
@@ -451,12 +468,17 @@ func RestoreSnapshot(steamPath, backupPath, targetAccountID, snapshotID string) 
 		if err := CopyDir(dst, rollbackDir); err != nil {
 			return fmt.Errorf("failed to create rollback snapshot at %s: %w", rollbackDir, err)
 		}
-		if err := os.RemoveAll(dst); err != nil {
-			return fmt.Errorf("failed to clear destination directory %s: %w", dst, err)
+		if isFull {
+			if err := os.RemoveAll(dst); err != nil {
+				return fmt.Errorf("failed to clear destination directory %s: %w", dst, err)
+			}
 		}
 	}
 
-	return CopyDir(snapDir, dst)
+	if isFull {
+		return CopyDir(snapDir, dst)
+	}
+	return CopyDirFiltered(snapDir, dst, selected)
 }
 
 // DeleteSnapshot removes the snapshot folder and updates manifest.json.
@@ -501,11 +523,26 @@ func DeleteSnapshot(backupPath, accountID, snapshotID string) error {
 //  2. 还原后把 userdata_backup 镜像刷到被还原的那个版本。否则局域网共享
 //     给对方的是「最新备份」，和用户刚还原到的状态对不上。
 func RestoreVersion(steamPath, backupPath, accountID, versionID string, keep int) ([]string, error) {
+	res, err := RestoreVersionSelective(steamPath, backupPath, accountID, versionID, keep, nil)
+	if res == nil {
+		return nil, err
+	}
+	return res.DroppedVersions, err
+}
+
+// RestoreVersionSelective restores a historical version either in full or for selected categories.
+// It always creates a pre-restore snapshot and rollback archive before modifying live files.
+func RestoreVersionSelective(steamPath, backupPath, accountID, versionID string, keep int, categories []string) (*RestoreResult, error) {
 	if steamPath == "" || backupPath == "" {
 		return nil, errors.New("steam path and backup path must be configured")
 	}
 	if accountID == "" || versionID == "" {
 		return nil, errors.New("account ID and version ID cannot be empty")
+	}
+
+	_, canonical, isFull, err := normalizeRestoreCategories(categories)
+	if err != nil {
+		return nil, err
 	}
 
 	versionDir := filepath.Join(backupPath, "snapshots", accountID, versionID)
@@ -514,25 +551,38 @@ func RestoreVersion(steamPath, backupPath, accountID, versionID string, keep int
 	}
 
 	// 1. 还原前留底：这一步失败就不该继续，否则还原不可撤销。
-	_, dropped, err := CreateSnapshotWithRetention(
-		steamPath, backupPath, accountID, "还原前自动留底", keep,
+	_, dropped, err := createSnapshotInternal(
+		steamPath, backupPath, accountID, "还原前自动留底", keep, false,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("还原前留底失败，已中止: %w", err)
 	}
-
-	// 2. 还原文件。RestoreSnapshot 自己会再往 restore_originals 写一份兼容备份。
-	if err := RestoreSnapshot(steamPath, backupPath, accountID, versionID); err != nil {
-		return dropped, err
+	if dropped == nil {
+		dropped = []string{}
 	}
 
-	// 3. 镜像刷到被还原的版本——局域网共享打的包要跟着变。
+	result := &RestoreResult{
+		DroppedVersions: dropped,
+		Selective:       !isFull,
+		Categories:      canonical,
+	}
+
+	// 2. 还原文件。RestoreSnapshotSelective 自己会再往 restore_originals 写一份兼容备份。
+	if err := RestoreSnapshotSelective(steamPath, backupPath, accountID, versionID, categories); err != nil {
+		return result, err
+	}
+
+	// 3. 镜像刷到还原后的实际状态——局域网共享打的包要跟着变。
+	mirrorSrc := versionDir
+	if !isFull {
+		mirrorSrc = filepath.Join(steamPath, "userdata", accountID, "730")
+	}
 	legacyDst := filepath.Join(backupPath, "userdata_backup", accountID, "730")
-	if err := syncLegacyMirrorAtomic(versionDir, legacyDst); err != nil {
-		return dropped, fmt.Errorf("还原成功但刷新镜像失败: %w", err)
+	if err := syncLegacyMirrorAtomic(mirrorSrc, legacyDst); err != nil {
+		return result, fmt.Errorf("还原成功但刷新镜像失败: %w", err)
 	}
 
-	return dropped, nil
+	return result, nil
 }
 
 // syncLegacyMirrorAtomic copies srcDir into a sibling staging directory and swaps it

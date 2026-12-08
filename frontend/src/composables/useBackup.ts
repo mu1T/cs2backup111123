@@ -6,12 +6,14 @@ import {
   getRemoteBackups,
   backupUser,
   restoreUser,
+  restoreUserSelective,
   restoreSnapshot,
+  restoreVersionSelective,
   rollbackUserRestore,
   hasUserRollback,
   hasGameCFGRollback,
 } from '../utils/wails'
-import type { UserCardInfo } from '../types'
+import { ALL_RESTORE_CATEGORIES, type UserCardInfo } from '../types'
 
 export interface UseBackupOptions {
   showMessage: (msg: string, isError?: boolean) => void
@@ -37,6 +39,25 @@ export interface UseBackupOptions {
 export interface RestoreSourcePayload {
   type: 'self' | 'other' | 'snapshot'
   sourceId: string
+  categories?: string[]
+}
+
+const CATEGORY_LABELS: Record<string, string> = {
+  keys: '按键绑定',
+  convars: '游戏参数',
+  video: '画质设置',
+  machine: '机器参数',
+  other: '其他文件',
+}
+
+function isSelectiveSelection(categories?: string[]): boolean {
+  if (!categories || categories.length === 0) return false
+  const unique = new Set(categories)
+  return ALL_RESTORE_CATEGORIES.some((cat) => !unique.has(cat))
+}
+
+function formatCategoryLabels(categories: string[]): string {
+  return categories.map((cat) => CATEGORY_LABELS[cat] || cat).join('、')
 }
 
 /**
@@ -137,24 +158,52 @@ export function useBackup(opts: UseBackupOptions) {
   async function confirmRestore(accountID: string, payload: RestoreSourcePayload) {
     restoreSourceModalVisible.value = false
 
+    const categories = payload.categories ?? []
+    const selective = isSelectiveSelection(categories)
+    const scopeLabel = selective ? formatCategoryLabels(categories) : ''
+
     opts.setBusy(true)
     try {
       if (payload.type === 'snapshot') {
-        opts.logAction(`正在将快照 [${payload.sourceId}] 还原至账号 [${accountID}]...`)
-        await restoreSnapshot(accountID, payload.sourceId)
-        opts.showMessage(`快照 [${payload.sourceId}] 已成功还原至账号 [${accountID}]！`)
-        opts.logAction(`账号 [${accountID}] 快照 [${payload.sourceId}] 还原成功`)
+        if (selective) {
+          opts.logAction(`正在将快照 [${payload.sourceId}] 选择性还原至账号 [${accountID}] (范围: ${scopeLabel})...`)
+          await restoreVersionSelective(accountID, payload.sourceId, categories)
+          await opts.reloadSnapshots(accountID)
+          opts.showMessage(`快照 [${payload.sourceId}] 已选择性还原至账号 [${accountID}]（${scopeLabel}）！`)
+          opts.logAction(`账号 [${accountID}] 快照 [${payload.sourceId}] 选择性还原成功 (范围: ${scopeLabel})`)
+        } else {
+          opts.logAction(`正在将快照 [${payload.sourceId}] 还原至账号 [${accountID}]...`)
+          await restoreSnapshot(accountID, payload.sourceId)
+          opts.showMessage(`快照 [${payload.sourceId}] 已成功还原至账号 [${accountID}]！`)
+          opts.logAction(`账号 [${accountID}] 快照 [${payload.sourceId}] 还原成功`)
+        }
       } else if (payload.type === 'other') {
-        opts.logAction(`正在将账号 [${payload.sourceId}] 的配置克隆还原至账号 [${accountID}]...`)
-        // 签名顺序：RestoreUser(目标账号, 来源账号)——目标是被覆盖的一方
-        await restoreUser(accountID, payload.sourceId)
-        opts.showMessage(`已成功将账号 [${payload.sourceId}] 的配置克隆还原至账号 [${accountID}]！`)
-        opts.logAction(`账号 [${accountID}] 跨账号克隆还原成功 (源: ${payload.sourceId})`)
+        if (selective) {
+          opts.logAction(`正在将账号 [${payload.sourceId}] 的配置选择性还原至账号 [${accountID}] (范围: ${scopeLabel})...`)
+          await restoreUserSelective(accountID, payload.sourceId, categories)
+          await opts.reloadSnapshots(accountID)
+          opts.showMessage(`已将账号 [${payload.sourceId}] 的配置选择性还原至账号 [${accountID}]（${scopeLabel}）！`)
+          opts.logAction(`账号 [${accountID}] 跨账号选择性还原成功 (源: ${payload.sourceId}, 范围: ${scopeLabel})`)
+        } else {
+          opts.logAction(`正在将账号 [${payload.sourceId}] 的配置克隆还原至账号 [${accountID}]...`)
+          // 签名顺序：RestoreUser(目标账号, 来源账号)——目标是被覆盖的一方
+          await restoreUser(accountID, payload.sourceId)
+          opts.showMessage(`已成功将账号 [${payload.sourceId}] 的配置克隆还原至账号 [${accountID}]！`)
+          opts.logAction(`账号 [${accountID}] 跨账号克隆还原成功 (源: ${payload.sourceId})`)
+        }
       } else {
-        opts.logAction(`正在将账号 [${accountID}] 本地备份还原...`)
-        await restoreUser(accountID, accountID)
-        opts.showMessage(`账号 [${accountID}] 配置已还原，原配置已备份至 restore_originals。`)
-        opts.logAction(`用户 [${accountID}] 配置恢复成功`)
+        if (selective) {
+          opts.logAction(`正在将账号 [${accountID}] 本地备份选择性还原 (范围: ${scopeLabel})...`)
+          await restoreUserSelective(accountID, accountID, categories)
+          await opts.reloadSnapshots(accountID)
+          opts.showMessage(`账号 [${accountID}] 已选择性还原（${scopeLabel}），原配置已留底。`)
+          opts.logAction(`用户 [${accountID}] 选择性还原成功 (范围: ${scopeLabel})`)
+        } else {
+          opts.logAction(`正在将账号 [${accountID}] 本地备份还原...`)
+          await restoreUser(accountID, accountID)
+          opts.showMessage(`账号 [${accountID}] 配置已还原，原配置已备份至 restore_originals。`)
+          opts.logAction(`用户 [${accountID}] 配置恢复成功`)
+        }
       }
 
       await checkRollbackStatus(accountID)
