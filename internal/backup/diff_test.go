@@ -1,8 +1,10 @@
 package backup
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"cs2backup/internal/testutil"
@@ -169,5 +171,117 @@ func TestCompareSnapshotWithLive(t *testing.T) {
 	}
 	if statusMap["local/cfg/cs2_user_convars.vcfg"] != "added" {
 		t.Errorf("expected convars file to be added, got %s", statusMap["local/cfg/cs2_user_convars.vcfg"])
+	}
+}
+
+func TestCompareConfigFiles_SkipsOversizedFile(t *testing.T) {
+	tmp := testutil.TempDir(t)
+	bigPath := filepath.Join(tmp, "big.cfg")
+	smallPath := filepath.Join(tmp, "small.cfg")
+
+	bigData := bytes.Repeat([]byte("a"), MaxDiffFileSize+1)
+	if err := os.WriteFile(bigPath, bigData, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(smallPath, []byte("sensitivity 1.5\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, pair := range [][2]string{
+		{bigPath, smallPath},
+		{smallPath, bigPath},
+		{"", bigPath},
+	} {
+		res, err := CompareConfigFiles(pair[0], pair[1])
+		if err != nil {
+			t.Fatalf("CompareConfigFiles(%q, %q) failed: %v", pair[0], pair[1], err)
+		}
+		if res == nil || len(res.Lines) != 1 {
+			t.Fatalf("expected single notice line for oversized file, got %+v", res)
+		}
+		if !strings.Contains(res.Lines[0].Content, "2 MB") {
+			t.Errorf("expected oversized notice mentioning 2 MB, got %q", res.Lines[0].Content)
+		}
+		if res.AddCount != 0 || res.DelCount != 0 || res.ModCount != 0 {
+			t.Errorf("expected zero diff counts when skipped, got add=%d del=%d mod=%d", res.AddCount, res.DelCount, res.ModCount)
+		}
+	}
+}
+
+func TestCompareConfigFiles_SkipsBinaryFile(t *testing.T) {
+	tmp := testutil.TempDir(t)
+	binPath := filepath.Join(tmp, "data.bin")
+	txtPath := filepath.Join(tmp, "normal.cfg")
+
+	if err := os.WriteFile(binPath, []byte("HDR\x00binary\x01payload"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(txtPath, []byte("fps_max 300\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, pair := range [][2]string{
+		{binPath, txtPath},
+		{txtPath, binPath},
+		{"", binPath},
+	} {
+		res, err := CompareConfigFiles(pair[0], pair[1])
+		if err != nil {
+			t.Fatalf("CompareConfigFiles(%q, %q) failed: %v", pair[0], pair[1], err)
+		}
+		if res == nil || len(res.Lines) != 1 {
+			t.Fatalf("expected single notice line for binary file, got %+v", res)
+		}
+		if !strings.Contains(res.Lines[0].Content, "二进制") {
+			t.Errorf("expected binary notice, got %q", res.Lines[0].Content)
+		}
+	}
+}
+
+func TestCompareSnapshotWithLive_BinaryAndOversizedGuardrails(t *testing.T) {
+	tmp := testutil.TempDir(t)
+	steamPath := filepath.Join(tmp, "Steam")
+	backupPath := filepath.Join(tmp, "Backup")
+	accountID := "44445"
+
+	setupTestSteamUserdata(t, steamPath, accountID)
+
+	snap, err := CreateSnapshot(steamPath, backupPath, accountID, "护栏基线")
+	if err != nil {
+		t.Fatalf("CreateSnapshot failed: %v", err)
+	}
+
+	liveCfgDir := filepath.Join(steamPath, "userdata", accountID, "730", "local", "cfg")
+	if err := os.WriteFile(filepath.Join(liveCfgDir, "cache.bin"), []byte{0x89, 0x50, 0x4E, 0x47, 0x00, 0x01}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(liveCfgDir, "huge.log"), bytes.Repeat([]byte("x"), MaxDiffFileSize+16), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	items, err := CompareSnapshotWithLive(steamPath, backupPath, accountID, snap.ID)
+	if err != nil {
+		t.Fatalf("CompareSnapshotWithLive failed: %v", err)
+	}
+
+	byPath := make(map[string]FileDiffItem, len(items))
+	for _, it := range items {
+		byPath[it.RelPath] = it
+	}
+
+	binItem, ok := byPath["local/cfg/cache.bin"]
+	if !ok || binItem.Status != "added" {
+		t.Fatalf("expected cache.bin added, got %+v", binItem)
+	}
+	if binItem.Diff == nil || len(binItem.Diff.Lines) != 1 || !strings.Contains(binItem.Diff.Lines[0].Content, "二进制") {
+		t.Errorf("expected binary skip notice for cache.bin, got %+v", binItem.Diff)
+	}
+
+	hugeItem, ok := byPath["local/cfg/huge.log"]
+	if !ok || hugeItem.Status != "added" {
+		t.Fatalf("expected huge.log added, got %+v", hugeItem)
+	}
+	if hugeItem.Diff == nil || len(hugeItem.Diff.Lines) != 1 || !strings.Contains(hugeItem.Diff.Lines[0].Content, "2 MB") {
+		t.Errorf("expected oversized skip notice for huge.log, got %+v", hugeItem.Diff)
 	}
 }
