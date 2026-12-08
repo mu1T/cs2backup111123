@@ -9,10 +9,11 @@ import (
 )
 
 var (
-	runningChecker     = isSteamRunningOS
-	processTerminator  = terminateSteamOS
-	processStarter     = startSteamOS
-	commandRunner      = defaultCommandRunner
+	runningChecker    = isSteamRunningOS
+	cs2RunningChecker = isCS2RunningOS
+	processTerminator = terminateSteamOS
+	processStarter    = startSteamOS
+	commandRunner     = defaultCommandRunner
 )
 
 func defaultCommandRunner(name string, args ...string) error {
@@ -29,9 +30,23 @@ func SetProcessStarterForTesting(fn func(steamPath string, args ...string) error
 	}
 }
 
+// SetCS2RunningCheckerForTesting allows unit and integration tests to safely mock cs2RunningChecker.
+func SetCS2RunningCheckerForTesting(fn func() (bool, error)) func() {
+	orig := cs2RunningChecker
+	cs2RunningChecker = fn
+	return func() {
+		cs2RunningChecker = orig
+	}
+}
+
 // IsSteamRunning checks if steam.exe or steamwebhelper.exe is currently active.
 func IsSteamRunning() (bool, error) {
 	return runningChecker()
+}
+
+// IsCS2Running checks if cs2.exe is currently active.
+func IsCS2Running() (bool, error) {
+	return cs2RunningChecker()
 }
 
 // ShutdownSteam initiates Valve's official graceful shutdown signal (steam.exe -shutdown)

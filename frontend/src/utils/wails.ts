@@ -549,6 +549,7 @@ export const getTextDiff = async (textA: string, textB: string): Promise<DiffRes
 }
 
 let mockSteamRunning = false;
+let mockCS2Running = false;
 const mockLaunchOptions: Record<string, string> = {
   '123456789': '-novid -tickrate 128 +fps_max 0',
 };
@@ -558,6 +559,13 @@ export const isSteamRunning = async (): Promise<boolean> => {
     return await App.IsSteamRunning();
   }
   return mockSteamRunning;
+};
+
+export const isCS2Running = async (): Promise<boolean> => {
+  if (window.go?.main?.App?.IsCS2Running) {
+    return await App.IsCS2Running();
+  }
+  return mockCS2Running;
 };
 
 export const shutdownSteam = async (): Promise<void> => {

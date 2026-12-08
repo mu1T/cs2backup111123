@@ -325,3 +325,124 @@ func TestSwitchSteamAccount_ValidationErrors(t *testing.T) {
 		t.Error("expected registry error propagation, got nil")
 	}
 }
+
+func TestSwitchSteamAccount_BlockedWhenCS2Running(t *testing.T) {
+	tempDir := testutil.TempDir(t)
+	configDir := filepath.Join(tempDir, "config")
+	_ = os.MkdirAll(configDir, 0755)
+	vdfPath := filepath.Join(configDir, "loginusers.vdf")
+	if err := os.WriteFile(vdfPath, []byte(sampleSwitchUsersVDF), 0644); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(tempDir, "steam.exe"), []byte("fake-steam"), 0755)
+
+	restoreCS2 := SetCS2RunningCheckerForTesting(func() (bool, error) {
+		return true, nil
+	})
+	defer restoreCS2()
+
+	origChecker := runningChecker
+	origShutdowner := steamShutdowner
+	origRegistry := registrySetter
+	origStarter := processStarter
+	defer func() {
+		runningChecker = origChecker
+		steamShutdowner = origShutdowner
+		registrySetter = origRegistry
+		processStarter = origStarter
+	}()
+
+	runningChecker = func() (bool, error) { return true, nil }
+
+	shutdownCalled := false
+	steamShutdowner = func(steamPath string) error {
+		shutdownCalled = true
+		return nil
+	}
+	registryCalled := false
+	registrySetter = func(accountName string) error {
+		registryCalled = true
+		return nil
+	}
+	starterCalled := false
+	processStarter = func(path string, args ...string) error {
+		starterCalled = true
+		return nil
+	}
+
+	err := SwitchSteamAccount(tempDir, "test_account_two")
+	if !errors.Is(err, ErrCS2Running) {
+		t.Fatalf("expected ErrCS2Running, got: %v", err)
+	}
+	if shutdownCalled {
+		t.Errorf("expected steamShutdowner NOT to be called when CS2 is running")
+	}
+	if registryCalled {
+		t.Errorf("expected registrySetter NOT to be called when CS2 is running")
+	}
+	if starterCalled {
+		t.Errorf("expected processStarter NOT to be called when CS2 is running")
+	}
+}
+
+func TestSwitchSteamAccount_BlockedWhenCS2CheckFails(t *testing.T) {
+	tempDir := testutil.TempDir(t)
+	configDir := filepath.Join(tempDir, "config")
+	_ = os.MkdirAll(configDir, 0755)
+	vdfPath := filepath.Join(configDir, "loginusers.vdf")
+	if err := os.WriteFile(vdfPath, []byte(sampleSwitchUsersVDF), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	inspectErr := errors.New("toolhelp32 snapshot denied")
+	restoreCS2 := SetCS2RunningCheckerForTesting(func() (bool, error) {
+		return false, inspectErr
+	})
+	defer restoreCS2()
+
+	origChecker := runningChecker
+	origShutdowner := steamShutdowner
+	origRegistry := registrySetter
+	origStarter := processStarter
+	defer func() {
+		runningChecker = origChecker
+		steamShutdowner = origShutdowner
+		registrySetter = origRegistry
+		processStarter = origStarter
+	}()
+
+	runningChecker = func() (bool, error) { return true, nil }
+
+	shutdownCalled := false
+	steamShutdowner = func(steamPath string) error {
+		shutdownCalled = true
+		return nil
+	}
+	registryCalled := false
+	registrySetter = func(accountName string) error {
+		registryCalled = true
+		return nil
+	}
+	starterCalled := false
+	processStarter = func(path string, args ...string) error {
+		starterCalled = true
+		return nil
+	}
+
+	err := SwitchSteamAccount(tempDir, "test_account_two")
+	if err == nil {
+		t.Fatal("expected error when CS2 process inspection fails, got nil")
+	}
+	if !errors.Is(err, inspectErr) {
+		t.Fatalf("expected wrapped inspectErr, got: %v", err)
+	}
+	if shutdownCalled {
+		t.Errorf("expected steamShutdowner NOT to be called when CS2 inspection fails")
+	}
+	if registryCalled {
+		t.Errorf("expected registrySetter NOT to be called when CS2 inspection fails")
+	}
+	if starterCalled {
+		t.Errorf("expected processStarter NOT to be called when CS2 inspection fails")
+	}
+}

@@ -17,6 +17,17 @@ func (s *AppService) IsSteamRunning() (bool, error) {
 	return svc.IsSteamRunning()
 }
 
+// IsCS2Running checks whether cs2.exe is currently running.
+func (s *AppService) IsCS2Running() (bool, error) {
+	s.mu.RLock()
+	svc := s.steamService
+	s.mu.RUnlock()
+	if svc == nil {
+		return steam.IsCS2Running()
+	}
+	return svc.IsCS2Running()
+}
+
 // ShutdownSteam gracefully exits Steam, falling back to process termination if not closed within 5 seconds.
 func (s *AppService) ShutdownSteam() error {
 	s.mu.RLock()

@@ -42,6 +42,36 @@ func TestIsSteamRunning_Mock(t *testing.T) {
 	}
 }
 
+func TestIsCS2Running_Default(t *testing.T) {
+	running, err := IsCS2Running()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	t.Logf("Host CS2 running status: %v", running)
+}
+
+func TestIsCS2Running_Mock(t *testing.T) {
+	restore := SetCS2RunningCheckerForTesting(func() (bool, error) {
+		return true, nil
+	})
+	defer restore()
+
+	running, err := IsCS2Running()
+	if err != nil || !running {
+		t.Fatalf("expected CS2 running true, got %v, err: %v", running, err)
+	}
+
+	restore2 := SetCS2RunningCheckerForTesting(func() (bool, error) {
+		return false, nil
+	})
+	defer restore2()
+
+	running, err = IsCS2Running()
+	if err != nil || running {
+		t.Fatalf("expected CS2 running false, got %v, err: %v", running, err)
+	}
+}
+
 func TestShutdownSteam_AlreadyStopped(t *testing.T) {
 	orig := runningChecker
 	defer func() { runningChecker = orig }()

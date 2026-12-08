@@ -3,6 +3,7 @@ import type { UserCardInfo } from '../types'
 
 const h = vi.hoisted(() => ({
   isSteamRunning: vi.fn(),
+  isCS2Running: vi.fn(),
   startSteam: vi.fn(),
   shutdownSteam: vi.fn(),
   switchSteamAccount: vi.fn(),
@@ -36,7 +37,7 @@ describe('useSteamProcess', () => {
     Object.values(h).forEach((fn) => fn.mockReset())
   })
 
-  it('初始状态：Steam 未运行、三个 loading 都关着、切号框关着', () => {
+  it('初始状态：Steam 未运行、三个 loading 都关着、切换账号框关着', () => {
     const { api } = setup()
     expect(api.isSteamActive.value).toBe(false)
     expect(api.steamCheckLoading.value).toBe(false)
@@ -121,22 +122,52 @@ describe('useSteamProcess', () => {
     })
   })
 
-  describe('切号', () => {
-    it('requestSwitch 只开框，不调后端', () => {
+  describe('切换账号', () => {
+    it('requestSwitch 在 CS2 未运行时只开确认框，不调后端切换', async () => {
+      h.isCS2Running.mockResolvedValue(false)
       const { api } = setup()
-      api.requestSwitch(USER)
+      await api.requestSwitch(USER)
+      expect(h.isCS2Running).toHaveBeenCalledTimes(1)
       expect(api.switchModalVisible.value).toBe(true)
       // ref 会把对象转成响应式代理，用 toEqual 比内容
       expect(api.switchTargetUser.value).toEqual(USER)
       expect(h.switchSteamAccount).not.toHaveBeenCalled()
     })
 
-    it('confirmSwitch 用 account_name 切号，成功后关框、重读账号、重查进程', async () => {
+    it('requestSwitch 检测到 CS2 正在运行时直接提示阻断且不打开确认框', async () => {
+      h.isCS2Running.mockResolvedValue(true)
+      const { api, showMessage } = setup()
+
+      await api.requestSwitch(USER)
+
+      expect(api.switchModalVisible.value).toBe(false)
+      expect(api.switchTargetUser.value).toBeNull()
+      expect(h.switchSteamAccount).not.toHaveBeenCalled()
+      expect(showMessage).toHaveBeenCalledWith(
+        '检测到 CS2 正在运行，请先退出游戏后再切换账号',
+        true,
+      )
+    })
+
+    it('requestSwitch 检测 CS2 运行状态失败时按 fail-closed 阻断且不打开确认框', async () => {
+      h.isCS2Running.mockRejectedValue(new Error('snapshot failed'))
+      const { api, showMessage } = setup()
+
+      await api.requestSwitch(USER)
+
+      expect(api.switchModalVisible.value).toBe(false)
+      expect(api.switchTargetUser.value).toBeNull()
+      expect(h.switchSteamAccount).not.toHaveBeenCalled()
+      expect(showMessage).toHaveBeenCalledWith('检测 CS2 运行状态失败: snapshot failed', true)
+    })
+
+    it('confirmSwitch 用 account_name 切换账号，成功后关框、重读账号、重查进程', async () => {
+      h.isCS2Running.mockResolvedValue(false)
       h.switchSteamAccount.mockResolvedValue(undefined)
       h.isSteamRunning.mockResolvedValue(true)
       const { api, showMessage, reloadUsers } = setup()
 
-      api.requestSwitch(USER)
+      await api.requestSwitch(USER)
       await api.confirmSwitch()
 
       expect(h.switchSteamAccount).toHaveBeenCalledWith('zywoo_official')
@@ -147,22 +178,40 @@ describe('useSteamProcess', () => {
       expect(api.switchActionLoading.value).toBe(false)
     })
 
-    it('没有 account_name 时退回用 account_id 切号', async () => {
+    it('没有 account_name 时退回用 account_id 切换账号', async () => {
+      h.isCS2Running.mockResolvedValue(false)
       h.switchSteamAccount.mockResolvedValue(undefined)
       h.isSteamRunning.mockResolvedValue(true)
       const { api } = setup()
 
-      api.requestSwitch({ ...USER, account_name: '' })
+      await api.requestSwitch({ ...USER, account_name: '' })
       await api.confirmSwitch()
 
       expect(h.switchSteamAccount).toHaveBeenCalledWith('123456789')
     })
 
-    it('切号失败时框保持打开，让用户能重试', async () => {
+    it('确认弹窗停留期间游戏启动导致后端返回 CS2 运行中错误时，展示同一友好中文提示', async () => {
+      h.isCS2Running.mockResolvedValue(false)
+      h.switchSteamAccount.mockRejectedValue(new Error('cs2 is currently running'))
+      const { api, showMessage } = setup()
+
+      await api.requestSwitch(USER)
+      await api.confirmSwitch()
+
+      expect(api.switchModalVisible.value).toBe(true)
+      expect(showMessage).toHaveBeenCalledWith(
+        '检测到 CS2 正在运行，请先退出游戏后再切换账号',
+        true,
+      )
+      expect(api.switchActionLoading.value).toBe(false)
+    })
+
+    it('切换账号失败时框保持打开，让用户能重试', async () => {
+      h.isCS2Running.mockResolvedValue(false)
       h.switchSteamAccount.mockRejectedValue(new Error('remember password off'))
       const { api, showMessage } = setup()
 
-      api.requestSwitch(USER)
+      await api.requestSwitch(USER)
       await api.confirmSwitch()
 
       expect(api.switchModalVisible.value).toBe(true)

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -427,6 +428,46 @@ func TestAppService_SteamProcessAndLaunchOptionsBindings(t *testing.T) {
 	}
 	if retrieved != newOpts {
 		t.Errorf("expected %q, got %q", newOpts, retrieved)
+	}
+}
+
+func TestAppService_IsCS2RunningAndSwitchGuard(t *testing.T) {
+	tempDir := testutil.TempDir(t)
+	appSvc := NewAppServiceWithConfigDir(tempDir)
+
+	steamDir := filepath.Join(tempDir, "Steam")
+	_ = os.MkdirAll(filepath.Join(steamDir, "userdata"), 0755)
+	_ = os.WriteFile(filepath.Join(steamDir, "steam.exe"), []byte("mock"), 0755)
+	if err := appSvc.SetSteamPath(steamDir); err != nil {
+		t.Fatalf("SetSteamPath failed: %v", err)
+	}
+
+	restoreCS2 := steam.SetCS2RunningCheckerForTesting(func() (bool, error) {
+		return true, nil
+	})
+	defer restoreCS2()
+
+	running, err := appSvc.IsCS2Running()
+	if err != nil {
+		t.Fatalf("IsCS2Running failed: %v", err)
+	}
+	if !running {
+		t.Fatalf("expected IsCS2Running to be true")
+	}
+
+	shutdownCalled := false
+	restoreShutdown := steam.SetSteamShutdownerForTesting(func(steamPath string) error {
+		shutdownCalled = true
+		return nil
+	})
+	defer restoreShutdown()
+
+	err = appSvc.SwitchSteamAccount("test_account")
+	if !errors.Is(err, steam.ErrCS2Running) {
+		t.Fatalf("expected steam.ErrCS2Running, got: %v", err)
+	}
+	if shutdownCalled {
+		t.Errorf("expected Steam shutdown not to be called while CS2 is running")
 	}
 }
 

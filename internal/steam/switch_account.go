@@ -22,6 +22,9 @@ var (
 	// ErrRememberPasswordDisabled is returned when attempting to switch to an account
 	// that does not have RememberPassword enabled in loginusers.vdf.
 	ErrRememberPasswordDisabled = errors.New("remember password is not enabled for this account")
+
+	// ErrCS2Running is returned when attempting to switch Steam accounts while CS2 is running.
+	ErrCS2Running = errors.New("cs2 is currently running")
 )
 
 // SetRegistrySetterForTesting allows unit tests to mock registry operations.
@@ -285,7 +288,16 @@ func SwitchSteamAccount(steamPath, accountName string) error {
 		}
 	}
 
-	// 1. Process running check and graceful shutdown
+	// 1. Refuse to switch accounts while CS2 is running (fail-closed on inspection error)
+	cs2Running, err := IsCS2Running()
+	if err != nil {
+		return fmt.Errorf("failed to check cs2 running state: %w", err)
+	}
+	if cs2Running {
+		return ErrCS2Running
+	}
+
+	// 2. Process running check and graceful shutdown
 	running, err := IsSteamRunning()
 	if err != nil {
 		return fmt.Errorf("failed to check steam running state: %w", err)
