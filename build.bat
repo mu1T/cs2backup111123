@@ -39,7 +39,7 @@ if errorlevel 1 (
 :: Resolve application version: CLI arg -> latest git tag -> wails.json productVersion
 set "APP_VERSION=%~1"
 if "!APP_VERSION!"=="" (
-    for /f "delims=" %%V in ('git describe --tags --abbrev=0 2^>nul') do set "APP_VERSION=%%V"
+    for /f "delims=" %%V in ('git describe --tags --abbrev^=0 2^>nul') do set "APP_VERSION=%%V"
 )
 if "!APP_VERSION!"=="" (
     for /f "delims=" %%V in ('powershell -NoProfile -Command "(Get-Content -Raw 'wails.json' | ConvertFrom-Json).info.productVersion" 2^>nul') do set "APP_VERSION=%%V"

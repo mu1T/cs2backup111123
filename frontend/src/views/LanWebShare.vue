@@ -17,7 +17,7 @@ const loading = ref(true)
 const serverInfo = ref<ServerInfo>({
   name: 'CS2-LAN-Server',
   pin_enabled: false,
-  app_version: '2.0.0',
+  app_version: '',
   port: 8765,
   shared_count: 0,
 })
@@ -67,7 +67,7 @@ const fetchServerInfo = async () => {
     serverInfo.value = {
       name: '局域网 CS2 配置共享节点',
       pin_enabled: false,
-      app_version: '2.0.0',
+      app_version: '',
       port: 8765,
       shared_count: 0,
     }
