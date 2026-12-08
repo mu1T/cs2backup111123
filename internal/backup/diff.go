@@ -392,32 +392,25 @@ func CompareConfigFiles(pathA, pathB string) (*DiffResult, error) {
 	return ComputeTextDiff(linesA, linesB), nil
 }
 
-// CompareSnapshotWithLive compares all files in a snapshot against live Steam userdata.
-func CompareSnapshotWithLive(steamPath, backupPath, accountID, snapshotID string) ([]FileDiffItem, error) {
-	snapshotDir := filepath.Join(backupPath, "snapshots", accountID, snapshotID)
-	fi, err := os.Stat(snapshotDir)
-	if err != nil || !fi.IsDir() {
-		return nil, fmt.Errorf("快照目录不存在: %s", snapshotDir)
-	}
-
-	liveDir := filepath.Join(steamPath, "userdata", accountID, "730")
-
+// compareDirectories compares all files in baseDir against targetDir, reusing CompareConfigFiles
+// and its oversized/binary guardrails. Always returns a non-nil slice.
+func compareDirectories(baseDir, targetDir string) []FileDiffItem {
 	allRelPaths := make(map[string]bool)
 
-	// Collect files from snapshot
-	_ = filepath.WalkDir(snapshotDir, func(path string, d os.DirEntry, err error) error {
-		if err == nil && !d.IsDir() {
-			rel, _ := filepath.Rel(snapshotDir, path)
-			allRelPaths[filepath.ToSlash(rel)] = true
-		}
-		return nil
-	})
-
-	// Collect files from live userdata if present
-	if lfi, err := os.Stat(liveDir); err == nil && lfi.IsDir() {
-		_ = filepath.WalkDir(liveDir, func(path string, d os.DirEntry, err error) error {
+	if bfi, err := os.Stat(baseDir); err == nil && bfi.IsDir() {
+		_ = filepath.WalkDir(baseDir, func(path string, d os.DirEntry, err error) error {
 			if err == nil && !d.IsDir() {
-				rel, _ := filepath.Rel(liveDir, path)
+				rel, _ := filepath.Rel(baseDir, path)
+				allRelPaths[filepath.ToSlash(rel)] = true
+			}
+			return nil
+		})
+	}
+
+	if tfi, err := os.Stat(targetDir); err == nil && tfi.IsDir() {
+		_ = filepath.WalkDir(targetDir, func(path string, d os.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				rel, _ := filepath.Rel(targetDir, path)
 				allRelPaths[filepath.ToSlash(rel)] = true
 			}
 			return nil
@@ -433,53 +426,84 @@ func CompareSnapshotWithLive(steamPath, backupPath, accountID, snapshotID string
 	items := make([]FileDiffItem, 0, len(sortedPaths))
 
 	for _, rel := range sortedPaths {
-		snapFile := filepath.Join(snapshotDir, filepath.FromSlash(rel))
-		liveFile := filepath.Join(liveDir, filepath.FromSlash(rel))
+		baseFile := filepath.Join(baseDir, filepath.FromSlash(rel))
+		targetFile := filepath.Join(targetDir, filepath.FromSlash(rel))
 
-		hasSnap := false
-		if sfi, err := os.Stat(snapFile); err == nil && !sfi.IsDir() {
-			hasSnap = true
+		hasBase := false
+		if bfi, err := os.Stat(baseFile); err == nil && !bfi.IsDir() {
+			hasBase = true
 		}
 
-		hasLive := false
-		if lfi, err := os.Stat(liveFile); err == nil && !lfi.IsDir() {
-			hasLive = true
+		hasTarget := false
+		if tfi, err := os.Stat(targetFile); err == nil && !tfi.IsDir() {
+			hasTarget = true
 		}
 
 		item := FileDiffItem{
 			RelPath: rel,
 		}
 
-		if hasSnap && hasLive {
-			snapHash, _, _ := computeFileSHA256(snapFile)
-			liveHash, _, _ := computeFileSHA256(liveFile)
-			item.SnapshotHash = snapHash
-			item.LiveHash = liveHash
+		if hasBase && hasTarget {
+			baseHash, _, _ := computeFileSHA256(baseFile)
+			targetHash, _, _ := computeFileSHA256(targetFile)
+			item.SnapshotHash = baseHash
+			item.LiveHash = targetHash
 
-			diff, _ := CompareConfigFiles(snapFile, liveFile)
+			diff, _ := CompareConfigFiles(baseFile, targetFile)
 			item.Diff = diff
 
-			if snapHash == liveHash {
+			if baseHash == targetHash {
 				item.Status = "identical"
 			} else {
 				item.Status = "modified"
 			}
-		} else if hasSnap && !hasLive {
+		} else if hasBase && !hasTarget {
 			item.Status = "deleted"
-			snapHash, _, _ := computeFileSHA256(snapFile)
-			item.SnapshotHash = snapHash
-			diff, _ := CompareConfigFiles(snapFile, "")
+			baseHash, _, _ := computeFileSHA256(baseFile)
+			item.SnapshotHash = baseHash
+			diff, _ := CompareConfigFiles(baseFile, "")
 			item.Diff = diff
-		} else if !hasSnap && hasLive {
+		} else if !hasBase && hasTarget {
 			item.Status = "added"
-			liveHash, _, _ := computeFileSHA256(liveFile)
-			item.LiveHash = liveHash
-			diff, _ := CompareConfigFiles("", liveFile)
+			targetHash, _, _ := computeFileSHA256(targetFile)
+			item.LiveHash = targetHash
+			diff, _ := CompareConfigFiles("", targetFile)
 			item.Diff = diff
 		}
 
 		items = append(items, item)
 	}
 
-	return items, nil
+	return items
+}
+
+// CompareSnapshotWithLive compares all files in a snapshot against live Steam userdata.
+func CompareSnapshotWithLive(steamPath, backupPath, accountID, snapshotID string) ([]FileDiffItem, error) {
+	snapshotDir := filepath.Join(backupPath, "snapshots", accountID, snapshotID)
+	fi, err := os.Stat(snapshotDir)
+	if err != nil || !fi.IsDir() {
+		return nil, fmt.Errorf("快照目录不存在: %s", snapshotDir)
+	}
+
+	liveDir := filepath.Join(steamPath, "userdata", accountID, "730")
+	return compareDirectories(snapshotDir, liveDir), nil
+}
+
+// CompareSnapshots compares all files between two snapshots belonging to the same account.
+func CompareSnapshots(backupPath, accountID, baseSnapshotID, targetSnapshotID string) ([]FileDiffItem, error) {
+	if backupPath == "" || accountID == "" || baseSnapshotID == "" || targetSnapshotID == "" {
+		return nil, fmt.Errorf("backup path, account ID, base snapshot ID, and target snapshot ID cannot be empty")
+	}
+
+	baseDir := filepath.Join(backupPath, "snapshots", accountID, baseSnapshotID)
+	if fi, err := os.Stat(baseDir); err != nil || !fi.IsDir() {
+		return nil, fmt.Errorf("基准快照目录不存在: %s", baseDir)
+	}
+
+	targetDir := filepath.Join(backupPath, "snapshots", accountID, targetSnapshotID)
+	if fi, err := os.Stat(targetDir); err != nil || !fi.IsDir() {
+		return nil, fmt.Errorf("目标快照目录不存在: %s", targetDir)
+	}
+
+	return compareDirectories(baseDir, targetDir), nil
 }

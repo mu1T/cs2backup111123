@@ -339,3 +339,144 @@ func TestSnapshot_LegacyCS2CFGRecognition(t *testing.T) {
 		t.Errorf("expected legacy note containing CFG backup, got %s", snaps[0].Note)
 	}
 }
+
+func TestUpdateSnapshotNote(t *testing.T) {
+	tmp := testutil.TempDir(t)
+	steamPath := filepath.Join(tmp, "Steam")
+	backupPath := filepath.Join(tmp, "Backup")
+	accountID := "12346"
+
+	setupTestSteamUserdata(t, steamPath, accountID)
+
+	snap, err := CreateSnapshot(steamPath, backupPath, accountID, "初始备注")
+	if err != nil {
+		t.Fatalf("CreateSnapshot failed: %v", err)
+	}
+
+	updated, err := UpdateSnapshotNote(backupPath, accountID, snap.ID, "  比赛前微调  ")
+	if err != nil {
+		t.Fatalf("UpdateSnapshotNote failed: %v", err)
+	}
+	if updated.Note != "比赛前微调" {
+		t.Errorf("expected trimmed note '比赛前微调', got %q", updated.Note)
+	}
+
+	snaps, err := GetSnapshots(backupPath, accountID)
+	if err != nil || len(snaps) != 1 {
+		t.Fatalf("GetSnapshots failed: %v", err)
+	}
+	if snaps[0].Note != "比赛前微调" {
+		t.Errorf("persisted note mismatch: got %q", snaps[0].Note)
+	}
+
+	if _, err := UpdateSnapshotNote(backupPath, accountID, "missing_id", "test"); err == nil {
+		t.Error("expected error for missing snapshot ID")
+	}
+}
+
+func TestToggleSnapshotPin_AndSurvivesAutoPrune(t *testing.T) {
+	tmp := testutil.TempDir(t)
+	steamPath := filepath.Join(tmp, "Steam")
+	backupPath := filepath.Join(tmp, "Backup")
+	accountID := "12347"
+
+	setupTestSteamUserdata(t, steamPath, accountID)
+
+	snap1, _, err := CreateSnapshotWithRetention(steamPath, backupPath, accountID, "基准版本", 2)
+	if err != nil {
+		t.Fatalf("snap1 failed: %v", err)
+	}
+	if snap1.Pinned {
+		t.Fatalf("new snapshot should not be pinned by default")
+	}
+
+	// Pin snap1
+	pinned, err := ToggleSnapshotPin(backupPath, accountID, snap1.ID)
+	if err != nil {
+		t.Fatalf("ToggleSnapshotPin(true) failed: %v", err)
+	}
+	if !pinned.Pinned {
+		t.Fatalf("expected snap1 to be pinned")
+	}
+
+	// Create 3 more unpinned snapshots with keep=2; snap1 must survive as pinned extra exemption,
+	// while the oldest unpinned snapshot (snap2) is pruned.
+	snap2, _, err := CreateSnapshotWithRetention(steamPath, backupPath, accountID, "版本2", 2)
+	if err != nil {
+		t.Fatalf("snap2 failed: %v", err)
+	}
+	snap3, _, err := CreateSnapshotWithRetention(steamPath, backupPath, accountID, "版本3", 2)
+	if err != nil {
+		t.Fatalf("snap3 failed: %v", err)
+	}
+	snap4, dropped, err := CreateSnapshotWithRetention(steamPath, backupPath, accountID, "版本4", 2)
+	if err != nil {
+		t.Fatalf("snap4 failed: %v", err)
+	}
+
+	if len(dropped) != 1 || dropped[0] != snap2.ID {
+		t.Errorf("expected only snap2 (%s) to be dropped, got %v", snap2.ID, dropped)
+	}
+
+	m, err := loadManifest(backupPath, accountID)
+	if err != nil {
+		t.Fatalf("loadManifest failed: %v", err)
+	}
+	if len(m.Snapshots) != 3 {
+		t.Fatalf("expected 3 snapshots (2 unpinned + 1 pinned), got %d", len(m.Snapshots))
+	}
+	gotIDs := map[string]bool{}
+	for _, s := range m.Snapshots {
+		gotIDs[s.ID] = true
+	}
+	for _, want := range []string{snap1.ID, snap3.ID, snap4.ID} {
+		if !gotIDs[want] {
+			t.Errorf("expected snapshot %s to be retained", want)
+		}
+	}
+
+	// Toggle pin back to false
+	unpinned, err := ToggleSnapshotPin(backupPath, accountID, snap1.ID)
+	if err != nil {
+		t.Fatalf("ToggleSnapshotPin(false) failed: %v", err)
+	}
+	if unpinned.Pinned {
+		t.Errorf("expected snap1 to be unpinned after second toggle")
+	}
+}
+
+func TestLoadManifest_LegacyWithoutPinnedField(t *testing.T) {
+	tmp := testutil.TempDir(t)
+	backupPath := filepath.Join(tmp, "Backup")
+	accountID := "12348"
+
+	manifestDir := filepath.Join(backupPath, "snapshots", accountID)
+	if err := os.MkdirAll(manifestDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	legacyJSON := `{
+  "account_id": "12348",
+  "snapshots": [
+    {
+      "id": "20260101_120000",
+      "account_id": "12348",
+      "created_at": "2026-01-01T12:00:00Z",
+      "note": "旧版清单",
+      "total_files": 1,
+      "total_bytes": 12,
+      "file_hashes": {"local/cfg/cs2_video.txt": "abc"}
+    }
+  ]
+}`
+	if err := os.WriteFile(filepath.Join(manifestDir, "snapshot_manifest.json"), []byte(legacyJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	snaps, err := GetSnapshots(backupPath, accountID)
+	if err != nil {
+		t.Fatalf("GetSnapshots failed: %v", err)
+	}
+	if len(snaps) != 1 || snaps[0].Pinned {
+		t.Fatalf("expected 1 unpinned snapshot from legacy manifest, got %+v", snaps)
+	}
+}

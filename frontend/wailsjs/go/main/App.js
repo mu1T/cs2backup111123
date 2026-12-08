@@ -34,6 +34,10 @@ export function CompareSnapshot(arg1, arg2) {
   return window['go']['main']['App']['CompareSnapshot'](arg1, arg2);
 }
 
+export function CompareSnapshots(arg1, arg2, arg3) {
+  return window['go']['main']['App']['CompareSnapshots'](arg1, arg2, arg3);
+}
+
 export function ConnectRemoteDevice(arg1, arg2, arg3) {
   return window['go']['main']['App']['ConnectRemoteDevice'](arg1, arg2, arg3);
 }
@@ -428,4 +432,12 @@ export function SwitchSteamAccount(arg1) {
 
 export function ToggleLANPin(arg1) {
   return window['go']['main']['App']['ToggleLANPin'](arg1);
+}
+
+export function ToggleSnapshotPin(arg1, arg2) {
+  return window['go']['main']['App']['ToggleSnapshotPin'](arg1, arg2);
+}
+
+export function UpdateSnapshotNote(arg1, arg2, arg3) {
+  return window['go']['main']['App']['UpdateSnapshotNote'](arg1, arg2, arg3);
 }

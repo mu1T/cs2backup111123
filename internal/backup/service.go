@@ -813,6 +813,30 @@ func (s *Service) DeleteSnapshot(accountID, snapshotID string) error {
 	return DeleteSnapshot(bp, accountID, snapshotID)
 }
 
+// UpdateSnapshotNote updates the note of an existing snapshot under per-account serialization.
+func (s *Service) UpdateSnapshotNote(accountID, snapshotID, note string) (*SnapshotInfo, error) {
+	unlock := s.lockAccount(accountID)
+	defer unlock()
+
+	s.mu.RLock()
+	bp := s.backupPath
+	s.mu.RUnlock()
+
+	return UpdateSnapshotNote(bp, accountID, snapshotID, note)
+}
+
+// ToggleSnapshotPin toggles the pinned status of an existing snapshot under per-account serialization.
+func (s *Service) ToggleSnapshotPin(accountID, snapshotID string) (*SnapshotInfo, error) {
+	unlock := s.lockAccount(accountID)
+	defer unlock()
+
+	s.mu.RLock()
+	bp := s.backupPath
+	s.mu.RUnlock()
+
+	return ToggleSnapshotPin(bp, accountID, snapshotID)
+}
+
 // CompareSnapshot compares a snapshot against live Steam userdata.
 func (s *Service) CompareSnapshot(accountID, snapshotID string) ([]FileDiffItem, error) {
 	s.mu.RLock()
@@ -821,6 +845,15 @@ func (s *Service) CompareSnapshot(accountID, snapshotID string) ([]FileDiffItem,
 	s.mu.RUnlock()
 
 	return CompareSnapshotWithLive(sp, bp, accountID, snapshotID)
+}
+
+// CompareSnapshots compares two snapshots belonging to the same account.
+func (s *Service) CompareSnapshots(accountID, baseSnapshotID, targetSnapshotID string) ([]FileDiffItem, error) {
+	s.mu.RLock()
+	bp := s.backupPath
+	s.mu.RUnlock()
+
+	return CompareSnapshots(bp, accountID, baseSnapshotID, targetSnapshotID)
 }
 
 // GetTextDiff compares two strings line-by-line.

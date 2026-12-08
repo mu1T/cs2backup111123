@@ -509,6 +509,49 @@ export const deleteSnapshot = async (accountID: string, snapshotID: string): Pro
   localStorage.setItem(key, JSON.stringify(filtered))
 }
 
+export const updateSnapshotNote = async (accountID: string, snapshotID: string, note: string): Promise<SnapshotInfo> => {
+  if (window.go?.main?.App?.UpdateSnapshotNote) {
+    return await App.UpdateSnapshotNote(accountID, snapshotID, note)
+  }
+  const key = `cs2_mock_snapshots_${accountID}`
+  const existing: SnapshotInfo[] = JSON.parse(localStorage.getItem(key) || '[]')
+  const list = existing.length > 0 ? existing : createMockSnapshots(accountID)
+  const target = list.find((s) => s.id === snapshotID)
+  if (!target) {
+    throw new Error(`快照 ${snapshotID} 不存在`)
+  }
+  target.note = note.trim()
+  localStorage.setItem(key, JSON.stringify(list))
+  return { ...target }
+}
+
+export const toggleSnapshotPin = async (accountID: string, snapshotID: string): Promise<SnapshotInfo> => {
+  if (window.go?.main?.App?.ToggleSnapshotPin) {
+    return await App.ToggleSnapshotPin(accountID, snapshotID)
+  }
+  const key = `cs2_mock_snapshots_${accountID}`
+  const existing: SnapshotInfo[] = JSON.parse(localStorage.getItem(key) || '[]')
+  const list = existing.length > 0 ? existing : createMockSnapshots(accountID)
+  const target = list.find((s) => s.id === snapshotID)
+  if (!target) {
+    throw new Error(`快照 ${snapshotID} 不存在`)
+  }
+  target.pinned = !target.pinned
+  localStorage.setItem(key, JSON.stringify(list))
+  return { ...target }
+}
+
+export const compareSnapshots = async (
+  accountID: string,
+  baseSnapshotID: string,
+  targetSnapshotID: string
+): Promise<FileDiffItem[]> => {
+  if (window.go?.main?.App?.CompareSnapshots) {
+    return wire<FileDiffItem[]>(await App.CompareSnapshots(accountID, baseSnapshotID, targetSnapshotID))
+  }
+  return compareSnapshot(accountID, targetSnapshotID)
+}
+
 export const compareSnapshot = async (accountID: string, snapshotID: string): Promise<FileDiffItem[]> => {
   if (window.go?.main?.App?.CompareSnapshot) {
     return wire<FileDiffItem[]>(await App.CompareSnapshot(accountID, snapshotID))

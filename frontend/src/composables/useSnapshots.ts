@@ -1,5 +1,14 @@
 import { ref } from 'vue'
-import { getSnapshots, createSnapshot, restoreVersion, deleteSnapshot, compareSnapshot } from '../utils/wails'
+import {
+  getSnapshots,
+  createSnapshot,
+  restoreVersion,
+  deleteSnapshot,
+  compareSnapshot,
+  updateSnapshotNote,
+  toggleSnapshotPin,
+  compareSnapshots,
+} from '../utils/wails'
 import type { SnapshotInfo, FileDiffItem } from '../types'
 
 export interface UseSnapshotsOptions {
@@ -35,8 +44,10 @@ export function useSnapshots(opts: UseSnapshotsOptions) {
 
   const diffVisible = ref(false)
   const diffSnapshotId = ref('')
+  const diffTargetSnapshotId = ref('')
   const diffItems = ref<FileDiffItem[]>([])
   const diffLoading = ref(false)
+  const compareBaseId = ref('')
 
   async function load(accountID: string) {
     if (!accountID || accountID === 'game_cfg') {
@@ -60,12 +71,14 @@ export function useSnapshots(opts: UseSnapshotsOptions) {
       opts.showMessage('请先选择一个 Steam 账号', true)
       return
     }
+    compareBaseId.value = ''
     await load(accountID)
     modalVisible.value = true
   }
 
   function close() {
     modalVisible.value = false
+    compareBaseId.value = ''
   }
 
   async function create(accountID: string) {
@@ -133,6 +146,9 @@ export function useSnapshots(opts: UseSnapshotsOptions) {
         try {
           opts.logAction(`正在删除账号 [${accountID}] 的快照 [${snap.id}]...`)
           await deleteSnapshot(accountID, snap.id)
+          if (compareBaseId.value === snap.id) {
+            compareBaseId.value = ''
+          }
           await load(accountID)
           opts.showMessage(`快照 [${snap.id}] 已成功删除`)
           opts.logAction(`账号 [${accountID}] 的快照 [${snap.id}] 已删除`)
@@ -145,6 +161,48 @@ export function useSnapshots(opts: UseSnapshotsOptions) {
     })
   }
 
+  /** 更新指定快照的备注，并原地同步列表。 */
+  async function updateNote(accountID: string, snapshotID: string, newNote: string): Promise<boolean> {
+    if (!accountID || accountID === 'game_cfg' || !snapshotID) return false
+    opts.setBusy(true)
+    try {
+      const trimmed = newNote.trim()
+      const updated = await updateSnapshotNote(accountID, snapshotID, trimmed)
+      list.value = list.value.map((item) => (item.id === snapshotID ? { ...item, ...updated } : item))
+      opts.showMessage(`快照 [${snapshotID}] 备注已更新`)
+      opts.logAction(`账号 [${accountID}] 快照 [${snapshotID}] 备注已更新`)
+      return true
+    } catch (err) {
+      opts.showMessage(`修改快照备注失败: ${(err as Error)?.message || err}`, true)
+      return false
+    } finally {
+      opts.setBusy(false)
+    }
+  }
+
+  /** 切换快照置顶状态（置顶快照在自动清理时额外豁免保留）。 */
+  async function togglePin(accountID: string, snap: SnapshotInfo): Promise<boolean> {
+    if (!accountID || accountID === 'game_cfg') return false
+    opts.setBusy(true)
+    try {
+      const updated = await toggleSnapshotPin(accountID, snap.id)
+      list.value = list.value.map((item) => (item.id === snap.id ? { ...item, ...updated } : item))
+      if (updated.pinned) {
+        opts.showMessage(`已将快照 [${snap.id}] 设为置顶快照（豁免自动清理）`)
+        opts.logAction(`账号 [${accountID}] 快照 [${snap.id}] 已设为置顶快照`)
+      } else {
+        opts.showMessage(`已取消快照 [${snap.id}] 的置顶状态`)
+        opts.logAction(`账号 [${accountID}] 快照 [${snap.id}] 已取消置顶`)
+      }
+      return true
+    } catch (err) {
+      opts.showMessage(`切换置顶状态失败: ${(err as Error)?.message || err}`, true)
+      return false
+    } finally {
+      opts.setBusy(false)
+    }
+  }
+
   /** 比对快照与本地实时配置。差异弹窗自己管理开关，失败时不开。 */
   async function openDiff(accountID: string, snap: SnapshotInfo) {
     diffLoading.value = true
@@ -153,11 +211,36 @@ export function useSnapshots(opts: UseSnapshotsOptions) {
       const items = await compareSnapshot(accountID, snap.id)
       diffItems.value = items
       diffSnapshotId.value = snap.id
+      diffTargetSnapshotId.value = ''
       diffVisible.value = true
       const changed = items.filter((i) => i.status !== 'identical').length
       opts.logAction(`比对完成，发现 ${changed} 处配置文件变动`)
     } catch (err) {
       opts.showMessage(`比对失败: ${(err as Error)?.message || err}`, true)
+    } finally {
+      diffLoading.value = false
+    }
+  }
+
+  /** 比对同一账号下任意两份快照的差异，并在 DiffModal 中展示「快照 A vs 快照 B」。 */
+  async function comparePair(accountID: string, baseId: string, targetId: string) {
+    if (!accountID || accountID === 'game_cfg' || !baseId || !targetId) return
+    if (baseId === targetId) {
+      opts.showMessage('请选择两份不同的快照进行对比', true)
+      return
+    }
+    diffLoading.value = true
+    try {
+      opts.logAction(`正在比对账号 [${accountID}] 快照 [${baseId}] vs [${targetId}]...`)
+      const items = await compareSnapshots(accountID, baseId, targetId)
+      diffItems.value = items
+      diffSnapshotId.value = baseId
+      diffTargetSnapshotId.value = targetId
+      diffVisible.value = true
+      const changed = items.filter((i) => i.status !== 'identical').length
+      opts.logAction(`双快照比对完成 [${baseId} vs ${targetId}]，发现 ${changed} 处配置文件变动`)
+    } catch (err) {
+      opts.showMessage(`双快照比对失败: ${(err as Error)?.message || err}`, true)
     } finally {
       diffLoading.value = false
     }
@@ -174,15 +257,20 @@ export function useSnapshots(opts: UseSnapshotsOptions) {
     modalVisible,
     diffVisible,
     diffSnapshotId,
+    diffTargetSnapshotId,
     diffItems,
     diffLoading,
+    compareBaseId,
     load,
     open,
     close,
     create,
     restore,
     remove,
+    updateNote,
+    togglePin,
     openDiff,
+    comparePair,
     closeDiff,
   }
 }

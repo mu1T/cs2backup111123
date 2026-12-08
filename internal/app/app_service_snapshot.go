@@ -94,6 +94,65 @@ func (s *AppService) CompareSnapshot(accountID, snapshotID string) ([]backup.Fil
 	return items, nil
 }
 
+// UpdateSnapshotNote updates the note of an existing snapshot.
+func (s *AppService) UpdateSnapshotNote(accountID, snapshotID, note string) (*backup.SnapshotInfo, error) {
+	s.mu.RLock()
+	svc := s.backupService
+	s.mu.RUnlock()
+	if svc == nil {
+		return nil, fmt.Errorf("backup service not initialized")
+	}
+
+	updated, err := svc.UpdateSnapshotNote(accountID, snapshotID, note)
+	if err != nil {
+		s.LogError(fmt.Sprintf("修改快照备注失败 [AccountID %s, ID %s]: %v", accountID, snapshotID, err))
+		return nil, err
+	}
+	s.LogSuccess(fmt.Sprintf("已更新账号 [%s] 快照 [%s] 的备注", accountID, snapshotID))
+	return updated, nil
+}
+
+// ToggleSnapshotPin toggles whether a snapshot is pinned (exempt from auto-pruning).
+func (s *AppService) ToggleSnapshotPin(accountID, snapshotID string) (*backup.SnapshotInfo, error) {
+	s.mu.RLock()
+	svc := s.backupService
+	s.mu.RUnlock()
+	if svc == nil {
+		return nil, fmt.Errorf("backup service not initialized")
+	}
+
+	updated, err := svc.ToggleSnapshotPin(accountID, snapshotID)
+	if err != nil {
+		s.LogError(fmt.Sprintf("切换快照置顶状态失败 [AccountID %s, ID %s]: %v", accountID, snapshotID, err))
+		return nil, err
+	}
+	if updated.Pinned {
+		s.LogSuccess(fmt.Sprintf("已将账号 [%s] 快照 [%s] 设为置顶快照（豁免自动清理）", accountID, snapshotID))
+	} else {
+		s.LogSuccess(fmt.Sprintf("已取消账号 [%s] 快照 [%s] 的置顶状态", accountID, snapshotID))
+	}
+	return updated, nil
+}
+
+// CompareSnapshots compares two snapshots belonging to the same account.
+func (s *AppService) CompareSnapshots(accountID, baseSnapshotID, targetSnapshotID string) ([]backup.FileDiffItem, error) {
+	s.mu.RLock()
+	svc := s.backupService
+	s.mu.RUnlock()
+	if svc == nil {
+		return nil, fmt.Errorf("backup service not initialized")
+	}
+
+	s.LogInfo(fmt.Sprintf("正在比对账号 [%s] 快照 [%s] 与 [%s] 的差异...", accountID, baseSnapshotID, targetSnapshotID))
+	items, err := svc.CompareSnapshots(accountID, baseSnapshotID, targetSnapshotID)
+	if err != nil {
+		s.LogError(fmt.Sprintf("双快照对比失败 [AccountID %s, %s vs %s]: %v", accountID, baseSnapshotID, targetSnapshotID, err))
+		return nil, err
+	}
+	s.LogSuccess(fmt.Sprintf("双快照对比完成 [AccountID %s, %s vs %s]: 共比对 %d 个配置文件", accountID, baseSnapshotID, targetSnapshotID, len(items)))
+	return items, nil
+}
+
 // GetTextDiff compares two strings line-by-line.
 func (s *AppService) GetTextDiff(textA, textB string) (*backup.DiffResult, error) {
 	return backup.GetTextDiff(textA, textB)
