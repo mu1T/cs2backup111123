@@ -192,6 +192,22 @@ describe('useViewmodel', () => {
     expect(wailsMocks.restoreBuiltinViewmodelPresets).toHaveBeenCalledTimes(1)
   })
 
+  it('左手状态下套用官方预设保留当前 left_handed: true', async () => {
+    const vm = useViewmodel()
+    await vm.load('123456')
+
+    vm.updateDraft({ left_handed: true })
+    expect(vm.draft.value.left_handed).toBe(true)
+
+    vm.applyPreset(SAMPLE_PRESETS[0])
+    expect(vm.draft.value.presetpos).toBe(3)
+    expect(vm.draft.value.fov).toBe(68)
+    expect(vm.draft.value.offset_x).toBe(2.5)
+    expect(vm.draft.value.offset_y).toBe(0)
+    expect(vm.draft.value.offset_z).toBe(-1.5)
+    expect(vm.draft.value.left_handed).toBe(true)
+  })
+
   it('复制控制台指令、导出 viewmodel.cfg 与写回 autoexec.cfg 并反馈报告', async () => {
     const copyText = vi.fn().mockResolvedValue(undefined)
     const showMessage = vi.fn()

@@ -17,7 +17,7 @@ const (
 	autoexecFileName       = "autoexec.cfg"
 )
 
-// LoadResult 是三层配置聚合读取的完整结果，包含合并后的持枪参数与来源溯源信息。
+// LoadResult 是三层配置聚合读取的完整结果，包含合并后的持枪视角与来源溯源信息。
 type LoadResult struct {
 	Viewmodel         Viewmodel         `json:"viewmodel"`
 	Sources           map[string]string `json:"sources"`
@@ -59,6 +59,7 @@ type vdfToken struct {
 
 type vdfTokenizer struct {
 	reader *bufio.Reader
+	buf    bytes.Buffer
 }
 
 func newVDFTokenizer(r io.Reader) *vdfTokenizer {
@@ -66,7 +67,7 @@ func newVDFTokenizer(r io.Reader) *vdfTokenizer {
 }
 
 func (t *vdfTokenizer) nextToken() (vdfToken, error) {
-	var buf bytes.Buffer
+	t.buf.Reset()
 
 	for {
 		b, err := t.reader.ReadByte()
@@ -115,37 +116,37 @@ func (t *vdfTokenizer) nextToken() (vdfToken, error) {
 			for {
 				cb, err := t.reader.ReadByte()
 				if err != nil {
-					return vdfToken{typ: vdfTokenString, val: buf.String()}, nil
+					return vdfToken{typ: vdfTokenString, val: t.buf.String()}, nil
 				}
 				if cb == '\\' {
 					escaped, err := t.reader.ReadByte()
 					if err != nil {
-						buf.WriteByte(cb)
+						t.buf.WriteByte(cb)
 						break
 					}
 					switch escaped {
 					case '"':
-						buf.WriteByte('"')
+						t.buf.WriteByte('"')
 					case '\\':
-						buf.WriteByte('\\')
+						t.buf.WriteByte('\\')
 					case 'n':
-						buf.WriteByte('\n')
+						t.buf.WriteByte('\n')
 					case 't':
-						buf.WriteByte('\t')
+						t.buf.WriteByte('\t')
 					default:
-						buf.WriteByte('\\')
-						buf.WriteByte(escaped)
+						t.buf.WriteByte('\\')
+						t.buf.WriteByte(escaped)
 					}
 					continue
 				}
 				if cb == '"' {
-					return vdfToken{typ: vdfTokenString, val: buf.String()}, nil
+					return vdfToken{typ: vdfTokenString, val: t.buf.String()}, nil
 				}
-				buf.WriteByte(cb)
+				t.buf.WriteByte(cb)
 			}
 		}
 
-		buf.WriteByte(b)
+		t.buf.WriteByte(b)
 		for {
 			peek, err := t.reader.Peek(1)
 			if err != nil {
@@ -156,9 +157,9 @@ func (t *vdfTokenizer) nextToken() (vdfToken, error) {
 				break
 			}
 			_, _ = t.reader.ReadByte()
-			buf.WriteByte(pb)
+			t.buf.WriteByte(pb)
 		}
-		return vdfToken{typ: vdfTokenString, val: buf.String()}, nil
+		return vdfToken{typ: vdfTokenString, val: t.buf.String()}, nil
 	}
 }
 

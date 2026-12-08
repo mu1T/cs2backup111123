@@ -231,6 +231,13 @@ export function useViewmodel(opts: UseViewmodelOptions = {}) {
   }
 
   function applyPreset(preset: ViewmodelPreset) {
+    if (preset.category === 'official') {
+      draft.value = cloneViewmodel({
+        ...preset.viewmodel,
+        left_handed: draft.value.left_handed,
+      })
+      return
+    }
     draft.value = cloneViewmodel(preset.viewmodel)
   }
 

@@ -303,6 +303,7 @@ const backupHook = useBackup({
   reloadAccountDetail: async (aid) => {
     await loadAccountVideoSummary(aid)
     await loadLaunchOptions(aid)
+    await loadViewmodelSummary(aid)
   },
 })
 
@@ -342,6 +343,7 @@ const snaps = useSnapshots({
     await checkRollbackStatus()
     await loadAccountVideoSummary(aid)
     await loadLaunchOptions(aid)
+    await loadViewmodelSummary(aid)
   },
 })
 
