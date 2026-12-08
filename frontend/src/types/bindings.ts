@@ -26,6 +26,10 @@ import type {
   CrosshairSaveResult,
   CrosshairPreset,
   CrosshairCommandPreview,
+  ViewmodelConfig,
+  ViewmodelLoadResult,
+  ViewmodelWriteReport,
+  ViewmodelPreset,
 } from './index'
 
 export interface AppBindings {
@@ -115,6 +119,15 @@ export interface AppBindings {
   DeleteCrosshairPreset: (id: string) => Promise<void>
   SetCrosshairPresetHidden: (id: string, hidden: boolean) => Promise<void>
   GetCrosshairCommands: (crosshair: Crosshair) => Promise<CrosshairCommandPreview>
+  LoadViewmodel: (accountID: string) => Promise<ViewmodelLoadResult>
+  SaveViewmodelToAutoexec: (vm: ViewmodelConfig) => Promise<ViewmodelWriteReport>
+  ExportViewmodelCFG: (vm: ViewmodelConfig, targetPath: string) => Promise<string>
+  ListViewmodelPresets: () => Promise<ViewmodelPreset[]>
+  SaveViewmodelPreset: (name: string, vm: ViewmodelConfig, note: string) => Promise<ViewmodelPreset>
+  DeleteViewmodelPreset: (id: string) => Promise<void>
+  HideBuiltinViewmodelPreset: (id: string) => Promise<void>
+  RestoreBuiltinViewmodelPresets: () => Promise<void>
+  ListHiddenBuiltinViewmodelPresets: () => Promise<ViewmodelPreset[]>
   SetLANRateLimit: (bytesPerSec: number) => Promise<void>
   SetLANBindAddress: (addr: string) => Promise<void>
   GetBackupRetention: () => Promise<number>

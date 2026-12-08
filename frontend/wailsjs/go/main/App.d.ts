@@ -4,6 +4,7 @@ import {backup} from '../models';
 import {lan} from '../models';
 import {crosshair} from '../models';
 import {logger} from '../models';
+import {viewmodel} from '../models';
 import {app} from '../models';
 import {video} from '../models';
 import {steam} from '../models';
@@ -41,6 +42,8 @@ export function DeleteSnapshot(arg1:string,arg2:string):Promise<void>;
 
 export function DeleteVideoPreset(arg1:string):Promise<void>;
 
+export function DeleteViewmodelPreset(arg1:string):Promise<void>;
+
 export function DetectSteamPath():Promise<string>;
 
 export function DownloadRemoteBackup(arg1:string,arg2:number,arg3:string,arg4:string):Promise<lan.DownloadedBackupResult>;
@@ -50,6 +53,8 @@ export function EmitLog(arg1:string,arg2:string):Promise<logger.LogEntry>;
 export function EncodeCrosshairCode(arg1:crosshair.Crosshair):Promise<string>;
 
 export function ExportCrosshairCFG(arg1:crosshair.Crosshair):Promise<string>;
+
+export function ExportViewmodelCFG(arg1:viewmodel.Viewmodel,arg2:string):Promise<string>;
 
 export function GetAppInfo():Promise<app.AppInfo>;
 
@@ -103,6 +108,8 @@ export function HasGameCFGRollback():Promise<boolean>;
 
 export function HasUserRollback(arg1:string):Promise<boolean>;
 
+export function HideBuiltinViewmodelPreset(arg1:string):Promise<void>;
+
 export function ImportVideoPreset(arg1:string,arg2:string,arg3:boolean):Promise<video.VideoPreset>;
 
 export function IsCS2Running():Promise<boolean>;
@@ -113,7 +120,13 @@ export function ListGameCFGFiles():Promise<Array<backup.GameCFGFile>>;
 
 export function ListGameCFGVersions():Promise<Array<string>>;
 
+export function ListHiddenBuiltinViewmodelPresets():Promise<Array<viewmodel.Preset>>;
+
 export function ListUserCFGFiles(arg1:string):Promise<Array<backup.GameCFGFile>>;
+
+export function ListViewmodelPresets():Promise<Array<viewmodel.Preset>>;
+
+export function LoadViewmodel(arg1:string):Promise<viewmodel.LoadResult>;
 
 export function OpenPathInExplorer(arg1:string):Promise<void>;
 
@@ -124,6 +137,8 @@ export function ReadConfigFile(arg1:string,arg2:string):Promise<string>;
 export function RegenerateLANPin():Promise<string>;
 
 export function ResolveUserName(arg1:string):Promise<string>;
+
+export function RestoreBuiltinViewmodelPresets():Promise<void>;
 
 export function RestoreGameCFG():Promise<number>;
 
@@ -150,6 +165,10 @@ export function SaveCrosshairPreset(arg1:string,arg2:crosshair.Crosshair):Promis
 export function SaveUserNote(arg1:string,arg2:string):Promise<void>;
 
 export function SaveVideoSettings(arg1:string,arg2:Record<string, string>,arg3:boolean):Promise<void>;
+
+export function SaveViewmodelPreset(arg1:string,arg2:viewmodel.Viewmodel,arg3:string):Promise<viewmodel.Preset>;
+
+export function SaveViewmodelToAutoexec(arg1:viewmodel.Viewmodel):Promise<viewmodel.WriteReport>;
 
 export function SelectBackupDirectory():Promise<string>;
 

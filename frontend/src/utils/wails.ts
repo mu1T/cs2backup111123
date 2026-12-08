@@ -1,10 +1,10 @@
-import type { AppInfo, LogEntry, LogLevel, UserCardInfo, SnapshotInfo, FileDiffItem, DiffResult, VideoConfigData, VideoPreset, LANServerStatus, LANPackageInfo, DiscoveredDevice, RemoteBackupItem, DownloadedBackupResult, GameCFGFile, DisplayMode, Crosshair, CrosshairState, CrosshairSaveResult, CrosshairPreset, CrosshairConvar, CrosshairCommandPreview } from '../types'
+import type { AppInfo, LogEntry, LogLevel, UserCardInfo, SnapshotInfo, FileDiffItem, DiffResult, VideoConfigData, VideoPreset, LANServerStatus, LANPackageInfo, DiscoveredDevice, RemoteBackupItem, DownloadedBackupResult, GameCFGFile, DisplayMode, Crosshair, CrosshairState, CrosshairSaveResult, CrosshairPreset, CrosshairConvar, CrosshairCommandPreview, ViewmodelConfig, ViewmodelLoadResult, ViewmodelWriteReport, ViewmodelPreset } from '../types'
 import { mockUsers, createMockGameCFGFiles, createMockUserCFGFiles, createMockSnapshots } from '../mocks/data'
 // 生成的绑定层：每个函数就是 App.X 的薄封装。
 // 用它而不是直接写 App.X，是为了让调用签名由 Go 侧决定——
 // 后端改了参数或方法名，这里会编译失败，而不是运行时静默返回 undefined。
 import * as App from '../../wailsjs/go/main/App'
-import type { crosshair as WireCrosshair } from '../../wailsjs/go/models'
+import type { crosshair as WireCrosshair, viewmodel as WireViewmodel } from '../../wailsjs/go/models'
 
 /**
  * 生成绑定与前端类型之间有两处固有摩擦，都在这一层一次性断言掉：
@@ -22,6 +22,9 @@ const wire = <T>(v: unknown): T => v as T
 
 /** 把前端的 Crosshair（普通对象）喂给 Go 侧参数（生成的 class）。 */
 const crosshairArg = (ch: Crosshair) => wire<WireCrosshair.Crosshair>(ch)
+
+/** 把前端的 ViewmodelConfig（普通对象）喂给 Go 侧参数（生成的 class）。 */
+const viewmodelArg = (vm: ViewmodelConfig) => wire<WireViewmodel.Viewmodel>(vm)
 
 /**
  * Checks whether the application is running inside the Wails desktop environment.
@@ -1555,4 +1558,275 @@ export const getCrosshairCommands = async (crosshair: Crosshair): Promise<Crossh
     console: lines.map((l) => `${l.key} ${l.value}`).join('; '),
     share: '',
   }
+}
+
+/**
+ * 持枪视角（Viewmodel）APIs
+ *
+ * 浏览器预览（无后端）下用 localStorage 模拟三层配置读取、autoexec.cfg 写回与预设管理。
+ */
+
+const VIEWMODEL_MOCK_KEY = 'cs2_mock_viewmodel'
+const VIEWMODEL_USER_PRESETS_KEY = 'cs2_mock_viewmodel_user_presets'
+const VIEWMODEL_HIDDEN_PRESETS_KEY = 'cs2_mock_viewmodel_hidden_presets'
+
+/** 与 Go 侧 viewmodel.Default() 保持一致的默认持枪视角（Classic 预设）。 */
+export const defaultViewmodel = (): ViewmodelConfig => ({
+  fov: 68,
+  offset_x: 2.5,
+  offset_y: 0,
+  offset_z: -1.5,
+  presetpos: 3,
+  left_handed: false,
+})
+
+/** 浏览器预览用的内置持枪预设，与 Go 侧 viewmodel.BuiltinPresets() 保持一致。 */
+const MOCK_BUILTIN_VIEWMODEL_PRESETS: ViewmodelPreset[] = [
+  {
+    id: 'official-desktop',
+    name: 'Desktop (桌面)',
+    category: 'official',
+    builtin: true,
+    viewmodel: { fov: 60, offset_x: 1, offset_y: 1, offset_z: -1.5, presetpos: 1, left_handed: false },
+    note: 'CS2 官方预设 1 · 居中偏近，视野 60',
+  },
+  {
+    id: 'official-couch',
+    name: 'Couch (客厅)',
+    category: 'official',
+    builtin: true,
+    viewmodel: { fov: 54, offset_x: 0, offset_y: 0, offset_z: -2, presetpos: 2, left_handed: false },
+    note: 'CS2 官方预设 2 · 紧凑低视野，适合远距大屏',
+  },
+  {
+    id: 'official-classic',
+    name: 'Classic (经典)',
+    category: 'official',
+    builtin: true,
+    viewmodel: { fov: 68, offset_x: 2.5, offset_y: 0, offset_z: -1.5, presetpos: 3, left_handed: false },
+    note: 'CS2 官方预设 3 · 职业赛场最常用基准',
+  },
+  {
+    id: 'pro-donk',
+    name: 'donk',
+    category: 'pro',
+    builtin: true,
+    viewmodel: { fov: 68, offset_x: 2.5, offset_y: 0, offset_z: -1.5, presetpos: 3, left_handed: false },
+    note: 'Spirit · 经典 68 FOV 标准持枪',
+  },
+  {
+    id: 'pro-zywoo',
+    name: 'ZywOo',
+    category: 'pro',
+    builtin: true,
+    viewmodel: { fov: 68, offset_x: 2.5, offset_y: 0, offset_z: -1.5, presetpos: 3, left_handed: false },
+    note: 'Vitality · 经典 68 FOV 标准持枪',
+  },
+  {
+    id: 'pro-niko',
+    name: 'NiKo',
+    category: 'pro',
+    builtin: true,
+    viewmodel: { fov: 68, offset_x: 2.5, offset_y: 0, offset_z: -1.5, presetpos: 3, left_handed: false },
+    note: 'Falcons · 经典 68 FOV，稳健右手定位',
+  },
+  {
+    id: 'pro-monesy',
+    name: 'm0NESY',
+    category: 'pro',
+    builtin: true,
+    viewmodel: { fov: 68, offset_x: 2.5, offset_y: 2, offset_z: -2, presetpos: 0, left_handed: false },
+    note: 'Falcons · 前伸压低视野，减少枪身遮挡',
+  },
+  {
+    id: 'pro-s1mple',
+    name: 's1mple',
+    category: 'pro',
+    builtin: true,
+    viewmodel: { fov: 68, offset_x: 2.5, offset_y: 0, offset_z: -1.5, presetpos: 3, left_handed: false },
+    note: '经典 68 FOV 狙击手通用持枪',
+  },
+  {
+    id: 'pro-ropz',
+    name: 'ropz',
+    category: 'pro',
+    builtin: true,
+    viewmodel: { fov: 68, offset_x: 2.5, offset_y: 0, offset_z: -1.5, presetpos: 3, left_handed: false },
+    note: 'Vitality · 经典 68 FOV 极简视野',
+  },
+  {
+    id: 'pro-flamez',
+    name: 'flameZ',
+    category: 'pro',
+    builtin: true,
+    viewmodel: { fov: 68, offset_x: 2.5, offset_y: 2, offset_z: -2, presetpos: 0, left_handed: false },
+    note: 'Vitality · 前伸贴底，最大化右下角视野',
+  },
+  {
+    id: 'pro-xantares',
+    name: 'XANTARES',
+    category: 'pro',
+    builtin: true,
+    viewmodel: { fov: 60, offset_x: 1, offset_y: 1, offset_z: -1.5, presetpos: 1, left_handed: false },
+    note: 'Aurora · 60 FOV 桌面档，贴近准星便于控枪',
+  },
+  {
+    id: 'pro-elige',
+    name: 'EliGE',
+    category: 'pro',
+    builtin: true,
+    viewmodel: { fov: 68, offset_x: 2.5, offset_y: 0, offset_z: -2, presetpos: 0, left_handed: false },
+    note: 'FaZe · 低 Z 轴压枪身，减少底部遮挡',
+  },
+]
+
+const readMockViewmodel = (): { vm: ViewmodelConfig; saved: boolean } => {
+  try {
+    const raw = localStorage.getItem(VIEWMODEL_MOCK_KEY)
+    if (!raw) return { vm: defaultViewmodel(), saved: false }
+    return { vm: { ...defaultViewmodel(), ...(JSON.parse(raw) as Partial<ViewmodelConfig>) }, saved: true }
+  } catch {
+    return { vm: defaultViewmodel(), saved: false }
+  }
+}
+
+const readMockHiddenViewmodelPresets = (): string[] => {
+  try {
+    const raw = localStorage.getItem(VIEWMODEL_HIDDEN_PRESETS_KEY)
+    return raw ? (JSON.parse(raw) as string[]) : []
+  } catch {
+    return []
+  }
+}
+
+const readMockUserViewmodelPresets = (): ViewmodelPreset[] => {
+  try {
+    const raw = localStorage.getItem(VIEWMODEL_USER_PRESETS_KEY)
+    return raw ? (JSON.parse(raw) as ViewmodelPreset[]) : []
+  } catch {
+    return []
+  }
+}
+
+const ALL_VIEWMODEL_KEYS = [
+  'viewmodel_fov',
+  'viewmodel_offset_x',
+  'viewmodel_offset_y',
+  'viewmodel_offset_z',
+  'viewmodel_presetpos',
+  'cl_prefer_lefthanded',
+]
+
+export const loadViewmodel = async (accountID: string): Promise<ViewmodelLoadResult> => {
+  if (window.go?.main?.App?.LoadViewmodel) {
+    return wire<ViewmodelLoadResult>(await App.LoadViewmodel(accountID))
+  }
+  const { vm, saved } = readMockViewmodel()
+  const source = saved ? 'autoexec' : 'default'
+  const sources: Record<string, string> = {}
+  for (const key of ALL_VIEWMODEL_KEYS) {
+    sources[key] = source
+  }
+  return {
+    viewmodel: vm,
+    sources,
+    from_autoexec: saved,
+    autoexec_found_keys: saved ? [...ALL_VIEWMODEL_KEYS] : [],
+  }
+}
+
+export const saveViewmodelToAutoexec = async (vm: ViewmodelConfig): Promise<ViewmodelWriteReport> => {
+  if (window.go?.main?.App?.SaveViewmodelToAutoexec) {
+    return wire<ViewmodelWriteReport>(await App.SaveViewmodelToAutoexec(viewmodelArg(vm)))
+  }
+  const prev = localStorage.getItem(VIEWMODEL_MOCK_KEY) !== null
+  localStorage.setItem(VIEWMODEL_MOCK_KEY, JSON.stringify({ ...vm, presetpos: 0 }))
+  return {
+    replaced_keys: prev ? [...ALL_VIEWMODEL_KEYS] : [],
+    appended_keys: prev ? [] : [...ALL_VIEWMODEL_KEYS],
+    commented_keys: [],
+  }
+}
+
+export const exportViewmodelCFG = async (vm: ViewmodelConfig, targetPath = ''): Promise<string> => {
+  if (window.go?.main?.App?.ExportViewmodelCFG) {
+    return await App.ExportViewmodelCFG(viewmodelArg(vm), targetPath)
+  }
+  localStorage.setItem('cs2_mock_viewmodel_cfg', JSON.stringify(vm))
+  return targetPath.trim() || 'C:\\Steam\\steamapps\\common\\Counter-Strike Global Offensive\\game\\csgo\\cfg\\viewmodel.cfg'
+}
+
+export const listViewmodelPresets = async (): Promise<ViewmodelPreset[]> => {
+  if (window.go?.main?.App?.ListViewmodelPresets) {
+    return wire<ViewmodelPreset[]>(await App.ListViewmodelPresets())
+  }
+  const hidden = readMockHiddenViewmodelPresets()
+  const builtins = MOCK_BUILTIN_VIEWMODEL_PRESETS.filter((p) => !hidden.includes(p.id))
+  return [...builtins, ...readMockUserViewmodelPresets()]
+}
+
+export const saveViewmodelPreset = async (
+  name: string,
+  vm: ViewmodelConfig,
+  note = '',
+): Promise<ViewmodelPreset> => {
+  if (window.go?.main?.App?.SaveViewmodelPreset) {
+    return wire<ViewmodelPreset>(await App.SaveViewmodelPreset(name, viewmodelArg(vm), note))
+  }
+  const trimmedName = name.trim()
+  if (!trimmedName) {
+    throw new Error('预设名称不能为空')
+  }
+  const all = readMockUserViewmodelPresets()
+  const existingIdx = all.findIndex((p) => p.name === trimmedName)
+  const saved: ViewmodelPreset = {
+    id: existingIdx >= 0 ? all[existingIdx].id : `user-${Date.now()}`,
+    name: trimmedName,
+    category: 'user',
+    builtin: false,
+    viewmodel: { ...vm },
+    note: note.trim(),
+  }
+  if (existingIdx >= 0) {
+    all[existingIdx] = saved
+  } else {
+    all.push(saved)
+  }
+  localStorage.setItem(VIEWMODEL_USER_PRESETS_KEY, JSON.stringify(all))
+  return saved
+}
+
+export const deleteViewmodelPreset = async (id: string): Promise<void> => {
+  if (window.go?.main?.App?.DeleteViewmodelPreset) {
+    await App.DeleteViewmodelPreset(id)
+    return
+  }
+  const all = readMockUserViewmodelPresets().filter((p) => p.id !== id)
+  localStorage.setItem(VIEWMODEL_USER_PRESETS_KEY, JSON.stringify(all))
+}
+
+export const hideBuiltinViewmodelPreset = async (id: string): Promise<void> => {
+  if (window.go?.main?.App?.HideBuiltinViewmodelPreset) {
+    await App.HideBuiltinViewmodelPreset(id)
+    return
+  }
+  const cur = readMockHiddenViewmodelPresets()
+  const next = [...new Set([...cur, id])]
+  localStorage.setItem(VIEWMODEL_HIDDEN_PRESETS_KEY, JSON.stringify(next))
+}
+
+export const restoreBuiltinViewmodelPresets = async (): Promise<void> => {
+  if (window.go?.main?.App?.RestoreBuiltinViewmodelPresets) {
+    await App.RestoreBuiltinViewmodelPresets()
+    return
+  }
+  localStorage.setItem(VIEWMODEL_HIDDEN_PRESETS_KEY, JSON.stringify([]))
+}
+
+export const listHiddenBuiltinViewmodelPresets = async (): Promise<ViewmodelPreset[]> => {
+  if (window.go?.main?.App?.ListHiddenBuiltinViewmodelPresets) {
+    return wire<ViewmodelPreset[]>(await App.ListHiddenBuiltinViewmodelPresets())
+  }
+  const hidden = readMockHiddenViewmodelPresets()
+  return MOCK_BUILTIN_VIEWMODEL_PRESETS.filter((p) => hidden.includes(p.id))
 }

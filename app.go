@@ -14,6 +14,7 @@ import (
 	"cs2backup/internal/logger"
 	"cs2backup/internal/steam"
 	"cs2backup/internal/video"
+	"cs2backup/internal/viewmodel"
 )
 
 // App struct manages Wails lifecycle and frontend bindings
@@ -475,6 +476,53 @@ func (a *App) SetCrosshairPresetHidden(id string, hidden bool) error {
 // GetCrosshairCommands returns the convar lines and one-line console command for a crosshair
 func (a *App) GetCrosshairCommands(ch crosshair.Crosshair) crosshair.CommandPreview {
 	return a.appService.GetCrosshairCommands(ch)
+}
+
+// Viewmodel Settings bindings
+
+// LoadViewmodel aggregates viewmodel settings across machine convars, user convars, and autoexec.cfg
+func (a *App) LoadViewmodel(accountID string) (*viewmodel.LoadResult, error) {
+	return a.appService.LoadViewmodel(accountID)
+}
+
+// SaveViewmodelToAutoexec writes the viewmodel managed block into autoexec.cfg
+func (a *App) SaveViewmodelToAutoexec(vm viewmodel.Viewmodel) (*viewmodel.WriteReport, error) {
+	return a.appService.SaveViewmodelToAutoexec(vm)
+}
+
+// ExportViewmodelCFG exports a standalone viewmodel.cfg to targetPath (or default game/csgo/cfg/viewmodel.cfg)
+func (a *App) ExportViewmodelCFG(vm viewmodel.Viewmodel, targetPath string) (string, error) {
+	return a.appService.ExportViewmodelCFG(vm, targetPath)
+}
+
+// ListViewmodelPresets returns visible built-in presets plus user-saved viewmodel presets
+func (a *App) ListViewmodelPresets() ([]viewmodel.Preset, error) {
+	return a.appService.ListViewmodelPresets()
+}
+
+// SaveViewmodelPreset saves a user-defined viewmodel preset
+func (a *App) SaveViewmodelPreset(name string, vm viewmodel.Viewmodel, note string) (*viewmodel.Preset, error) {
+	return a.appService.SaveViewmodelPreset(name, vm, note)
+}
+
+// DeleteViewmodelPreset deletes a user-defined viewmodel preset
+func (a *App) DeleteViewmodelPreset(id string) error {
+	return a.appService.DeleteViewmodelPreset(id)
+}
+
+// HideBuiltinViewmodelPreset hides a built-in viewmodel preset
+func (a *App) HideBuiltinViewmodelPreset(id string) error {
+	return a.appService.HideBuiltinViewmodelPreset(id)
+}
+
+// RestoreBuiltinViewmodelPresets restores all hidden built-in viewmodel presets
+func (a *App) RestoreBuiltinViewmodelPresets() error {
+	return a.appService.RestoreBuiltinViewmodelPresets()
+}
+
+// ListHiddenBuiltinViewmodelPresets returns currently hidden built-in viewmodel presets
+func (a *App) ListHiddenBuiltinViewmodelPresets() ([]viewmodel.Preset, error) {
+	return a.appService.ListHiddenBuiltinViewmodelPresets()
 }
 
 // SetAssets sets embedded frontend SPA assets on the LAN server

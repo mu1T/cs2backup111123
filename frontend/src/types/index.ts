@@ -300,3 +300,44 @@ export const CROSSHAIR_SCREEN_HEIGHTS = [720, 768, 900, 960, 1080, 1440, 2160]
 
 /** 场景预览可用的三张地图参考图。 */
 export type SceneMap = 'dust2' | 'ancient' | 'nuke' | 'mirage' | 'inferno'
+
+/** 持枪视角（Viewmodel）配置生效来源。 */
+export type ViewmodelSource = 'default' | 'machine_convars' | 'user_convars' | 'autoexec'
+
+/** 持枪视角预设分类。 */
+export type ViewmodelPresetCategory = 'official' | 'pro' | 'user'
+
+/** CS2 持枪视角的 6 个核心参数。 */
+export interface ViewmodelConfig {
+  fov: number
+  offset_x: number
+  offset_y: number
+  offset_z: number
+  presetpos: number
+  left_handed: boolean
+}
+
+/** 三层配置聚合读取结果（default < machine_convars < user_convars < autoexec.cfg）。 */
+export interface ViewmodelLoadResult {
+  viewmodel: ViewmodelConfig
+  sources: Record<string, string>
+  from_autoexec: boolean
+  autoexec_found_keys: string[]
+}
+
+/** 一次 autoexec.cfg 持枪视角受管区块写入报告。 */
+export interface ViewmodelWriteReport {
+  replaced_keys: string[]
+  appended_keys: string[]
+  commented_keys: string[]
+}
+
+/** 可整体套用的持枪视角预设（官方三档 / 职业选手 / 用户自定义）。 */
+export interface ViewmodelPreset {
+  id: string
+  name: string
+  category: ViewmodelPresetCategory
+  builtin: boolean
+  viewmodel: ViewmodelConfig
+  note: string
+}

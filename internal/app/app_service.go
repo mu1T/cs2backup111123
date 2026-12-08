@@ -18,6 +18,7 @@ import (
 	"cs2backup/internal/steam"
 	"cs2backup/internal/version"
 	"cs2backup/internal/video"
+	"cs2backup/internal/viewmodel"
 )
 
 // AppInfo encapsulates application metadata exposed to frontend and logs.
@@ -68,6 +69,7 @@ type AppService struct {
 	singlePicker     SingleFilePickerFunc
 	videoManager     *video.PresetManager
 	crosshairPresets *crosshair.PresetStore
+	viewmodelPresets *viewmodel.PresetStore
 	lanServer        *lan.Server
 	discoveryService *lan.DiscoveryService
 	lanClient        *lan.Client
@@ -89,6 +91,7 @@ func NewAppServiceWithConfigDir(configDir string) *AppService {
 	}
 	videoMgr, _ := video.NewPresetManager(configDir)
 	crosshairPresets, _ := crosshair.NewPresetStore(configDir)
+	viewmodelPresets, _ := viewmodel.NewPresetStore(filepath.Join(configDir, "viewmodel_presets.json"))
 	lanSrv := lan.NewServer()
 	discSvc := lan.NewDiscoveryService(lanSrv.GetPort(), lanSrv.GetShareName(), version.Version)
 	lanCli := lan.NewClient()
@@ -99,6 +102,7 @@ func NewAppServiceWithConfigDir(configDir string) *AppService {
 		backupService:    backupSvc,
 		videoManager:     videoMgr,
 		crosshairPresets: crosshairPresets,
+		viewmodelPresets: viewmodelPresets,
 		lanServer:        lanSrv,
 		discoveryService: discSvc,
 		lanClient:        lanCli,

@@ -66,6 +66,10 @@ export function DeleteVideoPreset(arg1) {
   return window['go']['main']['App']['DeleteVideoPreset'](arg1);
 }
 
+export function DeleteViewmodelPreset(arg1) {
+  return window['go']['main']['App']['DeleteViewmodelPreset'](arg1);
+}
+
 export function DetectSteamPath() {
   return window['go']['main']['App']['DetectSteamPath']();
 }
@@ -84,6 +88,10 @@ export function EncodeCrosshairCode(arg1) {
 
 export function ExportCrosshairCFG(arg1) {
   return window['go']['main']['App']['ExportCrosshairCFG'](arg1);
+}
+
+export function ExportViewmodelCFG(arg1, arg2) {
+  return window['go']['main']['App']['ExportViewmodelCFG'](arg1, arg2);
 }
 
 export function GetAppInfo() {
@@ -190,6 +198,10 @@ export function HasUserRollback(arg1) {
   return window['go']['main']['App']['HasUserRollback'](arg1);
 }
 
+export function HideBuiltinViewmodelPreset(arg1) {
+  return window['go']['main']['App']['HideBuiltinViewmodelPreset'](arg1);
+}
+
 export function ImportVideoPreset(arg1, arg2, arg3) {
   return window['go']['main']['App']['ImportVideoPreset'](arg1, arg2, arg3);
 }
@@ -210,8 +222,20 @@ export function ListGameCFGVersions() {
   return window['go']['main']['App']['ListGameCFGVersions']();
 }
 
+export function ListHiddenBuiltinViewmodelPresets() {
+  return window['go']['main']['App']['ListHiddenBuiltinViewmodelPresets']();
+}
+
 export function ListUserCFGFiles(arg1) {
   return window['go']['main']['App']['ListUserCFGFiles'](arg1);
+}
+
+export function ListViewmodelPresets() {
+  return window['go']['main']['App']['ListViewmodelPresets']();
+}
+
+export function LoadViewmodel(arg1) {
+  return window['go']['main']['App']['LoadViewmodel'](arg1);
 }
 
 export function OpenPathInExplorer(arg1) {
@@ -232,6 +256,10 @@ export function RegenerateLANPin() {
 
 export function ResolveUserName(arg1) {
   return window['go']['main']['App']['ResolveUserName'](arg1);
+}
+
+export function RestoreBuiltinViewmodelPresets() {
+  return window['go']['main']['App']['RestoreBuiltinViewmodelPresets']();
 }
 
 export function RestoreGameCFG() {
@@ -284,6 +312,14 @@ export function SaveUserNote(arg1, arg2) {
 
 export function SaveVideoSettings(arg1, arg2, arg3) {
   return window['go']['main']['App']['SaveVideoSettings'](arg1, arg2, arg3);
+}
+
+export function SaveViewmodelPreset(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SaveViewmodelPreset'](arg1, arg2, arg3);
+}
+
+export function SaveViewmodelToAutoexec(arg1) {
+  return window['go']['main']['App']['SaveViewmodelToAutoexec'](arg1);
 }
 
 export function SelectBackupDirectory() {
