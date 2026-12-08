@@ -1,0 +1,139 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v2.0.1); leave empty for dry-run build verification'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+
+      - name: Frontend type check and build
+        working-directory: frontend
+        run: pnpm run build
+
+      - name: Frontend unit tests
+        working-directory: frontend
+        run: pnpm run test:run
+
+      - name: Go vet
+        run: go vet ./...
+
+      - name: Go race tests
+        run: go test -race ./internal/... -count=1
+
+      - name: Go tests
+        run: go test ./... -count=1
+
+      - name: Resolve release version
+        id: meta
+        shell: pwsh
+        run: |
+          $inputTag = "${{ inputs.tag }}".Trim()
+          $refName = "${{ github.ref_name }}".Trim()
+          $isTagPush = "${{ github.ref }}".StartsWith("refs/tags/v")
+
+          if ($inputTag -ne "") {
+            $tag = $inputTag
+            $publish = "true"
+          } elseif ($isTagPush) {
+            $tag = $refName
+            $publish = "true"
+          } else {
+            $fallback = (Get-Content -Raw "wails.json" | ConvertFrom-Json).info.productVersion
+            $tag = "v$fallback"
+            $publish = "false"
+          }
+
+          $version = $tag -replace '^[vV]', ''
+          if ([string]::IsNullOrWhiteSpace($version)) {
+            throw "Unable to resolve release version from tag '$tag'"
+          }
+
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "publish=$publish" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Resolved tag=$tag version=$version publish=$publish"
+
+      - name: Generate Windows resources
+        shell: pwsh
+        env:
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          go install github.com/tc-hib/go-winres@latest
+          $goBin = (go env GOPATH) + "\bin"
+          $env:PATH = "$goBin;$env:PATH"
+          go-winres simply `
+            --arch amd64 `
+            --icon img/app_icon.ico `
+            --manifest gui `
+            --product-version $env:APP_VERSION `
+            --file-version $env:APP_VERSION `
+            --product-name "CS2 Config Backup & Sync" `
+            --file-description "CS2 Config Backup & Sync Desktop Application" `
+            --copyright "Copyright 2026" `
+            --original-filename cs2backup.exe
+
+      - name: Build production executable
+        shell: pwsh
+        env:
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          go build `
+            -tags "desktop,production" `
+            -ldflags "-s -w -H windowsgui -X cs2backup/internal/version.Version=$env:APP_VERSION" `
+            -o cs2backup.exe .
+
+      - name: Generate SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash -Algorithm SHA256 -Path "cs2backup.exe").Hash.ToLowerInvariant()
+          "$hash  cs2backup.exe" | Set-Content -Path "SHA256SUMS.txt" -Encoding ascii
+          Get-Content "SHA256SUMS.txt"
+
+      - name: Create Draft GitHub Release
+        if: steps.meta.outputs.publish == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: ${{ steps.meta.outputs.tag }}
+          draft: true
+          generate_release_notes: true
+          files: |
+            cs2backup.exe
+            SHA256SUMS.txt

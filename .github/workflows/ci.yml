@@ -38,14 +38,23 @@ jobs:
         working-directory: frontend
         run: pnpm install --frozen-lockfile
 
-      # 顺序有意为之：先跑断言（快、定位准），再类型检查 + 构建（慢）。
-      - name: Go tests
-        run: go test ./... -count=1
+      # 先构建前端产物生成 frontend/dist/，再执行前端测试、Go 静态检查、竞态测试与生产编译验证。
+      - name: Frontend type check and build
+        working-directory: frontend
+        run: pnpm run build
 
       - name: Frontend unit tests
         working-directory: frontend
         run: pnpm run test:run
 
-      - name: Frontend type check and build
-        working-directory: frontend
-        run: pnpm run build
+      - name: Go vet
+        run: go vet ./...
+
+      - name: Go race tests
+        run: go test -race ./internal/... -count=1
+
+      - name: Go tests
+        run: go test ./... -count=1
+
+      - name: Windows production build check
+        run: go build -tags "desktop,production" -o cs2backup.exe .

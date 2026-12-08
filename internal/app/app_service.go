@@ -16,6 +16,7 @@ import (
 	"cs2backup/internal/lan"
 	"cs2backup/internal/logger"
 	"cs2backup/internal/steam"
+	"cs2backup/internal/version"
 	"cs2backup/internal/video"
 )
 
@@ -89,7 +90,7 @@ func NewAppServiceWithConfigDir(configDir string) *AppService {
 	videoMgr, _ := video.NewPresetManager(configDir)
 	crosshairPresets, _ := crosshair.NewPresetStore(configDir)
 	lanSrv := lan.NewServer()
-	discSvc := lan.NewDiscoveryService(lanSrv.GetPort(), lanSrv.GetShareName(), "2.0.0")
+	discSvc := lan.NewDiscoveryService(lanSrv.GetPort(), lanSrv.GetShareName(), version.Version)
 	lanCli := lan.NewClient()
 
 	return &AppService{
@@ -104,7 +105,7 @@ func NewAppServiceWithConfigDir(configDir string) *AppService {
 		pathOpener:       defaultPathOpener,
 		info: AppInfo{
 			Name:        "CS2 Config Backup & Sync",
-			Version:     "2.0.0",
+			Version:     version.Version,
 			Description: "CS2 个人配置备份与局域网同步工具 (Golang + Vue 3)",
 			OS:          runtime.GOOS,
 			Arch:        runtime.GOARCH,

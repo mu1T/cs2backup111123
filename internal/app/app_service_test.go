@@ -12,6 +12,7 @@ import (
 
 	"cs2backup/internal/lan"
 	"cs2backup/internal/steam"
+	"cs2backup/internal/version"
 
 	"cs2backup/internal/logger"
 
@@ -45,6 +46,9 @@ func TestAppService_GetAppInfo(t *testing.T) {
 	}
 	if info.Name != "CS2 Config Backup & Sync" {
 		t.Errorf("expected app name 'CS2 Config Backup & Sync', got '%s'", info.Name)
+	}
+	if info.Version != version.Version {
+		t.Errorf("expected app version %q, got %q", version.Version, info.Version)
 	}
 }
 

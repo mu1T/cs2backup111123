@@ -42,3 +42,11 @@ frontend/package.json.md5
 
 # 本机运行时数据（路径、缓存、备注、头像）——不进版本库
 config/
+
+# Frontend build artifacts (keep .gitkeep for //go:embed)
+frontend/dist/*
+!frontend/dist/.gitkeep
+
+# Generated Windows resource binary
+rsrc_windows_amd64.syso
+
