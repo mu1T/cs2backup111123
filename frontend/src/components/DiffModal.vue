@@ -213,7 +213,7 @@ const getStatusBadge = (status: string) => {
 
         <!-- Identical / No Changes -->
         <div
-          v-else-if="currentFile.status === 'identical' || (currentDiff && currentDiff.add_count === 0 && currentDiff.del_count === 0 && currentDiff.mod_count === 0)"
+          v-else-if="currentFile.status === 'identical' || (currentDiff && currentDiff.add_count === 0 && currentDiff.del_count === 0 && currentDiff.mod_count === 0 && (!currentDiff.lines || currentDiff.lines.length === 0))"
           class="diff-identical-notice"
         >
           <div class="notice-icon">
