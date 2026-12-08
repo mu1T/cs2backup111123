@@ -158,6 +158,65 @@ describe('useLaunchOptions', () => {
       await api.toggle('', '-novid')
       expect(h.setLaunchOptions).not.toHaveBeenCalled()
     })
+
+    it('Steam 在跑时弹确认框，不直接写入也不改本地值', async () => {
+      h.isSteamRunning.mockResolvedValue(true)
+      const { api } = setup()
+      api.current.value = '-novid'
+
+      await api.toggle('123', '-high')
+
+      expect(api.steamPromptVisible.value).toBe(true)
+      expect(h.setLaunchOptions).not.toHaveBeenCalled()
+      expect(api.current.value).toBe('-novid')
+    })
+
+    it('摘要条切换被 Steam 拦截后，确认退出 Steam 会先关 Steam 再写入切换后的值', async () => {
+      h.isSteamRunning.mockResolvedValue(true)
+      h.shutdownSteam.mockResolvedValue(undefined)
+      h.setLaunchOptions.mockResolvedValue(undefined)
+      const { api, showMessage, markSteamStopped } = setup()
+      api.current.value = '-novid'
+      api.editInput.value = '-stale-modal-value'
+
+      await api.toggle('123', '-high')
+      expect(api.steamPromptVisible.value).toBe(true)
+
+      await api.confirmSave('123', true)
+
+      expect(api.steamPromptVisible.value).toBe(false)
+      expect(h.shutdownSteam).toHaveBeenCalledTimes(1)
+      expect(markSteamStopped).toHaveBeenCalledTimes(1)
+      expect(h.setLaunchOptions).toHaveBeenCalledWith('123', '-novid -high')
+      expect(api.current.value).toBe('-novid -high')
+      expect(showMessage).toHaveBeenCalledWith('已追加至启动项: -high')
+    })
+
+    it('摘要条切换被 Steam 拦截后，取消退出则不关闭 Steam 也不写入', async () => {
+      h.isSteamRunning.mockResolvedValue(true)
+      const { api } = setup()
+      api.current.value = '-novid'
+
+      await api.toggle('123', '-high')
+      await api.confirmSave('123', false)
+
+      expect(api.steamPromptVisible.value).toBe(false)
+      expect(h.shutdownSteam).not.toHaveBeenCalled()
+      expect(h.setLaunchOptions).not.toHaveBeenCalled()
+      expect(api.current.value).toBe('-novid')
+    })
+
+    it('查不到 Steam 状态时按「没在跑」处理，直接切换写入', async () => {
+      h.isSteamRunning.mockRejectedValue(new Error('probe failed'))
+      h.setLaunchOptions.mockResolvedValue(undefined)
+      const { api } = setup()
+      api.current.value = '-novid'
+
+      await api.toggle('123', '-high')
+
+      expect(h.setLaunchOptions).toHaveBeenCalledWith('123', '-novid -high')
+      expect(api.current.value).toBe('-novid -high')
+    })
   })
 
   describe('保存', () => {

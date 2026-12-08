@@ -29,6 +29,18 @@ export function useLaunchOptions(opts: UseLaunchOptionsOptions) {
   /** 保存时发现 Steam 在跑，弹「需要先退出」的确认框。 */
   const steamPromptVisible = ref(false)
   const copySuccess = ref(false)
+  /** 摘要条快捷切换被 Steam 运行检查拦截时暂存的待写入变更。 */
+  let pendingToggle: { next: string; wasActive: boolean; preset: string } | null = null
+
+  async function checkSteamRunning(): Promise<boolean> {
+    try {
+      return Boolean(await isSteamRunning())
+    } catch (err) {
+      // 查不到就按「没在跑」处理：多问一句比写不进去强。
+      console.warn('Steam running check failed:', err)
+      return false
+    }
+  }
 
   async function load(accountID: string) {
     if (!accountID || accountID === 'game_cfg') {
@@ -85,18 +97,42 @@ export function useLaunchOptions(opts: UseLaunchOptionsOptions) {
     editInput.value = toggleFlag(editInput.value, preset).next
   }
 
-  /** 摘要条上直接点某个快捷参数：算好新值就立刻写回后端。 */
+  /** 摘要条上直接点某个快捷参数：先检查 Steam 运行状态，未运行时立刻写回后端。 */
   async function toggle(accountID: string, preset: string) {
     if (!accountID || accountID === 'game_cfg') return
 
     const { next, wasActive } = toggleFlag(current.value, preset)
+    if (await checkSteamRunning()) {
+      pendingToggle = { next, wasActive, preset }
+      steamPromptVisible.value = true
+      return
+    }
+
+    await executeToggle(accountID, next, wasActive, preset, false)
+  }
+
+  async function executeToggle(
+    accountID: string,
+    next: string,
+    wasActive: boolean,
+    preset: string,
+    exitSteam: boolean,
+  ) {
+    if (!accountID || accountID === 'game_cfg') return
+
     opts.setBusy(true)
-    opts.logAction(
-      wasActive
-        ? `正在从账号 [${accountID}] 启动项中移除 [${preset}]...`
-        : `正在向账号 [${accountID}] 启动项中追加 [${preset}]...`,
-    )
     try {
+      if (exitSteam) {
+        opts.logAction('正在退出 Steam 以便使启动项写入生效...')
+        await shutdownSteam()
+        opts.markSteamStopped()
+      }
+
+      opts.logAction(
+        wasActive
+          ? `正在从账号 [${accountID}] 启动项中移除 [${preset}]...`
+          : `正在向账号 [${accountID}] 启动项中追加 [${preset}]...`,
+      )
       await setLaunchOptions(accountID, next)
       current.value = next
       opts.showMessage(wasActive ? `已从启动项移除: ${preset}` : `已追加至启动项: ${preset}`)
@@ -114,14 +150,10 @@ export function useLaunchOptions(opts: UseLaunchOptionsOptions) {
   async function save(accountID: string) {
     if (!accountID || accountID === 'game_cfg') return
 
-    try {
-      if (await isSteamRunning()) {
-        steamPromptVisible.value = true
-        return
-      }
-    } catch (err) {
-      // 查不到就按「没在跑」处理：多问一句比写不进去强。
-      console.warn('Steam running check failed:', err)
+    pendingToggle = null
+    if (await checkSteamRunning()) {
+      steamPromptVisible.value = true
+      return
     }
 
     await executeSave(accountID, false)
@@ -129,8 +161,14 @@ export function useLaunchOptions(opts: UseLaunchOptionsOptions) {
 
   /** 用户在「需要先退出 Steam」的确认框里做了选择。 */
   async function confirmSave(accountID: string, shouldExitSteam: boolean) {
+    const pending = pendingToggle
+    pendingToggle = null
     steamPromptVisible.value = false
-    if (shouldExitSteam) {
+    if (!shouldExitSteam) return
+
+    if (pending) {
+      await executeToggle(accountID, pending.next, pending.wasActive, pending.preset, true)
+    } else {
       await executeSave(accountID, true)
     }
   }

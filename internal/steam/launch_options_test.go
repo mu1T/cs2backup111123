@@ -1,6 +1,7 @@
 package steam
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -284,6 +285,35 @@ func TestUpdateLaunchOptions_CreateFileSkeletonWhenMissing(t *testing.T) {
 	}
 	if updated != newOpts {
 		t.Errorf("expected %q, got %q", newOpts, updated)
+	}
+}
+
+func TestUpdateLaunchOptions_ExistingUnrecognizedFileRefusesOverwrite(t *testing.T) {
+	tmpDir := testutil.TempDir(t)
+	accountID := "55667788"
+	cfgDir := filepath.Join(tmpDir, "userdata", accountID, "config")
+	if err := os.MkdirAll(cfgDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	originalContent := []byte("\"UserLocalConfigStore\"\r\n{\r\n\t\"Friends\"\r\n\t{\r\n\t\t\"PersonaName\"\t\t\"KeepMySettings\"\r\n\t}\r\n}\r\n")
+	filePath := filepath.Join(cfgDir, "localconfig.vdf")
+	if err := os.WriteFile(filePath, originalContent, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := NewLaunchOptionsManager(tmpDir)
+	err := mgr.SetLaunchOptions(accountID, "-novid -high")
+	if err == nil {
+		t.Fatal("expected error when existing localconfig.vdf has no recognizable target node, got nil")
+	}
+
+	afterBytes, readErr := os.ReadFile(filePath)
+	if readErr != nil {
+		t.Fatalf("failed to read localconfig.vdf after rejected write: %v", readErr)
+	}
+	if !bytes.Equal(afterBytes, originalContent) {
+		t.Errorf("existing localconfig.vdf was modified!\nwant: %q\ngot:  %q", string(originalContent), string(afterBytes))
 	}
 }
 

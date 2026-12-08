@@ -109,3 +109,56 @@ describe('PathSettingsModal 的 CS2 目录项', () => {
     wrapper.unmount()
   })
 })
+
+describe('PathSettingsModal 的历史快照保留上限', () => {
+  beforeEach(() => {
+    Object.values(h).forEach((fn) => fn.mockClear())
+    h.getBackupRetention.mockResolvedValue(10)
+  })
+
+  it('位于备份仓库目录设置区块下方，不在 CS2 安装目录区块内，且标注「0 表示不自动清理」', async () => {
+    const wrapper = mountModal()
+    await flushPromises()
+    const rows = wrapper.findAll('.setting-row')
+    const cs2Row = rows[1]
+    const backupRow = rows[2]
+
+    expect(cs2Row.find('input[type="number"]').exists()).toBe(false)
+    const retentionInput = backupRow.find('input[type="number"]')
+    expect(retentionInput.exists()).toBe(true)
+    expect(retentionInput.attributes('min')).toBe('0')
+    expect(backupRow.text()).toContain('0 表示不自动清理')
+    wrapper.unmount()
+  })
+
+  it('后端返回 0 时正确回显 0（不重置为 10），重新打开弹窗也保持回显 0', async () => {
+    h.getBackupRetention.mockResolvedValue(0)
+    const wrapper = mountModal({ visible: true })
+    await flushPromises()
+
+    const retentionEl = wrapper.find('input[type="number"]').element as HTMLInputElement
+    expect(retentionEl.value).toBe('0')
+
+    await wrapper.setProps({ visible: false })
+    await wrapper.setProps({ visible: true })
+    await flushPromises()
+
+    const reopenedEl = wrapper.find('input[type="number"]').element as HTMLInputElement
+    expect(reopenedEl.value).toBe('0')
+    wrapper.unmount()
+  })
+
+  it('输入 0 并点击保存时向后端提交 0', async () => {
+    h.getBackupRetention.mockResolvedValue(10)
+    const wrapper = mountModal()
+    await flushPromises()
+
+    const retentionInput = wrapper.find('input[type="number"]')
+    await retentionInput.setValue('0')
+    await wrapper.find('.dialog-footer .btn-primary').trigger('click')
+    await flushPromises()
+
+    expect(h.setBackupRetention).toHaveBeenCalledWith(0)
+    wrapper.unmount()
+  })
+})

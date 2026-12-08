@@ -12,6 +12,10 @@ import (
 	"cs2backup/internal/atomicfile"
 )
 
+// ErrLocalConfigNodeNotFound is returned when an existing localconfig.vdf
+// does not contain any recognizable Steam/Apps/730 section to update safely.
+var ErrLocalConfigNodeNotFound = errors.New("cannot locate Steam/Apps/730 node in existing localconfig.vdf: refusing to overwrite")
+
 // SanitizeLaunchOptions cleans launch options string by removing control characters
 // and normalizing multiple spaces, tabs, and newlines.
 func SanitizeLaunchOptions(s string) string {
@@ -394,9 +398,7 @@ func (m *LaunchOptionsManager) SetLaunchOptions(accountID, options string) error
 		newBytes = append(newBytes, []byte(insertStr)...)
 		newBytes = append(newBytes, data[steamSectionOpen:]...)
 	} else {
-		// Fallback skeleton
-		skeleton := fmt.Sprintf("\"UserLocalConfigStore\"\n{\n\t\"Software\"\n\t{\n\t\t\"Valve\"\n\t\t{\n\t\t\t\"Steam\"\n\t\t\t{\n\t\t\t\t\"Apps\"\n\t\t\t\t{\n\t\t\t\t\t\"730\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"LaunchOptions\"\t\t\"%s\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n", escapedVal)
-		newBytes = []byte(skeleton)
+		return fmt.Errorf("%w (%s)", ErrLocalConfigNodeNotFound, filePath)
 	}
 
 	_, err = atomicfile.WriteInPlace(filePath, newBytes, atomicfile.Options{})
