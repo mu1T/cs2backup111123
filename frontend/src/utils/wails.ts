@@ -69,12 +69,40 @@ export const fetchLogs = async (): Promise<LogEntry[]> => {
       console.warn('Failed to fetch logs from Wails backend:', e)
     }
   }
+  const now = new Date().toTimeString().split(' ')[0]
   return [
     {
       id: 1,
-      timestamp: new Date().toTimeString().split(' ')[0],
+      timestamp: now,
       level: 'info',
       message: '系统前端界面初始化完成',
+    },
+    {
+      id: 2,
+      timestamp: now,
+      level: 'success',
+      category: 'crosshair',
+      target: 'game/csgo/cfg/autoexec.cfg',
+      message: '已更新 autoexec.cfg：原位替换 2 项，追加 1 项，注释旧键 1 项（准星开关保留为 1）',
+      changes: [
+        { kind: 'convar', action: 'replace', key: 'cl_crosshair_gap', old_value: '-3', new_value: '-2' },
+        { kind: 'convar', action: 'replace', key: 'cl_crosshair_length', old_value: '2', new_value: '3' },
+        { kind: 'convar', action: 'add', key: 'cl_crosshair_t', new_value: '0' },
+        { kind: 'convar', action: 'comment', key: 'cl_crosshairgap', old_value: '-3', note: '已废弃（CS2 2026-09 删除），改用 cl_crosshair_gap' },
+      ],
+    },
+    {
+      id: 3,
+      timestamp: now,
+      level: 'success',
+      category: 'restore',
+      target: '123456789/20261104_183000',
+      message: '账号 [123456789] 已选择性还原到版本 [20261104_183000] (范围: keys, convars)',
+      changes: [
+        { kind: 'convar', action: 'replace', key: 'sensitivity', old_value: '1.35', new_value: '1.20', note: 'local/cfg/cs2_user_convars_0_slot0.vcfg' },
+        { kind: 'bind', action: 'replace', key: 'bind MWHEELDOWN', old_value: 'invnext', new_value: '+jump', note: 'local/cfg/cs2_user_keys_0_slot0.vcfg' },
+        { kind: 'file', action: 'skip', key: 'local/cfg/cs2_video.txt', note: '未勾选分类 (video)，保留目标现值' },
+      ],
     },
   ]
 }
@@ -611,7 +639,7 @@ export const getTextDiff = async (textA: string, textB: string): Promise<DiffRes
 let mockSteamRunning = false;
 let mockCS2Running = false;
 const mockLaunchOptions: Record<string, string> = {
-  '123456789': '-novid -tickrate 128 +fps_max 0',
+  '123456789': '-novid -noreflex +fps_max 0',
 };
 
 export const isSteamRunning = async (): Promise<boolean> => {
