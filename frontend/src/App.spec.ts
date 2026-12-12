@@ -7,6 +7,23 @@ const listeners = new Map<string, (...args: any[]) => void>()
 const unsubscribers = new Map<string, ReturnType<typeof vi.fn>>()
 const getLANServerStatusMock = vi.fn()
 const getLogsMock = vi.fn()
+const checkActiveAccountChangesMock = vi.fn()
+const backupUserMock = vi.fn()
+const getAppSettingsMock = vi.fn()
+const saveAppSettingsMock = vi.fn()
+
+const emptyChanges = {
+  accountId: '',
+  username: '',
+  hasBackup: false,
+  hasChanges: false,
+  changedCount: 0,
+  addedCount: 0,
+  modifiedCount: 0,
+  deletedCount: 0,
+  changedFiles: [],
+  fingerprint: '',
+}
 
 vi.mock('./utils/wails', () => ({
   getAppInfo: vi.fn().mockResolvedValue({
@@ -27,18 +44,30 @@ vi.mock('./utils/wails', () => ({
   }),
   isWailsAvailable: vi.fn().mockReturnValue(true),
   getLANServerStatus: (...args: any[]) => getLANServerStatusMock(...args),
+  checkActiveAccountChanges: (...args: any[]) => checkActiveAccountChangesMock(...args),
+  backupUser: (...args: any[]) => backupUserMock(...args),
+  getAppSettings: (...args: any[]) => getAppSettingsMock(...args),
+  saveAppSettings: (...args: any[]) => saveAppSettingsMock(...args),
 }))
 
 const Stub = defineComponent({ template: '<div />' })
 const LocalViewStub = defineComponent({ template: '<div class="local-view-stub" />' })
 
-describe('App.vue single-instance notice & background hibernation', () => {
+describe('App.vue single-instance, hibernation, and active account change sniffer', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     listeners.clear()
     unsubscribers.clear()
     getLANServerStatusMock.mockReset().mockResolvedValue({ running: false })
     getLogsMock.mockReset().mockResolvedValue([])
+    checkActiveAccountChangesMock.mockReset().mockResolvedValue(emptyChanges)
+    backupUserMock.mockReset().mockResolvedValue(undefined)
+    getAppSettingsMock.mockReset().mockResolvedValue({
+      auto_start: false,
+      minimize_to_tray: true,
+      sniff_changes: true,
+    })
+    saveAppSettingsMock.mockReset().mockResolvedValue(undefined)
   })
 
   afterEach(() => {
@@ -51,6 +80,7 @@ describe('App.vue single-instance notice & background hibernation', () => {
         stubs: {
           TopBar: Stub,
           LogDrawer: Stub,
+          PathSettingsModal: Stub,
           LocalBackupView: LocalViewStub,
           LanSharingView: Stub,
           LanWebShare: Stub,
@@ -77,12 +107,13 @@ describe('App.vue single-instance notice & background hibernation', () => {
     expect(unsubscribers.get('app:second-instance')).toHaveBeenCalledTimes(1)
   })
 
-  it('pauses LAN polling and hibernates heavy views when hidden to tray, then restores on show', async () => {
+  it('pauses LAN polling and change sniffing when hidden to tray, then restores on show', async () => {
     const wrapper = mount(App, {
       global: {
         stubs: {
           TopBar: Stub,
           LogDrawer: Stub,
+          PathSettingsModal: Stub,
           LocalBackupView: LocalViewStub,
           LanSharingView: Stub,
           LanWebShare: Stub,
@@ -93,22 +124,24 @@ describe('App.vue single-instance notice & background hibernation', () => {
     await flushPromises()
     expect(wrapper.find('.local-view-stub').exists()).toBe(true)
     expect(getLANServerStatusMock).toHaveBeenCalledTimes(1)
+    expect(checkActiveAccountChangesMock).toHaveBeenCalledTimes(1)
 
-    // Hide window to tray -> polling stops immediately, view hibernates after 3s.
+    // Hide window to tray -> polling and change sniffing stop immediately, view hibernates after 3s.
     listeners.get('app:window-hidden')?.()
-    vi.advanceTimersByTime(10000)
+    vi.advanceTimersByTime(30000)
     await wrapper.vm.$nextTick()
 
     expect(wrapper.find('.local-view-stub').exists()).toBe(false)
-    // Polling must NOT have fired during those 10s in background.
     expect(getLANServerStatusMock).toHaveBeenCalledTimes(1)
+    expect(checkActiveAccountChangesMock).toHaveBeenCalledTimes(1)
 
-    // Restore window from tray -> view remounts, logs & LAN status refresh, polling resumes.
+    // Restore window from tray -> view remounts, logs & LAN status & change sniffer refresh.
     await listeners.get('app:window-shown')?.()
     await flushPromises()
 
     expect(wrapper.find('.local-view-stub').exists()).toBe(true)
     expect(getLANServerStatusMock).toHaveBeenCalledTimes(2)
+    expect(checkActiveAccountChangesMock).toHaveBeenCalledTimes(2)
     expect(getLogsMock).toHaveBeenCalledTimes(2)
 
     vi.advanceTimersByTime(5000)
@@ -118,5 +151,106 @@ describe('App.vue single-instance notice & background hibernation', () => {
     wrapper.unmount()
     expect(unsubscribers.get('app:window-hidden')).toHaveBeenCalledTimes(1)
     expect(unsubscribers.get('app:window-shown')).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows silent backup prompt for active account changes, supports quick backup and dismiss', async () => {
+    checkActiveAccountChangesMock.mockResolvedValue({
+      accountId: '123456789',
+      username: 'PlayerOne',
+      hasBackup: true,
+      hasChanges: true,
+      changedCount: 2,
+      addedCount: 1,
+      modifiedCount: 1,
+      deletedCount: 0,
+      changedFiles: ['local/cfg/cs2_video.txt', 'local/cfg/cs2_user_keys_0_slot0.vcfg'],
+      fingerprint: 'fp-v1',
+    })
+
+    const wrapper = mount(App, {
+      global: {
+        stubs: {
+          TopBar: Stub,
+          LogDrawer: Stub,
+          PathSettingsModal: Stub,
+          LocalBackupView: LocalViewStub,
+          LanSharingView: Stub,
+          LanWebShare: Stub,
+        },
+      },
+    })
+
+    await flushPromises()
+
+    const banner = wrapper.find('.backup-sniff-banner')
+    expect(banner.exists()).toBe(true)
+    expect(banner.text()).toContain('PlayerOne')
+    expect(banner.text()).toContain('2 个配置文件已变更')
+    expect(banner.text()).toContain('cs2_video.txt')
+
+    // Dismissing hides the prompt for the same fingerprint even after next sniff tick.
+    await wrapper.find('.sniff-btn:not(.primary)').trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.backup-sniff-banner').exists()).toBe(false)
+
+    vi.advanceTimersByTime(15000)
+    await flushPromises()
+    expect(wrapper.find('.backup-sniff-banner').exists()).toBe(false)
+
+    // When a NEW change produces a new fingerprint, the prompt reappears.
+    checkActiveAccountChangesMock.mockResolvedValue({
+      accountId: '123456789',
+      username: 'PlayerOne',
+      hasBackup: true,
+      hasChanges: true,
+      changedCount: 3,
+      addedCount: 1,
+      modifiedCount: 2,
+      deletedCount: 0,
+      changedFiles: ['local/cfg/cs2_video.txt'],
+      fingerprint: 'fp-v2',
+    })
+
+    vi.advanceTimersByTime(15000)
+    await flushPromises()
+    expect(wrapper.find('.backup-sniff-banner').exists()).toBe(true)
+
+    // Clicking quick backup invokes backupUser and clears the banner.
+    await wrapper.find('.sniff-btn.primary').trigger('click')
+    await flushPromises()
+    expect(backupUserMock).toHaveBeenCalledWith('123456789')
+    expect(wrapper.find('.backup-sniff-banner').exists()).toBe(false)
+
+    wrapper.unmount()
+  })
+
+  it('skips change sniffing when sniff_changes setting is disabled', async () => {
+    getAppSettingsMock.mockResolvedValue({
+      auto_start: false,
+      minimize_to_tray: true,
+      sniff_changes: false,
+    })
+
+    const wrapper = mount(App, {
+      global: {
+        stubs: {
+          TopBar: Stub,
+          LogDrawer: Stub,
+          PathSettingsModal: Stub,
+          LocalBackupView: LocalViewStub,
+          LanSharingView: Stub,
+          LanWebShare: Stub,
+        },
+      },
+    })
+
+    await flushPromises()
+    vi.advanceTimersByTime(30000)
+    await flushPromises()
+
+    expect(checkActiveAccountChangesMock).not.toHaveBeenCalled()
+    expect(wrapper.find('.backup-sniff-banner').exists()).toBe(false)
+
+    wrapper.unmount()
   })
 })

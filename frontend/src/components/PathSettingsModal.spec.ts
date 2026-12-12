@@ -6,6 +6,9 @@ import { mount, flushPromises } from '@vue/test-utils'
  * 留空 = 自动探测，这个契约靠测试锁住，免得以后被改成「空值也写一次」。
  */
 const h = vi.hoisted(() => ({
+  getSteamPath: vi.fn(async () => 'C:/Steam'),
+  getBackupPath: vi.fn(async () => 'D:/backup'),
+  getCS2Path: vi.fn(async () => ''),
   setSteamPath: vi.fn(async () => undefined),
   setBackupPath: vi.fn(async () => undefined),
   setCS2Path: vi.fn(async () => undefined),
@@ -16,9 +19,18 @@ const h = vi.hoisted(() => ({
   openPathInExplorer: vi.fn(async () => undefined),
   getBackupRetention: vi.fn(async () => 10),
   setBackupRetention: vi.fn(async () => undefined),
+  getAppSettings: vi.fn(async () => ({
+    auto_start: false,
+    minimize_to_tray: true,
+    sniff_changes: true,
+  })),
+  saveAppSettings: vi.fn(async () => undefined),
 }))
 
 vi.mock('../utils/wails', () => ({
+  getSteamPath: h.getSteamPath,
+  getBackupPath: h.getBackupPath,
+  getCS2Path: h.getCS2Path,
   setSteamPath: h.setSteamPath,
   setBackupPath: h.setBackupPath,
   setCS2Path: h.setCS2Path,
@@ -29,6 +41,8 @@ vi.mock('../utils/wails', () => ({
   openPathInExplorer: h.openPathInExplorer,
   getBackupRetention: h.getBackupRetention,
   setBackupRetention: h.setBackupRetention,
+  getAppSettings: h.getAppSettings,
+  saveAppSettings: h.saveAppSettings,
 }))
 
 import PathSettingsModal from './PathSettingsModal.vue'
@@ -159,6 +173,115 @@ describe('PathSettingsModal 的历史快照保留上限', () => {
     await flushPromises()
 
     expect(h.setBackupRetention).toHaveBeenCalledWith(0)
+    wrapper.unmount()
+  })
+})
+
+describe('PathSettingsModal 统一应用与后台设置', () => {
+  beforeEach(() => {
+    Object.values(h).forEach((fn) => fn.mockClear())
+    h.getSteamPath.mockResolvedValue('C:/Steam')
+    h.getBackupPath.mockResolvedValue('D:/backup')
+    h.getCS2Path.mockResolvedValue('')
+    h.getBackupRetention.mockResolvedValue(10)
+    h.getAppSettings.mockResolvedValue({
+      auto_start: false,
+      minimize_to_tray: true,
+      sniff_changes: true,
+    })
+    h.saveAppSettings.mockResolvedValue(undefined)
+  })
+
+  it('autoLoadPaths 为 true 时自动加载路径与三项应用开关，两个子页签独立不混排，并统一保存', async () => {
+    const wrapper = mount(PathSettingsModal, {
+      props: {
+        visible: true,
+        autoLoadPaths: true,
+        initialTab: 'general',
+      },
+      global: { stubs: { Teleport: true } },
+    })
+    await flushPromises()
+
+    expect(h.getSteamPath).toHaveBeenCalledTimes(1)
+    expect(h.getBackupPath).toHaveBeenCalledTimes(1)
+    expect(h.getCS2Path).toHaveBeenCalledTimes(1)
+    expect(h.getAppSettings).toHaveBeenCalledTimes(1)
+
+    // 常规设置页签下只展示三项开关，不混入路径输入框
+    expect(wrapper.find('[data-testid="toggle-auto-start"]').exists()).toBe(true)
+    expect(wrapper.findAll('.setting-row')).toHaveLength(0)
+
+    await wrapper.find('[data-testid="toggle-auto-start"]').setValue(true)
+    await wrapper.find('[data-testid="toggle-minimize-to-tray"]').setValue(false)
+    await wrapper.find('[data-testid="toggle-sniff-changes"]').setValue(false)
+
+    // 切到路径设置页签后，展示三条路径且不混入常规开关
+    await wrapper.find('[data-testid="tab-paths"]').trigger('click')
+    expect(wrapper.find('[data-testid="toggle-auto-start"]').exists()).toBe(false)
+    expect(wrapper.findAll('.setting-row .label-text').map((n) => n.text())).toEqual([
+      'Steam 安装目录',
+      'CS2 安装目录',
+      '备份仓库目录',
+    ])
+
+    await wrapper.find('[data-testid="save-settings"]').trigger('click')
+    await flushPromises()
+
+    expect(h.saveAppSettings).toHaveBeenCalledWith({
+      auto_start: true,
+      minimize_to_tray: false,
+      sniff_changes: false,
+    })
+    expect(wrapper.emitted('saved')?.[0]?.[0]).toEqual({
+      steamPath: 'C:/Steam',
+      backupPath: 'D:/backup',
+      cs2Path: '',
+      appSettings: {
+        auto_start: true,
+        minimize_to_tray: false,
+        sniff_changes: false,
+      },
+      pathsChanged: false,
+    })
+    wrapper.unmount()
+  })
+
+  it('未配置路径时在常规设置页签仍可直接保存应用开关，不被隐藏页签拦截', async () => {
+    h.getSteamPath.mockResolvedValue('')
+    h.getBackupPath.mockResolvedValue('')
+    const wrapper = mount(PathSettingsModal, {
+      props: {
+        visible: true,
+        autoLoadPaths: true,
+        initialTab: 'general',
+      },
+      global: { stubs: { Teleport: true } },
+    })
+    await flushPromises()
+
+    await wrapper.find('[data-testid="toggle-auto-start"]').setValue(true)
+    await wrapper.find('[data-testid="save-settings"]').trigger('click')
+    await flushPromises()
+
+    expect(h.saveAppSettings).toHaveBeenCalledWith({
+      auto_start: true,
+      minimize_to_tray: true,
+      sniff_changes: true,
+    })
+    expect(h.setBackupRetention).not.toHaveBeenCalled()
+    expect(wrapper.emitted('saved')?.[0]?.[0]).toMatchObject({ pathsChanged: false })
+    wrapper.unmount()
+  })
+
+  it('仅修改路径而未动应用开关时，不重复调用 saveAppSettings', async () => {
+    const wrapper = mountModal()
+    await flushPromises()
+
+    await wrapper.find('.dialog-footer .btn-primary').trigger('click')
+    await flushPromises()
+
+    expect(h.saveAppSettings).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 })

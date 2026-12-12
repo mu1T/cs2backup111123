@@ -26,6 +26,10 @@ export function BackupUser(arg1) {
   return window['go']['main']['App']['BackupUser'](arg1);
 }
 
+export function CheckActiveAccountChanges() {
+  return window['go']['main']['App']['CheckActiveAccountChanges']();
+}
+
 export function ClearLogs() {
   return window['go']['main']['App']['ClearLogs']();
 }
@@ -100,6 +104,10 @@ export function ExportViewmodelCFG(arg1, arg2) {
 
 export function GetAppInfo() {
   return window['go']['main']['App']['GetAppInfo']();
+}
+
+export function GetAppSettings() {
+  return window['go']['main']['App']['GetAppSettings']();
 }
 
 export function GetBackedUpAccounts() {
@@ -300,6 +308,10 @@ export function RollbackGameCFG() {
 
 export function RollbackUserRestore(arg1) {
   return window['go']['main']['App']['RollbackUserRestore'](arg1);
+}
+
+export function SaveAppSettings(arg1) {
+  return window['go']['main']['App']['SaveAppSettings'](arg1);
 }
 
 export function SaveAsVideoPreset(arg1, arg2, arg3) {

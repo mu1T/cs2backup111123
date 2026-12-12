@@ -46,28 +46,42 @@ func NewOptimizer() *Optimizer {
 	}
 }
 
+// SetBackgroundState synchronously updates the background flag and Go GC target
+// without running blocking GC or OS working-set trims.
+func (o *Optimizer) SetBackgroundState(bg bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+
+	if bg {
+		if !o.inBackground {
+			o.inBackground = true
+			if o.setGCPercent != nil {
+				o.prevGCPercent = o.setGCPercent(BackgroundGCPercent)
+				o.hasPrevGCPercent = true
+			}
+		}
+		return
+	}
+
+	if !o.inBackground {
+		return
+	}
+	o.inBackground = false
+	if o.setGCPercent != nil {
+		target := DefaultGCPercent
+		if o.hasPrevGCPercent {
+			target = o.prevGCPercent
+		}
+		o.setGCPercent(target)
+	}
+}
+
 // EnterBackground lowers Go GC target, releases unused Go heap pages, and trims
 // OS working sets for the current process and its WebView2 child processes.
 func (o *Optimizer) EnterBackground() TrimReport {
-	o.mu.Lock()
-	if !o.inBackground {
-		o.inBackground = true
-		if o.setGCPercent != nil {
-			o.prevGCPercent = o.setGCPercent(BackgroundGCPercent)
-			o.hasPrevGCPercent = true
-		}
-	}
-	reclaimGo := o.reclaimGo
-	trimOS := o.trimOS
-	o.mu.Unlock()
-
-	if reclaimGo != nil {
-		reclaimGo()
-	}
-	if trimOS != nil {
-		return trimOS()
-	}
-	return TrimReport{}
+	o.SetBackgroundState(true)
+	report, _ := o.TrimIfBackground()
+	return report
 }
 
 // TrimIfBackground performs an additional GC + working-set trim pass only if
@@ -94,20 +108,7 @@ func (o *Optimizer) TrimIfBackground() (TrimReport, bool) {
 
 // EnterForeground restores the previous Go GC target when the main window is shown again.
 func (o *Optimizer) EnterForeground() {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-
-	if !o.inBackground {
-		return
-	}
-	o.inBackground = false
-	if o.setGCPercent != nil {
-		target := DefaultGCPercent
-		if o.hasPrevGCPercent {
-			target = o.prevGCPercent
-		}
-		o.setGCPercent(target)
-	}
+	o.SetBackgroundState(false)
 }
 
 // IsBackground reports whether the optimizer is currently in background low-memory mode.

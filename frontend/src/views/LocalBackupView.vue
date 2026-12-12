@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, defineAsyncComponent, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, defineAsyncComponent, onMounted, onUnmounted } from 'vue'
 import type { UserCardInfo, SnapshotInfo, VideoPreset, CrosshairSaveResult, ViewmodelWriteReport } from '../types'
 import SvgIcon from '../components/SvgIcon.vue'
 import DiffModal from '../components/DiffModal.vue'
@@ -8,7 +8,6 @@ import CrosshairModal from '../components/CrosshairModal.vue'
 import TextEditorModal from '../components/TextEditorModal.vue'
 import ConfirmModal from '../components/ConfirmModal.vue'
 import RestoreSourceModal from '../components/RestoreSourceModal.vue'
-import PathSettingsModal from '../components/PathSettingsModal.vue'
 import GameCfgCard from '../components/GameCfgCard.vue'
 import CfgVersionPickerModal from '../components/CfgVersionPickerModal.vue'
 import AccountConfigCard from '../components/AccountConfigCard.vue'
@@ -36,13 +35,20 @@ import { useSnapshots } from '../composables/useSnapshots'
 import { useAccounts } from '../composables/useAccounts'
 import { useModals } from '../composables/useModals'
 
-defineProps<{
+const props = defineProps<{
   os?: string
   arch?: string
+  savedPaths?: {
+    seq: number
+    steamPath: string
+    backupPath: string
+    cs2Path: string
+  } | null
 }>()
 
 const emit = defineEmits<{
   (e: 'log-action', message: string): void
+  (e: 'open-settings'): void
 }>()
 
 // State
@@ -95,12 +101,10 @@ const {
   backupPathInput,
   cs2PathInput,
   cs2CfgPath,
-  pathModalVisible,
   loadSteamPath,
   loadBackupPath,
   loadCS2CFGPath,
   loadCS2PathOverride,
-  openPathSettings,
   handlePathSaved,
   handleAutoDetect,
   openSteamInExplorer: handleOpenSteamInExplorer,
@@ -119,6 +123,22 @@ const {
     }
   },
 })
+
+const openUnifiedSettings = () => {
+  emit('open-settings')
+}
+
+watch(
+  () => props.savedPaths?.seq,
+  (seq) => {
+    if (!seq || !props.savedPaths) return
+    void handlePathSaved({
+      steamPath: props.savedPaths.steamPath,
+      backupPath: props.savedPaths.backupPath,
+      cs2Path: props.savedPaths.cs2Path,
+    })
+  }
+)
 
 // Steam 客户端进程与账号切换。
 const {
@@ -737,11 +757,6 @@ onUnmounted(() => {
               <span class="env-line-text mono-font">{{ backupPathInput || '未配置备份仓库' }}</span>
             </button>
           </div>
-
-          <button class="env-settings-btn" @click="openPathSettings">
-            <SvgIcon name="settings" size="13" />
-            <span>路径设置</span>
-          </button>
         </div>
 
         <!-- Section 2: Account Search & Filter Bar -->
@@ -1050,7 +1065,7 @@ onUnmounted(() => {
             @restore="handleRestoreCFG"
             @rollback="handleRollbackCFG"
             @open-dir="openPathInExplorer(cs2CfgPath)"
-            @open-path-settings="openPathSettings"
+            @open-path-settings="openUnifiedSettings"
             @edit-file="(n: string) => openTextEditor(n, 'game')"
             @toggle-file="toggleCfgFile"
             @select-all="selectAllCfgFiles(true)"
@@ -1468,16 +1483,6 @@ onUnmounted(() => {
       :remote-backups="remoteBackups"
       @confirm="handleConfirmRestoreSource"
       @close="restoreSourceModalVisible = false"
-    />
-
-    <!-- Path Settings Dialog -->
-    <PathSettingsModal
-      :visible="pathModalVisible"
-      :steam-path="steamPathInput"
-      :backup-path="backupPathInput"
-      :cs2-path="cs2PathInput"
-      @close="pathModalVisible = false"
-      @saved="handlePathSaved"
     />
 
     <!-- Global WinUI 3 Confirm Modal -->

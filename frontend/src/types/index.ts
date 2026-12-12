@@ -28,6 +28,25 @@ export interface AppInfo {
   arch: string
 }
 
+export interface AppSettings {
+  auto_start: boolean
+  minimize_to_tray: boolean
+  sniff_changes: boolean
+}
+
+export interface ActiveAccountChanges {
+  accountId: string
+  username: string
+  hasBackup: boolean
+  hasChanges: boolean
+  changedCount: number
+  addedCount: number
+  modifiedCount: number
+  deletedCount: number
+  changedFiles: string[]
+  fingerprint: string
+}
+
 export interface UserCardInfo {
   account_id: string
   steam64: string

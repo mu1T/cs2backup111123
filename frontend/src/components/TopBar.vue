@@ -25,6 +25,7 @@ const displayVersion = computed(() => {
 const emit = defineEmits<{
   (e: 'change-tab', tab: ActiveTab): void
   (e: 'open-lan'): void
+  (e: 'open-settings'): void
 }>()
 </script>
 
@@ -68,6 +69,16 @@ const emit = defineEmits<{
       >
         <span class="status-dot" />
         <span class="status-text">{{ lanRunning ? '共享服务运行中' : '共享服务未启动' }}</span>
+      </button>
+
+      <button
+        class="settings-trigger-btn"
+        title="设置（路径、开机自启动、托盘最小化、嗅探更改）"
+        aria-label="设置"
+        @click="emit('open-settings')"
+      >
+        <SvgIcon name="settings" :size="15" />
+        <span>设置</span>
       </button>
     </div>
   </header>
@@ -162,7 +173,32 @@ const emit = defineEmits<{
 .status-section {
   display: flex;
   align-items: center;
+  gap: 8px;
   flex-shrink: 0;
+}
+
+.settings-trigger-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  background: var(--bg-control);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-pill);
+  color: var(--color-text-secondary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.settings-trigger-btn:hover {
+  background: var(--bg-control-hover);
+  border-color: var(--border-control-hover);
+  color: var(--color-text);
 }
 
 .lan-status-pill {

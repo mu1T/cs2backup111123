@@ -16,6 +16,7 @@ import (
 	"cs2backup/internal/lan"
 	"cs2backup/internal/logger"
 	"cs2backup/internal/memopt"
+	"cs2backup/internal/settings"
 	"cs2backup/internal/steam"
 	"cs2backup/internal/tray"
 	"cs2backup/internal/video"
@@ -33,10 +34,13 @@ type App struct {
 	eventEmitter    func(ctx context.Context, name string, data ...interface{})
 	trayStarter     func(opts tray.Options) (tray.Controller, error)
 
+	trayMu         sync.Mutex
 	trayIcon       []byte
 	trayController tray.Controller
 	quitting       bool
+	shuttingDown   bool
 	inBackground   bool
+	startHidden    bool
 	memOptimizer   *memopt.Optimizer
 	bgTrimDelay    time.Duration
 	bgTrimTimer    *time.Timer
@@ -113,14 +117,17 @@ func (a *App) setTrayIcon(icon []byte) {
 }
 
 func (a *App) startTrayIfAvailable(ctx context.Context) {
-	a.ctxMu.Lock()
-	if a.trayController != nil {
-		a.ctxMu.Unlock()
+	a.trayMu.Lock()
+	defer a.trayMu.Unlock()
+
+	a.ctxMu.RLock()
+	if a.trayController != nil || a.shuttingDown {
+		a.ctxMu.RUnlock()
 		return
 	}
 	starter := a.trayStarter
 	icon := a.trayIcon
-	a.ctxMu.Unlock()
+	a.ctxMu.RUnlock()
 
 	if starter == nil {
 		// Skip spawning a real OS tray icon when running headless unit tests without Wails frontend.
@@ -144,8 +151,27 @@ func (a *App) startTrayIfAvailable(ctx context.Context) {
 	}
 
 	a.ctxMu.Lock()
+	if a.shuttingDown {
+		a.ctxMu.Unlock()
+		ctrl.Stop()
+		return
+	}
 	a.trayController = ctrl
 	a.ctxMu.Unlock()
+}
+
+func (a *App) stopTray() {
+	a.trayMu.Lock()
+	defer a.trayMu.Unlock()
+
+	a.ctxMu.Lock()
+	ctrl := a.trayController
+	a.trayController = nil
+	a.ctxMu.Unlock()
+
+	if ctrl != nil {
+		ctrl.Stop()
+	}
 }
 
 // startup is called when the app starts. The context is saved
@@ -193,8 +219,39 @@ func (a *App) startup(ctx context.Context) {
 	// 也让备份服务拿到 Steam 目录（游戏 cfg、快照、准星都靠它）。
 	a.appService.EnsureSteamPath()
 
-	// 启动系统托盘以支持关闭窗口后后台常驻。
-	a.startTrayIfAvailable(ctx)
+	// 按设置决定是否启动系统托盘；若为开机自启静默模式则直接进入后台低内存状态。
+	// 若托盘初始化失败且设置了 StartHidden，立即显式展示主窗口以防产生无入口幽灵进程。
+	cfg := a.GetAppSettings()
+	if cfg.MinimizeToTray {
+		a.startTrayIfAvailable(ctx)
+		a.ctxMu.RLock()
+		shouldHide := a.startHidden
+		hasTray := a.trayController != nil
+		activator := a.windowActivator
+		a.ctxMu.RUnlock()
+		if shouldHide {
+			if hasTray {
+				a.enterBackgroundMode(ctx)
+			} else if activator != nil {
+				activator(ctx)
+			}
+		}
+	}
+}
+
+// domReady is invoked once the WebView2 frontend DOM finishes loading.
+// When launched hidden via --autostart, startup ran before frontend listeners mounted,
+// so re-emit app:window-hidden here to ensure UI polling pauses and hibernation activates.
+func (a *App) domReady(ctx context.Context) {
+	if !a.isInBackground() {
+		return
+	}
+	a.ctxMu.RLock()
+	emitter := a.eventEmitter
+	a.ctxMu.RUnlock()
+	if emitter != nil {
+		emitter(ctx, windowHiddenEventName)
+	}
 }
 
 func (a *App) isInBackground() bool {
@@ -220,6 +277,10 @@ func (a *App) enterBackgroundMode(ctx context.Context) {
 			}
 		})
 	}
+	if optimizer != nil {
+		// Synchronously tighten Go GC target so a rapid exitBackgroundMode can never lose the race.
+		optimizer.SetBackgroundState(true)
+	}
 	a.ctxMu.Unlock()
 
 	if emitter != nil {
@@ -231,7 +292,7 @@ func (a *App) enterBackgroundMode(ctx context.Context) {
 	if optimizer != nil {
 		go func() {
 			if a.isInBackground() {
-				optimizer.EnterBackground()
+				optimizer.TrimIfBackground()
 			}
 		}()
 	}
@@ -247,11 +308,11 @@ func (a *App) exitBackgroundMode(ctx context.Context) {
 	}
 	optimizer := a.memOptimizer
 	emitter := a.eventEmitter
+	if optimizer != nil {
+		optimizer.SetBackgroundState(false)
+	}
 	a.ctxMu.Unlock()
 
-	if optimizer != nil {
-		optimizer.EnterForeground()
-	}
 	if wasBackground && emitter != nil {
 		emitter(ctx, windowShownEventName)
 	}
@@ -266,7 +327,7 @@ func (a *App) beforeClose(ctx context.Context) bool {
 	savedCtx := a.ctx
 	a.ctxMu.RUnlock()
 
-	if quitting || !hasTray {
+	if quitting || !hasTray || !a.GetAppSettings().MinimizeToTray {
 		return false
 	}
 	if ctx == nil {
@@ -305,17 +366,14 @@ func (a *App) quitFromTray() {
 
 func (a *App) shutdown(_ context.Context) {
 	a.ctxMu.Lock()
+	a.shuttingDown = true
 	if a.bgTrimTimer != nil {
 		a.bgTrimTimer.Stop()
 		a.bgTrimTimer = nil
 	}
-	ctrl := a.trayController
-	a.trayController = nil
 	a.ctxMu.Unlock()
 
-	if ctrl != nil {
-		ctrl.Stop()
-	}
+	a.stopTray()
 	if a.appService != nil {
 		a.appService.Shutdown()
 	}
@@ -347,6 +405,28 @@ func (a *App) onSecondInstanceLaunch(data options.SecondInstanceData) {
 // GetAppInfo returns application metadata
 func (a *App) GetAppInfo() app.AppInfo {
 	return a.appService.GetAppInfo()
+}
+
+// GetAppSettings returns persisted application behavior settings.
+func (a *App) GetAppSettings() settings.AppSettings {
+	return a.appService.GetAppSettings()
+}
+
+// SaveAppSettings persists application behavior settings and reconciles tray residency immediately.
+func (a *App) SaveAppSettings(cfg settings.AppSettings) error {
+	if err := a.appService.SaveAppSettings(cfg); err != nil {
+		return err
+	}
+	a.ctxMu.RLock()
+	ctx := a.ctx
+	a.ctxMu.RUnlock()
+
+	if cfg.MinimizeToTray {
+		a.startTrayIfAvailable(ctx)
+	} else {
+		a.stopTray()
+	}
+	return nil
 }
 
 // GetLogs returns all retained log entries
@@ -465,6 +545,11 @@ func (a *App) SelectCS2Directory() (string, error) {
 // BackupUser backups userdata/<accountID>/730
 func (a *App) BackupUser(accountID string) error {
 	return a.appService.BackupUser(accountID)
+}
+
+// CheckActiveAccountChanges checks if the currently logged-in Steam account has unbacked-up config changes.
+func (a *App) CheckActiveAccountChanges() (*app.ActiveAccountChanges, error) {
+	return a.appService.CheckActiveAccountChanges()
 }
 
 // RestoreUser restores userdata/<sourceAccountID>/730 into target userdata/<targetAccountID>/730

@@ -15,6 +15,7 @@ import (
 	"cs2backup/internal/crosshair"
 	"cs2backup/internal/lan"
 	"cs2backup/internal/logger"
+	"cs2backup/internal/settings"
 	"cs2backup/internal/steam"
 	"cs2backup/internal/version"
 	"cs2backup/internal/video"
@@ -74,6 +75,7 @@ type AppService struct {
 	discoveryService *lan.DiscoveryService
 	lanClient        *lan.Client
 	pathOpener       PathOpenerFunc
+	settingsStore    *settings.Store
 }
 
 // NewAppService initializes a new AppService with default metadata, log buffer, Steam service, and Backup service.
@@ -95,6 +97,7 @@ func NewAppServiceWithConfigDir(configDir string) *AppService {
 	lanSrv := lan.NewServer()
 	discSvc := lan.NewDiscoveryService(lanSrv.GetPort(), lanSrv.GetShareName(), version.Version)
 	lanCli := lan.NewClient()
+	settingsStore := settings.NewStore(configDir)
 
 	return &AppService{
 		logBuffer:        logger.NewLogBuffer(1000),
@@ -107,6 +110,7 @@ func NewAppServiceWithConfigDir(configDir string) *AppService {
 		discoveryService: discSvc,
 		lanClient:        lanCli,
 		pathOpener:       defaultPathOpener,
+		settingsStore:    settingsStore,
 		info: AppInfo{
 			Name:        "CS2 Config Backup & Sync",
 			Version:     version.Version,
@@ -535,6 +539,46 @@ func (s *AppService) GetCS2CFGPath() (string, error) {
 		return "", fmt.Errorf("backup service not initialized")
 	}
 	return svc.GetCS2CFGPath()
+}
+
+// GetAppSettings returns persisted application preferences.
+func (s *AppService) GetAppSettings() settings.AppSettings {
+	s.mu.RLock()
+	store := s.settingsStore
+	s.mu.RUnlock()
+	if store == nil {
+		return settings.DefaultSettings()
+	}
+	return store.Load()
+}
+
+// SaveAppSettings persists application preferences and updates OS autostart registration.
+func (s *AppService) SaveAppSettings(cfg settings.AppSettings) error {
+	s.mu.RLock()
+	store := s.settingsStore
+	s.mu.RUnlock()
+	if store == nil {
+		return fmt.Errorf("settings store not initialized")
+	}
+	if err := store.Save(cfg); err != nil {
+		s.LogError(fmt.Sprintf("保存应用设置失败: %v", err))
+		return err
+	}
+	s.LogSuccess(fmt.Sprintf(
+		"应用设置已更新（开机自启动: %v，托盘最小化: %v，嗅探更改: %v）",
+		cfg.AutoStart, cfg.MinimizeToTray, cfg.SniffChanges,
+	))
+	return nil
+}
+
+// SetSettingsAutoStartHooksForTesting overrides autostart OS hooks for deterministic tests.
+func (s *AppService) SetSettingsAutoStartHooksForTesting(readFn func() (bool, error), applyFn func(bool) error) {
+	s.mu.RLock()
+	store := s.settingsStore
+	s.mu.RUnlock()
+	if store != nil {
+		store.SetAutoStartHooksForTesting(readFn, applyFn)
+	}
 }
 
 // Shutdown releases background network listeners and client resources before app exit.

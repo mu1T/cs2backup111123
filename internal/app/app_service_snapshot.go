@@ -41,6 +41,7 @@ func (s *AppService) CreateSnapshot(accountID, note string) (*backup.SnapshotInf
 		fmt.Sprintf("成功创建配置快照 [AccountID %s, ID %s, 文件数 %d, 变动 %d 项]", accountID, snap.ID, snap.TotalFiles, len(changes)),
 		changes,
 	)
+	s.emitEvent("app:backup-completed", accountID)
 	return snap, nil
 }
 

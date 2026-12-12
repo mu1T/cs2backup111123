@@ -1,19 +1,23 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import TopBar from './components/TopBar.vue'
 import LogDrawer from './components/LogDrawer.vue'
+import PathSettingsModal from './components/PathSettingsModal.vue'
 import LocalBackupView from './views/LocalBackupView.vue'
 import LanSharingView from './views/LanSharingView.vue'
 import LanWebShare from './views/LanWebShare.vue'
-import type { ActiveTab, LogEntry, AppInfo } from './types'
+import type { ActiveTab, ActiveAccountChanges, AppSettings, LogEntry, AppInfo } from './types'
 import {
   getAppInfo,
+  getAppSettings,
   getLogs,
   clearLogs,
   subscribeToLogs,
   onWailsEvent,
   isWailsAvailable,
   getLANServerStatus,
+  checkActiveAccountChanges,
+  backupUser,
 } from './utils/wails'
 
 // 运行宿主：Wails 桌面端呈现完整工作台；局域网浏览器访问时呈现轻量共享中心（ADR-0004）
@@ -35,15 +39,146 @@ const appInfo = ref<AppInfo>({
 
 const HIBERNATE_DELAY_MS = 3000
 const BACKGROUND_LOG_LIMIT = 100
+const CHANGE_SNIFF_INTERVAL_MS = 15000
 
 let unsubscribeLogs: (() => void) | null = null
 let unsubscribeSecondInstance: (() => void) | null = null
 let unsubscribeWindowHidden: (() => void) | null = null
 let unsubscribeWindowShown: (() => void) | null = null
+let unsubscribeBackupCompleted: (() => void) | null = null
 let lanPollTimer: number | null = null
+let sniffTimer: number | null = null
 let hibernateTimer: number | null = null
 let noticeTimer: number | null = null
+let sniffEpoch = 0
+let unmounted = false
 const systemNotice = ref('')
+const showSettingsModal = ref(false)
+const settingsInitialTab = ref<'general' | 'paths'>('general')
+
+const openSettingsModal = (tab: 'general' | 'paths' = 'general') => {
+  settingsInitialTab.value = tab
+  showSettingsModal.value = true
+}
+const savedPathsEvent = ref<{
+  seq: number
+  steamPath: string
+  backupPath: string
+  cs2Path: string
+} | null>(null)
+const appSettings = ref<AppSettings>({
+  auto_start: false,
+  minimize_to_tray: true,
+  sniff_changes: true,
+})
+const activeChanges = ref<ActiveAccountChanges | null>(null)
+const dismissedFingerprint = ref('')
+const backingUpActiveAccount = ref(false)
+const isWindowHidden = ref(false)
+
+const showBackupPrompt = computed(() => {
+  if (!appSettings.value.sniff_changes) return false
+  if (isWindowHidden.value || isBackgroundSuspended.value) return false
+  const c = activeChanges.value
+  if (!c || !c.hasChanges || !c.accountId) return false
+  if (c.fingerprint && c.fingerprint === dismissedFingerprint.value) return false
+  return true
+})
+
+const changeFilesPreview = computed(() => {
+  const files = activeChanges.value?.changedFiles || []
+  if (files.length === 0) return ''
+  const shown = files.slice(0, 2).map((f) => f.split('/').pop() || f)
+  const total = activeChanges.value?.changedCount || files.length
+  if (total > shown.length) {
+    return `${shown.join('、')} 等 ${total} 个文件`
+  }
+  return shown.join('、')
+})
+
+const stopChangeSniffing = () => {
+  if (sniffTimer !== null) {
+    window.clearInterval(sniffTimer)
+    sniffTimer = null
+  }
+}
+
+const sniffActiveAccountChanges = async () => {
+  if (unmounted || !appSettings.value.sniff_changes || isWindowHidden.value || isBackgroundSuspended.value) return
+  const epoch = ++sniffEpoch
+  try {
+    const res = await checkActiveAccountChanges()
+    if (unmounted || epoch !== sniffEpoch || isWindowHidden.value || !appSettings.value.sniff_changes) {
+      return
+    }
+    if (!res || !res.hasChanges) {
+      activeChanges.value = null
+      return
+    }
+    activeChanges.value = res
+  } catch {
+    // 嗅探失败保持静默，不打扰用户
+  }
+}
+
+const startChangeSniffing = () => {
+  stopChangeSniffing()
+  if (unmounted || !appSettings.value.sniff_changes || isWindowHidden.value) return
+  sniffTimer = window.setInterval(sniffActiveAccountChanges, CHANGE_SNIFF_INTERVAL_MS)
+}
+
+const handleSettingsSaved = async (payload: {
+  steamPath: string
+  backupPath: string
+  cs2Path: string
+  appSettings: AppSettings
+  pathsChanged: boolean
+}) => {
+  appSettings.value = { ...payload.appSettings }
+  if (payload.pathsChanged) {
+    savedPathsEvent.value = {
+      seq: (savedPathsEvent.value?.seq || 0) + 1,
+      steamPath: payload.steamPath,
+      backupPath: payload.backupPath,
+      cs2Path: payload.cs2Path,
+    }
+  } else {
+    showSystemNotice('设置已保存')
+  }
+  if (payload.appSettings.sniff_changes) {
+    await sniffActiveAccountChanges()
+    startChangeSniffing()
+  } else {
+    sniffEpoch++
+    stopChangeSniffing()
+    activeChanges.value = null
+  }
+}
+
+const dismissBackupPrompt = () => {
+  sniffEpoch++
+  if (activeChanges.value?.fingerprint) {
+    dismissedFingerprint.value = activeChanges.value.fingerprint
+  }
+  activeChanges.value = null
+}
+
+const handleQuickBackupActiveAccount = async () => {
+  const target = activeChanges.value
+  if (!target?.accountId || backingUpActiveAccount.value) return
+  backingUpActiveAccount.value = true
+  try {
+    await backupUser(target.accountId)
+    sniffEpoch++
+    activeChanges.value = null
+    dismissedFingerprint.value = ''
+    showSystemNotice(`已完成当前账号 ${target.username || target.accountId} 的配置备份`)
+  } catch (e: any) {
+    showSystemNotice(`备份失败: ${e?.message || e}`)
+  } finally {
+    backingUpActiveAccount.value = false
+  }
+}
 
 const stopLanPolling = () => {
   if (lanPollTimer !== null) {
@@ -65,7 +200,10 @@ const clearHibernateTimer = () => {
 }
 
 const handleWindowHidden = () => {
+  isWindowHidden.value = true
+  sniffEpoch++
   stopLanPolling()
+  stopChangeSniffing()
   clearHibernateTimer()
   hibernateTimer = window.setTimeout(() => {
     isBackgroundSuspended.value = true
@@ -77,11 +215,14 @@ const handleWindowHidden = () => {
 }
 
 const handleWindowShown = async () => {
+  isWindowHidden.value = false
   clearHibernateTimer()
   const wasSuspended = isBackgroundSuspended.value
   isBackgroundSuspended.value = false
   startLanPolling()
+  startChangeSniffing()
   await refreshLanStatus()
+  await sniffActiveAccountChanges()
   if (wasSuspended) {
     try {
       logs.value = await getLogs()
@@ -138,15 +279,7 @@ const refreshLanStatus = async () => {
 onMounted(async () => {
   if (!isDesktop) return
 
-  try {
-    appInfo.value = await getAppInfo()
-    logs.value = await getLogs()
-    addLog(`系统初始化完成: ${appInfo.value.name} v${appInfo.value.version}`)
-  } catch (e: any) {
-    addLog(`获取系统信息失败: ${e?.message || e}`, 'error')
-  }
-
-  // 订阅 Go 后端实时日志事件，避免运行日志只能看到前端本地动作
+  // 先注册 Wails 事件监听，确保 --autostart 静默启动时 OnDomReady 推送的 app:window-hidden 不会漏接
   unsubscribeLogs = subscribeToLogs((entry) => {
     if (!entry) return
     logs.value.push({ ...entry, id: entry.id || Date.now() + Math.random() })
@@ -155,25 +288,49 @@ onMounted(async () => {
     }
   })
 
-  // 检测到重复启动并由后端唤起当前窗口时，给出短暂提示
   unsubscribeSecondInstance = onWailsEvent('app:second-instance', () => {
     showSystemNotice('程序已在运行，已激活当前窗口')
   })
 
-  // 窗口最小化至系统托盘时暂停轮询并延时卸载重视图释放 WebView2 内存，恢复时自动重载
   unsubscribeWindowHidden = onWailsEvent('app:window-hidden', handleWindowHidden)
   unsubscribeWindowShown = onWailsEvent('app:window-shown', handleWindowShown)
+  unsubscribeBackupCompleted = onWailsEvent('app:backup-completed', (accountID?: string) => {
+    if (!accountID || activeChanges.value?.accountId === accountID) {
+      sniffEpoch++
+      activeChanges.value = null
+      dismissedFingerprint.value = ''
+    }
+  })
+
+  try {
+    appInfo.value = await getAppInfo()
+    appSettings.value = await getAppSettings()
+    logs.value = await getLogs()
+    addLog(`系统初始化完成: ${appInfo.value.name} v${appInfo.value.version}`)
+  } catch (e: any) {
+    addLog(`获取系统信息失败: ${e?.message || e}`, 'error')
+  }
+
+  if (unmounted || isWindowHidden.value) return
 
   await refreshLanStatus()
+  if (unmounted || isWindowHidden.value) return
   startLanPolling()
+  await sniffActiveAccountChanges()
+  if (unmounted || isWindowHidden.value) return
+  startChangeSniffing()
 })
 
 onUnmounted(() => {
+  unmounted = true
+  sniffEpoch++
   if (unsubscribeLogs) unsubscribeLogs()
   if (unsubscribeSecondInstance) unsubscribeSecondInstance()
   if (unsubscribeWindowHidden) unsubscribeWindowHidden()
   if (unsubscribeWindowShown) unsubscribeWindowShown()
+  if (unsubscribeBackupCompleted) unsubscribeBackupCompleted()
   stopLanPolling()
+  stopChangeSniffing()
   clearHibernateTimer()
   if (noticeTimer !== null) window.clearTimeout(noticeTimer)
 })
@@ -190,6 +347,16 @@ onUnmounted(() => {
       :lan-running="lanRunning"
       @change-tab="handleTabChange"
       @open-lan="handleTabChange('lan')"
+      @open-settings="openSettingsModal('general')"
+    />
+
+    <PathSettingsModal
+      :visible="showSettingsModal"
+      :auto-load-paths="true"
+      :initial-tab="settingsInitialTab"
+      :app-settings="appSettings"
+      @close="showSettingsModal = false"
+      @saved="handleSettingsSaved"
     />
 
     <transition name="fade">
@@ -203,6 +370,8 @@ onUnmounted(() => {
         <LocalBackupView
           v-if="activeTab === 'local'"
           key="local"
+          :saved-paths="savedPathsEvent"
+          @open-settings="openSettingsModal('paths')"
           @log-action="(msg) => addLog(msg, 'info')"
         />
         <LanSharingView
@@ -212,6 +381,43 @@ onUnmounted(() => {
         />
       </transition>
     </main>
+
+    <transition name="fade">
+      <div
+        v-if="showBackupPrompt && activeChanges"
+        class="backup-sniff-banner"
+        role="status"
+        aria-live="polite"
+      >
+        <div class="sniff-text">
+          <div class="sniff-title">
+            <template v-if="activeChanges.hasBackup">
+              当前登录账号 {{ activeChanges.username }} 有 {{ activeChanges.changedCount }} 个配置文件已变更
+            </template>
+            <template v-else>
+              当前登录账号 {{ activeChanges.username }} 尚未备份（共 {{ activeChanges.changedCount }} 个配置文件）
+            </template>
+          </div>
+          <div v-if="changeFilesPreview" class="sniff-detail">{{ changeFilesPreview }}</div>
+        </div>
+        <div class="sniff-actions">
+          <button
+            class="sniff-btn primary"
+            :disabled="backingUpActiveAccount"
+            @click="handleQuickBackupActiveAccount"
+          >
+            {{ backingUpActiveAccount ? '备份中...' : '立即备份' }}
+          </button>
+          <button
+            class="sniff-btn"
+            :disabled="backingUpActiveAccount"
+            @click="dismissBackupPrompt"
+          >
+            暂不
+          </button>
+        </div>
+      </div>
+    </transition>
 
     <LogDrawer :logs="logs" @clear="handleClearLogs" />
   </div>
@@ -242,6 +448,80 @@ onUnmounted(() => {
   font-size: 13px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
   pointer-events: none;
+}
+
+.backup-sniff-banner {
+  position: fixed;
+  right: 20px;
+  bottom: 48px;
+  z-index: 1150;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: 460px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background-color: var(--bg-surface-alt);
+  border: 1px solid var(--tone-info-stroke);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+}
+
+.sniff-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sniff-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-text);
+}
+
+.sniff-detail {
+  font-size: 12px;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sniff-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.sniff-btn {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 4px;
+  border: 1px solid var(--border-control);
+  background: var(--bg-control);
+  color: var(--color-text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.sniff-btn:hover:not(:disabled) {
+  background: var(--bg-control-hover);
+}
+
+.sniff-btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.sniff-btn.primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.sniff-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .main-content {

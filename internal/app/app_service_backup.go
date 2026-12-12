@@ -8,6 +8,83 @@ import (
 	"cs2backup/internal/logger"
 )
 
+func (s *AppService) emitEvent(name string, data ...interface{}) {
+	s.mu.RLock()
+	emitter := s.emitter
+	ctx := s.ctx
+	s.mu.RUnlock()
+	if emitter != nil {
+		emitter(ctx, name, data...)
+	}
+}
+
+// ActiveAccountChanges summarizes detected live config changes for the currently logged-in Steam account.
+type ActiveAccountChanges struct {
+	AccountID     string   `json:"accountId"`
+	Username      string   `json:"username"`
+	HasBackup     bool     `json:"hasBackup"`
+	HasChanges    bool     `json:"hasChanges"`
+	ChangedCount  int      `json:"changedCount"`
+	AddedCount    int      `json:"addedCount"`
+	ModifiedCount int      `json:"modifiedCount"`
+	DeletedCount  int      `json:"deletedCount"`
+	ChangedFiles  []string `json:"changedFiles"`
+	Fingerprint   string   `json:"fingerprint"`
+}
+
+// CheckActiveAccountChanges inspects the currently logged-in Steam account's live CS2 config files
+// against its latest backup and reports whether backupable files have changed.
+func (s *AppService) CheckActiveAccountChanges() (*ActiveAccountChanges, error) {
+	empty := &ActiveAccountChanges{
+		ChangedFiles: []string{},
+	}
+
+	s.mu.RLock()
+	steamSvc := s.steamService
+	backupSvc := s.backupService
+	s.mu.RUnlock()
+
+	if steamSvc == nil || backupSvc == nil {
+		return empty, nil
+	}
+
+	accountID := steamSvc.GetActiveAccountID()
+	if accountID == "" {
+		return empty, nil
+	}
+
+	summary, err := backupSvc.DetectAccountChanges(accountID)
+	if err != nil {
+		return nil, err
+	}
+	if summary == nil {
+		return empty, nil
+	}
+
+	username, _ := steamSvc.ResolveUserName(accountID)
+	if username == "" {
+		username = accountID
+	}
+
+	files := summary.ChangedFiles
+	if files == nil {
+		files = []string{}
+	}
+
+	return &ActiveAccountChanges{
+		AccountID:     accountID,
+		Username:      username,
+		HasBackup:     summary.HasBackup,
+		HasChanges:    summary.HasChanges,
+		ChangedCount:  summary.ChangedCount,
+		AddedCount:    summary.AddedCount,
+		ModifiedCount: summary.ModifiedCount,
+		DeletedCount:  summary.DeletedCount,
+		ChangedFiles:  files,
+		Fingerprint:   summary.Fingerprint,
+	}, nil
+}
+
 // BackupUser copies userdata/<accountID>/730 to backup repository.
 func (s *AppService) BackupUser(accountID string) error {
 	s.mu.RLock()
@@ -43,6 +120,7 @@ func (s *AppService) BackupUser(accountID string) error {
 			accountID, svc.GetRetentionLimit(), len(dropped), strings.Join(dropped, ", "),
 		))
 	}
+	s.emitEvent("app:backup-completed", accountID)
 	return nil
 }
 

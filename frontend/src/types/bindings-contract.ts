@@ -20,8 +20,10 @@
  * 重新生成绑定：`wails generate module`（需要 Wails v2 CLI）。
  */
 
-import type { backup, crosshair, lan, logger, steam, video, viewmodel } from '../../wailsjs/go/models'
+import type { app, backup, crosshair, lan, logger, settings, steam, video, viewmodel } from '../../wailsjs/go/models'
 import type {
+  ActiveAccountChanges,
+  AppSettings,
   LogEntry,
   LogChange,
   Crosshair,
@@ -53,6 +55,8 @@ function assertCovers<T extends true>(): T | void {
 }
 
 // 准星：19 个字段，最容易漏的是 2026-09 重构后新增的像素制字段。
+assertCovers<Covers<ActiveAccountChanges, app.ActiveAccountChanges>>()
+assertCovers<Covers<AppSettings, settings.AppSettings>>()
 assertCovers<Covers<LogEntry, logger.LogEntry>>()
 assertCovers<Covers<LogChange, logger.LogChange>>()
 assertCovers<Covers<Crosshair, crosshair.Crosshair>>()

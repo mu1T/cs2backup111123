@@ -10,6 +10,7 @@ import (
 
 	"cs2backup/internal/lan"
 	"cs2backup/internal/logger"
+	"cs2backup/internal/settings"
 	"cs2backup/internal/steam"
 	"cs2backup/internal/tray"
 
@@ -664,5 +665,141 @@ func TestApp_BackgroundResidencyLifecycle(t *testing.T) {
 
 	if len(events) < 2 || events[0] != windowHiddenEventName || events[1] != windowShownEventName {
 		t.Errorf("unexpected lifecycle events: %v", events)
+	}
+}
+
+func TestApp_CheckActiveAccountChanges(t *testing.T) {
+	restoreActive := steam.SetActiveSteamUserReaderForTesting(func() (uint32, error) {
+		return 123456789, nil
+	})
+	defer restoreActive()
+
+	tempDir := testutil.TempDir(t)
+	configDir := filepath.Join(tempDir, "config")
+	steamDir := filepath.Join(tempDir, "steam")
+	backupDir := filepath.Join(tempDir, "backups")
+
+	cfgDir := filepath.Join(steamDir, "userdata", "123456789", "730", "local", "cfg")
+	if err := os.MkdirAll(cfgDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	cfgFile := filepath.Join(cfgDir, "cs2_video.txt")
+	if err := os.WriteFile(cfgFile, []byte(`"video.cfg" { "setting.defaultres" "1920" }`), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	app := NewAppWithConfigDir(configDir)
+	if err := app.SetSteamPath(steamDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.SetBackupPath(backupDir); err != nil {
+		t.Fatal(err)
+	}
+
+	// Before first backup: reports unbacked-up files.
+	res1, err := app.CheckActiveAccountChanges()
+	if err != nil {
+		t.Fatalf("CheckActiveAccountChanges failed: %v", err)
+	}
+	if res1.AccountID != "123456789" || !res1.HasChanges || res1.HasBackup || res1.ChangedCount != 1 {
+		t.Fatalf("unexpected result before backup: %+v", res1)
+	}
+
+	// After BackupUser: clean state.
+	if err := app.BackupUser("123456789"); err != nil {
+		t.Fatalf("BackupUser failed: %v", err)
+	}
+	res2, err := app.CheckActiveAccountChanges()
+	if err != nil {
+		t.Fatalf("CheckActiveAccountChanges after backup failed: %v", err)
+	}
+	if res2.HasChanges || !res2.HasBackup || res2.ChangedCount != 0 {
+		t.Fatalf("expected clean state after backup, got %+v", res2)
+	}
+
+	// Modify live file: detects 1 modified file.
+	if err := os.WriteFile(cfgFile, []byte(`"video.cfg" { "setting.defaultres" "1280" }`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	res3, err := app.CheckActiveAccountChanges()
+	if err != nil {
+		t.Fatalf("CheckActiveAccountChanges after edit failed: %v", err)
+	}
+	if !res3.HasChanges || !res3.HasBackup || res3.ModifiedCount != 1 || res3.Fingerprint == "" {
+		t.Fatalf("expected 1 modified file after edit, got %+v", res3)
+	}
+}
+
+func TestApp_SettingsLifecycle(t *testing.T) {
+	restoreDetect := steam.SetSteamPathDetectorForTesting(func() (string, error) {
+		return "", steam.ErrSteamNotFound
+	})
+	defer restoreDetect()
+
+	tempDir := testutil.TempDir(t)
+	app := NewAppWithConfigDir(filepath.Join(tempDir, "config"))
+	app.bgTrimDelay = 0
+
+	regAutoStart := false
+	app.appService.SetSettingsAutoStartHooksForTesting(
+		func() (bool, error) { return regAutoStart, nil },
+		func(enabled bool) error {
+			regAutoStart = enabled
+			return nil
+		},
+	)
+
+	var activeTrays []*fakeTrayController
+	app.trayStarter = func(_ tray.Options) (tray.Controller, error) {
+		ft := &fakeTrayController{}
+		activeTrays = append(activeTrays, ft)
+		return ft, nil
+	}
+	app.windowHider = func(context.Context) {}
+
+	app.startup(context.Background())
+
+	// Default settings enable tray residency and change sniffing.
+	cfg := app.GetAppSettings()
+	if cfg.AutoStart || !cfg.MinimizeToTray || !cfg.SniffChanges {
+		t.Fatalf("unexpected default settings: %+v", cfg)
+	}
+	if len(activeTrays) != 1 {
+		t.Fatalf("expected 1 tray started on startup, got %d", len(activeTrays))
+	}
+
+	// Disabling MinimizeToTray stops the tray immediately and lets beforeClose exit directly.
+	next := settings.AppSettings{
+		AutoStart:      true,
+		MinimizeToTray: false,
+		SniffChanges:   false,
+	}
+	if err := app.SaveAppSettings(next); err != nil {
+		t.Fatalf("SaveAppSettings failed: %v", err)
+	}
+	if !regAutoStart {
+		t.Fatalf("expected OS autostart hook to be enabled")
+	}
+	if !activeTrays[0].stopped {
+		t.Fatalf("expected tray to stop when MinimizeToTray is turned off")
+	}
+	if prevent := app.beforeClose(context.Background()); prevent {
+		t.Fatalf("expected beforeClose to allow direct exit when MinimizeToTray is false")
+	}
+
+	// Re-enabling MinimizeToTray restarts the tray and restores close-to-tray behavior.
+	next.MinimizeToTray = true
+	if err := app.SaveAppSettings(next); err != nil {
+		t.Fatalf("SaveAppSettings (re-enable tray) failed: %v", err)
+	}
+	if len(activeTrays) != 2 {
+		t.Fatalf("expected tray to be restarted, got %d instances", len(activeTrays))
+	}
+	if prevent := app.beforeClose(context.Background()); !prevent {
+		t.Fatalf("expected beforeClose to hide to tray after re-enabling MinimizeToTray")
+	}
+
+	if !hasAutostartArg([]string{"--autostart"}) || hasAutostartArg([]string{"--other"}) {
+		t.Errorf("hasAutostartArg returned unexpected result")
 	}
 }

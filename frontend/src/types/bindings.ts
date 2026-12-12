@@ -7,6 +7,8 @@
  */
 import type {
   AppInfo,
+  AppSettings,
+  ActiveAccountChanges,
   LogEntry,
   UserCardInfo,
   SnapshotInfo,
@@ -35,6 +37,8 @@ import type {
 
 export interface AppBindings {
   GetAppInfo: () => Promise<AppInfo>
+  GetAppSettings: () => Promise<AppSettings>
+  SaveAppSettings: (settings: AppSettings) => Promise<void>
   GetLogs: () => Promise<LogEntry[]>
   ClearLogs: () => Promise<void>
   EmitLog: (level: string, message: string) => Promise<LogEntry>
@@ -54,6 +58,7 @@ export interface AppBindings {
   SetCS2Path: (path: string) => Promise<void>
   SelectCS2Directory: () => Promise<string>
   BackupUser: (accountID: string) => Promise<void>
+  CheckActiveAccountChanges: () => Promise<ActiveAccountChanges>
   RestoreUser: (targetAccountID: string, sourceAccountID: string) => Promise<void>
   RestoreUserSelective: (accountID: string, sourceAccountID: string, categories: string[]) => Promise<void>
   BackupGameCFG: (mode: string, selectedFiles: string[]) => Promise<number>

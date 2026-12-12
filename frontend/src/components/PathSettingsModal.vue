@@ -3,6 +3,9 @@ import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import SvgIcon from './SvgIcon.vue'
 import { useFocusTrap } from '../utils/a11y'
 import {
+  getSteamPath,
+  getBackupPath,
+  getCS2Path,
   setSteamPath,
   setBackupPath,
   selectSteamDirectory,
@@ -13,29 +16,69 @@ import {
   selectCS2Directory,
   getBackupRetention,
   setBackupRetention,
+  getAppSettings,
+  saveAppSettings,
 } from '../utils/wails'
+import type { AppSettings } from '../types'
 
-const props = defineProps<{
-  visible: boolean
-  steamPath: string
-  backupPath: string
-  /** 手动指定的 CS2 配置目录；空串表示自动探测。 */
-  cs2Path: string
-}>()
+const props = withDefaults(
+  defineProps<{
+    visible: boolean
+    steamPath?: string
+    backupPath?: string
+    /** 手动指定的 CS2 配置目录；空串表示自动探测。 */
+    cs2Path?: string
+    /** 为 true 时打开弹窗自动向后端拉取当前路径（用于全局顶栏入口）。 */
+    autoLoadPaths?: boolean
+    appSettings?: AppSettings
+    /** 打开时默认展示的子页面：常规设置或路径设置。 */
+    initialTab?: 'general' | 'paths'
+  }>(),
+  {
+    steamPath: '',
+    backupPath: '',
+    cs2Path: '',
+    autoLoadPaths: false,
+    initialTab: 'paths',
+  }
+)
 
 const emit = defineEmits<{
   (e: 'close'): void
-  (e: 'saved', payload: { steamPath: string; backupPath: string; cs2Path: string }): void
+  (
+    e: 'saved',
+    payload: {
+      steamPath: string
+      backupPath: string
+      cs2Path: string
+      appSettings: AppSettings
+      pathsChanged: boolean
+    }
+  ): void
 }>()
+
+const defaultAppSettings = (): AppSettings => ({
+  auto_start: false,
+  minimize_to_tray: true,
+  sniff_changes: true,
+})
 
 const steamInput = ref('')
 const backupInput = ref('')
 const cs2Input = ref('')
+const baselineSteamPath = ref('')
+const baselineBackupPath = ref('')
+const baselineCS2Path = ref('')
 const retentionInput = ref(10)
+const baselineRetention = ref(10)
+const appSettingsInput = ref<AppSettings>(defaultAppSettings())
+const baselineAppSettings = ref<AppSettings>(defaultAppSettings())
 const saving = ref(false)
 const detecting = ref(false)
 const errorText = ref('')
+const activeTab = ref<'general' | 'paths'>('paths')
 const dialogRef = ref<HTMLElement | null>(null)
+let openEpoch = 0
 
 useFocusTrap(
   computed(() => props.visible),
@@ -46,11 +89,24 @@ watch(
   () => props.visible,
   (val) => {
     if (val) {
+      openEpoch++
+      const epoch = openEpoch
+      activeTab.value = props.initialTab
       steamInput.value = props.steamPath || ''
       backupInput.value = props.backupPath || ''
       cs2Input.value = props.cs2Path || ''
+      baselineSteamPath.value = props.steamPath || ''
+      baselineBackupPath.value = props.backupPath || ''
+      baselineCS2Path.value = props.cs2Path || ''
+      const initialApp = props.appSettings ? { ...props.appSettings } : defaultAppSettings()
+      appSettingsInput.value = { ...initialApp }
+      baselineAppSettings.value = { ...initialApp }
       errorText.value = ''
-      void loadRetention()
+      if (props.autoLoadPaths) {
+        void loadCurrentPaths(epoch)
+      }
+      void loadRetention(epoch)
+      void loadAppSettings(epoch)
     }
   },
   { immediate: true }
@@ -128,39 +184,120 @@ onUnmounted(() => window.removeEventListener('keydown', handleGlobalKeydown))
  * 用函数声明而不是 const 箭头函数：上面那个 `watch(..., { immediate: true })`
  * 在 setup 期间就会调它，const 会踩 TDZ。
  */
-async function loadRetention() {
+async function loadCurrentPaths(epoch: number) {
+  try {
+    const [sp, bp, cp] = await Promise.all([
+      typeof getSteamPath === 'function' ? getSteamPath() : Promise.resolve(''),
+      typeof getBackupPath === 'function' ? getBackupPath() : Promise.resolve(''),
+      typeof getCS2Path === 'function' ? getCS2Path() : Promise.resolve(''),
+    ])
+    if (epoch !== openEpoch) return
+    steamInput.value = sp || ''
+    backupInput.value = bp || ''
+    cs2Input.value = cp || ''
+    baselineSteamPath.value = sp || ''
+    baselineBackupPath.value = bp || ''
+    baselineCS2Path.value = cp || ''
+  } catch {
+    // 路径加载失败时不打断弹窗展示
+  }
+}
+
+async function loadAppSettings(epoch: number) {
+  if (typeof getAppSettings !== 'function') return
+  try {
+    const loaded = await getAppSettings()
+    if (epoch !== openEpoch) return
+    if (loaded) {
+      const normalized: AppSettings = {
+        auto_start: !!loaded.auto_start,
+        minimize_to_tray: !!loaded.minimize_to_tray,
+        sniff_changes: !!loaded.sniff_changes,
+      }
+      appSettingsInput.value = { ...normalized }
+      baselineAppSettings.value = { ...normalized }
+    }
+  } catch {
+    // 读取应用设置失败时保留当前值
+  }
+}
+
+async function loadRetention(epoch: number) {
   try {
     const n = await getBackupRetention()
-    retentionInput.value = typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : 10
+    if (epoch !== openEpoch) return
+    const valid = typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : 10
+    retentionInput.value = valid
+    baselineRetention.value = valid
   } catch {
+    if (epoch !== openEpoch) return
     retentionInput.value = 10
+    baselineRetention.value = 10
   }
 }
 
 const handleSave = async () => {
   const sp = steamInput.value.trim()
   const bp = backupInput.value.trim()
-  if (!sp) {
-    errorText.value = '请填写 Steam 安装目录'
-    return
+  const cp = cs2Input.value.trim()
+  const nextRetention = Math.max(0, Math.floor(retentionInput.value) || 0)
+
+  const pathsChanged =
+    sp !== baselineSteamPath.value ||
+    bp !== baselineBackupPath.value ||
+    cp !== baselineCS2Path.value
+  const retentionChanged = nextRetention !== baselineRetention.value
+  const shouldValidatePaths = activeTab.value === 'paths' || pathsChanged || retentionChanged
+
+  if (shouldValidatePaths) {
+    if (!sp) {
+      activeTab.value = 'paths'
+      errorText.value = '请填写 Steam 安装目录'
+      return
+    }
+    if (!bp) {
+      activeTab.value = 'paths'
+      errorText.value = '请填写备份仓库目录'
+      return
+    }
   }
-  if (!bp) {
-    errorText.value = '请填写备份仓库目录'
-    return
-  }
+
   saving.value = true
   errorText.value = ''
   try {
-    if (sp !== props.steamPath) await setSteamPath(sp)
-    if (bp !== props.backupPath) await setBackupPath(bp)
-    // CS2 目录允许留空：留空 = 自动探测
-    const cp = cs2Input.value.trim()
-    if (cp !== props.cs2Path) await setCS2Path(cp)
-    await setBackupRetention(Math.max(0, Math.floor(retentionInput.value) || 0))
-    emit('saved', { steamPath: sp, backupPath: bp, cs2Path: cp })
+    if (pathsChanged) {
+      if (sp !== baselineSteamPath.value) await setSteamPath(sp)
+      if (bp !== baselineBackupPath.value) await setBackupPath(bp)
+      // CS2 目录允许留空：留空 = 自动探测
+      if (cp !== baselineCS2Path.value) await setCS2Path(cp)
+    }
+    if (retentionChanged || activeTab.value === 'paths') {
+      await setBackupRetention(nextRetention)
+    }
+
+    const nextApp: AppSettings = {
+      auto_start: !!appSettingsInput.value.auto_start,
+      minimize_to_tray: !!appSettingsInput.value.minimize_to_tray,
+      sniff_changes: !!appSettingsInput.value.sniff_changes,
+    }
+    const appChanged =
+      nextApp.auto_start !== baselineAppSettings.value.auto_start ||
+      nextApp.minimize_to_tray !== baselineAppSettings.value.minimize_to_tray ||
+      nextApp.sniff_changes !== baselineAppSettings.value.sniff_changes
+    if (appChanged && typeof saveAppSettings === 'function') {
+      await saveAppSettings(nextApp)
+    }
+
+    emit('saved', {
+      steamPath: sp,
+      backupPath: bp,
+      cs2Path: cp,
+      appSettings: nextApp,
+      pathsChanged,
+    })
     emit('close')
   } catch (err: any) {
-    errorText.value = `保存路径失败: ${err?.message || err}`
+    errorText.value = `保存设置失败: ${err?.message || err}`
   } finally {
     saving.value = false
   }
@@ -173,15 +310,45 @@ const handleSave = async () => {
       <div ref="dialogRef" class="path-dialog" role="dialog" aria-modal="true" aria-labelledby="path-dialog-title" tabindex="-1">
         <header class="dialog-header">
           <div class="header-text">
-            <h3 id="path-dialog-title" class="dialog-title">路径设置</h3>
-            <p class="dialog-subtitle">配置 Steam 客户端安装目录与备份数据存放位置</p>
+            <h3 id="path-dialog-title" class="dialog-title">设置</h3>
+            <p class="dialog-subtitle">
+              {{ activeTab === 'general' ? '配置开机自启动、托盘最小化与配置变更嗅探' : '配置 Steam、CS2 与备份仓库目录及历史保留上限' }}
+            </p>
           </div>
           <button class="btn-close" title="关闭" @click="emit('close')">
             <SvgIcon name="close" :size="14" />
           </button>
         </header>
 
+        <nav class="settings-tabs" role="tablist" aria-label="设置分类">
+          <button
+            type="button"
+            role="tab"
+            class="settings-tab"
+            :class="{ active: activeTab === 'general' }"
+            :aria-selected="activeTab === 'general'"
+            data-testid="tab-general"
+            @click="activeTab = 'general'"
+          >
+            <SvgIcon name="sliders" :size="14" />
+            <span>常规设置</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="settings-tab"
+            :class="{ active: activeTab === 'paths' }"
+            :aria-selected="activeTab === 'paths'"
+            data-testid="tab-paths"
+            @click="activeTab = 'paths'"
+          >
+            <SvgIcon name="folder" :size="14" />
+            <span>路径设置</span>
+          </button>
+        </nav>
+
         <div class="dialog-body">
+          <template v-if="activeTab === 'paths'">
           <div class="setting-row">
             <div class="setting-label">
               <span class="label-text">Steam 安装目录</span>
@@ -279,6 +446,49 @@ const handleSave = async () => {
             </div>
           </div>
 
+          </template>
+
+          <div v-else class="toggle-group">
+            <label class="toggle-row">
+              <div class="toggle-info">
+                <span class="toggle-title">开机自启动</span>
+                <span class="label-hint">登录 Windows 时自动启动程序（配合托盘最小化时静默驻留托盘）</span>
+              </div>
+              <input
+                v-model="appSettingsInput.auto_start"
+                type="checkbox"
+                class="win-switch"
+                data-testid="toggle-auto-start"
+              />
+            </label>
+
+            <label class="toggle-row">
+              <div class="toggle-info">
+                <span class="toggle-title">托盘最小化</span>
+                <span class="label-hint">关闭主窗口时最小化至系统托盘并启用低内存后台模式；关闭后将直接退出</span>
+              </div>
+              <input
+                v-model="appSettingsInput.minimize_to_tray"
+                type="checkbox"
+                class="win-switch"
+                data-testid="toggle-minimize-to-tray"
+              />
+            </label>
+
+            <label class="toggle-row">
+              <div class="toggle-info">
+                <span class="toggle-title">嗅探更改</span>
+                <span class="label-hint">仅在打开主程序时检测当前登录 Steam 账号的配置变更并静默提示备份</span>
+              </div>
+              <input
+                v-model="appSettingsInput.sniff_changes"
+                type="checkbox"
+                class="win-switch"
+                data-testid="toggle-sniff-changes"
+              />
+            </label>
+          </div>
+
           <div v-if="errorText" class="error-banner">
             <SvgIcon name="alert-triangle" :size="14" />
             <span>{{ errorText }}</span>
@@ -287,7 +497,7 @@ const handleSave = async () => {
 
         <footer class="dialog-footer">
           <button class="btn btn-secondary" title="放弃本次修改，不会写入任何配置" @click="emit('close')">取消</button>
-          <button class="btn btn-primary" :disabled="saving" title="校验并保存三条路径" @click="handleSave">
+          <button class="btn btn-primary" :disabled="saving" title="校验并保存所有设置" data-testid="save-settings" @click="handleSave">
             <span v-if="saving" class="spinner-small"></span>
             <span>{{ saving ? '正在保存...' : '保存' }}</span>
           </button>
@@ -312,13 +522,15 @@ const handleSave = async () => {
 
 .path-dialog {
   width: 100%;
-  max-width: 560px;
+  max-width: 580px;
+  max-height: calc(100vh - 48px);
   background-color: #2c2c2c;
   border: 1px solid rgba(255, 255, 255, 0.09);
   border-radius: var(--radius-card);
   box-shadow: var(--shadow-dialog);
   display: flex;
   flex-direction: column;
+  overflow: hidden;
   animation: dialogIn var(--duration-normal) var(--ease-standard);
 }
 
@@ -376,8 +588,9 @@ const handleSave = async () => {
 .dialog-body {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
   padding: 4px 24px 20px;
+  overflow-y: auto;
 }
 
 .setting-row {
@@ -455,6 +668,119 @@ const handleSave = async () => {
   gap: 8px;
   padding: 16px 24px;
   border-top: 1px solid var(--border-color);
+  flex-shrink: 0;
+}
+
+.settings-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 24px 12px;
+  border-bottom: 1px solid var(--border-color);
+  margin-bottom: 12px;
+  flex-shrink: 0;
+}
+
+.settings-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-control);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.settings-tab:hover {
+  background: var(--bg-control);
+  color: var(--color-text);
+}
+
+.settings-tab.active {
+  background: var(--accent-subtle);
+  border-color: var(--tone-accent-mid);
+  color: var(--color-text);
+}
+
+.toggle-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  cursor: pointer;
+}
+
+.toggle-row:hover {
+  background: var(--bg-card-hover);
+}
+
+.toggle-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.toggle-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-text);
+}
+
+.win-switch {
+  position: relative;
+  flex-shrink: 0;
+  width: 40px;
+  height: 20px;
+  appearance: none;
+  border-radius: 999px;
+  border: 1px solid var(--stroke-3);
+  background: var(--bg-control);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+
+.win-switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--color-text-secondary);
+  transition: transform var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
+}
+
+.win-switch:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.win-switch:checked::after {
+  transform: translateX(20px);
+  background: var(--accent-text);
 }
 
 </style>

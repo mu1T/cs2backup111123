@@ -1,11 +1,11 @@
-import type { AppInfo, LogEntry, LogLevel, UserCardInfo, SnapshotInfo, RestoreResult, FileDiffItem, DiffResult, VideoConfigData, VideoPreset, LANServerStatus, LANPackageInfo, DiscoveredDevice, RemoteBackupItem, DownloadedBackupResult, GameCFGFile, DisplayMode, Crosshair, CrosshairState, CrosshairSaveResult, CrosshairPreset, CrosshairConvar, CrosshairCommandPreview, ViewmodelConfig, ViewmodelLoadResult, ViewmodelWriteReport, ViewmodelPreset } from '../types'
+import type { AppInfo, AppSettings, ActiveAccountChanges, LogEntry, LogLevel, UserCardInfo, SnapshotInfo, RestoreResult, FileDiffItem, DiffResult, VideoConfigData, VideoPreset, LANServerStatus, LANPackageInfo, DiscoveredDevice, RemoteBackupItem, DownloadedBackupResult, GameCFGFile, DisplayMode, Crosshair, CrosshairState, CrosshairSaveResult, CrosshairPreset, CrosshairConvar, CrosshairCommandPreview, ViewmodelConfig, ViewmodelLoadResult, ViewmodelWriteReport, ViewmodelPreset } from '../types'
 import { mockUsers, createMockGameCFGFiles, createMockUserCFGFiles, createMockSnapshots } from '../mocks/data'
 // 生成的绑定层：每个函数就是 App.X 的薄封装。
 // 用它而不是直接写 App.X，是为了让调用签名由 Go 侧决定——
 // 后端改了参数或方法名，这里会编译失败，而不是运行时静默返回 undefined。
 import * as App from '../../wailsjs/go/main/App'
 import { WindowFullscreen, WindowUnfullscreen } from '../../wailsjs/runtime/runtime'
-import type { crosshair as WireCrosshair, viewmodel as WireViewmodel } from '../../wailsjs/go/models'
+import type { crosshair as WireCrosshair, settings as WireSettings, viewmodel as WireViewmodel } from '../../wailsjs/go/models'
 
 /**
  * 生成绑定与前端类型之间有两处固有摩擦，都在这一层一次性断言掉：
@@ -362,6 +362,53 @@ export const backupUser = async (accountID: string): Promise<void> => {
     backed.push(accountID)
     localStorage.setItem('cs2_mock_backed_up_users', JSON.stringify(backed))
   }
+}
+
+export const checkActiveAccountChanges = async (): Promise<ActiveAccountChanges> => {
+  if (window.go?.main?.App?.CheckActiveAccountChanges) {
+    return await App.CheckActiveAccountChanges()
+  }
+  return {
+    accountId: '',
+    username: '',
+    hasBackup: false,
+    hasChanges: false,
+    changedCount: 0,
+    addedCount: 0,
+    modifiedCount: 0,
+    deletedCount: 0,
+    changedFiles: [],
+    fingerprint: '',
+  }
+}
+
+const MOCK_APP_SETTINGS_KEY = 'cs2_mock_app_settings'
+const defaultAppSettings = (): AppSettings => ({
+  auto_start: false,
+  minimize_to_tray: true,
+  sniff_changes: true,
+})
+
+export const getAppSettings = async (): Promise<AppSettings> => {
+  if (window.go?.main?.App?.GetAppSettings) {
+    return await App.GetAppSettings()
+  }
+  try {
+    const raw = localStorage.getItem(MOCK_APP_SETTINGS_KEY)
+    if (raw) {
+      return { ...defaultAppSettings(), ...JSON.parse(raw) }
+    }
+  } catch {
+    // ignore corrupted preview storage
+  }
+  return defaultAppSettings()
+}
+
+export const saveAppSettings = async (cfg: AppSettings): Promise<void> => {
+  if (window.go?.main?.App?.SaveAppSettings) {
+    return await App.SaveAppSettings(wire<WireSettings.AppSettings>(cfg))
+  }
+  localStorage.setItem(MOCK_APP_SETTINGS_KEY, JSON.stringify(cfg))
 }
 
 /**

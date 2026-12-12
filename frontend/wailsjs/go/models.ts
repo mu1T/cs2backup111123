@@ -1,5 +1,35 @@
 export namespace app {
 	
+	export class ActiveAccountChanges {
+	    accountId: string;
+	    username: string;
+	    hasBackup: boolean;
+	    hasChanges: boolean;
+	    changedCount: number;
+	    addedCount: number;
+	    modifiedCount: number;
+	    deletedCount: number;
+	    changedFiles: string[];
+	    fingerprint: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ActiveAccountChanges(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.accountId = source["accountId"];
+	        this.username = source["username"];
+	        this.hasBackup = source["hasBackup"];
+	        this.hasChanges = source["hasChanges"];
+	        this.changedCount = source["changedCount"];
+	        this.addedCount = source["addedCount"];
+	        this.modifiedCount = source["modifiedCount"];
+	        this.deletedCount = source["deletedCount"];
+	        this.changedFiles = source["changedFiles"];
+	        this.fingerprint = source["fingerprint"];
+	    }
+	}
 	export class AppInfo {
 	    name: string;
 	    version: string;
@@ -754,6 +784,27 @@ export namespace logger {
 		    }
 		    return a;
 		}
+	}
+
+}
+
+export namespace settings {
+	
+	export class AppSettings {
+	    auto_start: boolean;
+	    minimize_to_tray: boolean;
+	    sniff_changes: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new AppSettings(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.auto_start = source["auto_start"];
+	        this.minimize_to_tray = source["minimize_to_tray"];
+	        this.sniff_changes = source["sniff_changes"];
+	    }
 	}
 
 }
