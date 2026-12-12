@@ -1,6 +1,7 @@
 import { ref } from 'vue'
 import { describeCrosshair } from '../utils/crosshairGeometry'
 import { getCrosshairState } from '../utils/wails'
+import { shouldMirrorBackendLog } from '../utils/logMirror'
 import type { Crosshair, CrosshairSaveResult } from '../types'
 
 export interface UseCrosshairOptions {
@@ -71,7 +72,9 @@ export function useCrosshair(opts: UseCrosshairOptions) {
     if (commented) parts.push(`注释旧键 ${commented} 项`)
 
     opts.showMessage(`准星设置已生效：${parts.join('，')}。重启 CS2 后加载。`)
-    opts.logAction('准星设置已写入 autoexec.cfg')
+    if (shouldMirrorBackendLog()) {
+      opts.logAction('准星设置已写入 autoexec.cfg')
+    }
   }
 
   return { modalVisible, summary, shareCode, toggle, currentCrosshair, load, open, close, handleSaved }

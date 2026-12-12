@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"cs2backup/internal/logger"
 )
 
 // UserCardInfo encapsulates complete user information required for frontend cards.
@@ -335,6 +337,12 @@ func (s *Service) GetLaunchOptions(accountID string) (string, error) {
 
 // SetLaunchOptions updates the CS2 LaunchOptions for the specified account ID.
 func (s *Service) SetLaunchOptions(accountID, options string) error {
+	_, err := s.SetLaunchOptionsWithReport(accountID, options)
+	return err
+}
+
+// SetLaunchOptionsWithReport updates LaunchOptions and returns structured flag-level changes.
+func (s *Service) SetLaunchOptionsWithReport(accountID, options string) ([]logger.LogChange, error) {
 	path := s.GetSteamPath()
 	if path == "" {
 		detected, err := s.DetectSteamPath()
@@ -343,14 +351,20 @@ func (s *Service) SetLaunchOptions(accountID, options string) error {
 		}
 	}
 	if path == "" {
-		return ErrSteamNotFound
+		return nil, ErrSteamNotFound
 	}
 	mgr := NewLaunchOptionsManager(path)
-	return mgr.SetLaunchOptions(accountID, options)
+	return mgr.SetLaunchOptionsWithReport(accountID, options)
 }
 
 // SwitchSteamAccount switches the active Steam account to the specified accountName.
 func (s *Service) SwitchSteamAccount(accountName string) error {
+	_, err := s.SwitchSteamAccountWithReport(accountName)
+	return err
+}
+
+// SwitchSteamAccountWithReport switches the active Steam account and returns registry/VDF changes.
+func (s *Service) SwitchSteamAccountWithReport(accountName string) ([]logger.LogChange, error) {
 	path := s.GetSteamPath()
 	if path == "" {
 		detected, err := s.DetectSteamPath()
@@ -359,9 +373,9 @@ func (s *Service) SwitchSteamAccount(accountName string) error {
 		}
 	}
 	if path == "" {
-		return ErrSteamNotFound
+		return nil, ErrSteamNotFound
 	}
-	return SwitchSteamAccount(path, accountName)
+	return SwitchSteamAccountWithReport(path, accountName)
 }
 
 // usernameRefreshWindow 是「多久再去社区接口核对一次昵称」。

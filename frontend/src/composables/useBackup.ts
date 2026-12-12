@@ -1,4 +1,5 @@
 import { ref } from 'vue'
+import { shouldMirrorBackendLog } from '../utils/logMirror'
 import {
   previewBackupPrune,
   applyBackupPrune,
@@ -124,12 +125,16 @@ export function useBackup(opts: UseBackupOptions) {
 
     opts.setBusy(true)
     try {
-      opts.logAction(`正在流式备份用户 [${accountID}] 的 CS2 Userdata 配置...`)
+      if (shouldMirrorBackendLog()) {
+        opts.logAction(`正在流式备份用户 [${accountID}] 的 CS2 Userdata 配置...`)
+      }
       await backupUser(accountID)
       await loadBackedUpAccounts()
       await opts.reloadSnapshots(accountID)
       opts.showMessage(`用户 [${accountID}] 备份成功！`)
-      opts.logAction(`用户 [${accountID}] CS2 Userdata 备份成功`)
+      if (shouldMirrorBackendLog()) {
+        opts.logAction(`用户 [${accountID}] CS2 Userdata 备份成功`)
+      }
     } catch (err) {
       opts.showMessage(`备份用户失败: ${(err as Error)?.message || err}`, true)
     } finally {
@@ -163,46 +168,47 @@ export function useBackup(opts: UseBackupOptions) {
     const scopeLabel = selective ? formatCategoryLabels(categories) : ''
 
     opts.setBusy(true)
+    const mirror = shouldMirrorBackendLog()
     try {
       if (payload.type === 'snapshot') {
         if (selective) {
-          opts.logAction(`正在将快照 [${payload.sourceId}] 选择性还原至账号 [${accountID}] (范围: ${scopeLabel})...`)
+          if (mirror) opts.logAction(`正在将快照 [${payload.sourceId}] 选择性还原至账号 [${accountID}] (范围: ${scopeLabel})...`)
           await restoreVersionSelective(accountID, payload.sourceId, categories)
           await opts.reloadSnapshots(accountID)
           opts.showMessage(`快照 [${payload.sourceId}] 已选择性还原至账号 [${accountID}]（${scopeLabel}）！`)
-          opts.logAction(`账号 [${accountID}] 快照 [${payload.sourceId}] 选择性还原成功 (范围: ${scopeLabel})`)
+          if (mirror) opts.logAction(`账号 [${accountID}] 快照 [${payload.sourceId}] 选择性还原成功 (范围: ${scopeLabel})`)
         } else {
-          opts.logAction(`正在将快照 [${payload.sourceId}] 还原至账号 [${accountID}]...`)
+          if (mirror) opts.logAction(`正在将快照 [${payload.sourceId}] 还原至账号 [${accountID}]...`)
           await restoreSnapshot(accountID, payload.sourceId)
           opts.showMessage(`快照 [${payload.sourceId}] 已成功还原至账号 [${accountID}]！`)
-          opts.logAction(`账号 [${accountID}] 快照 [${payload.sourceId}] 还原成功`)
+          if (mirror) opts.logAction(`账号 [${accountID}] 快照 [${payload.sourceId}] 还原成功`)
         }
       } else if (payload.type === 'other') {
         if (selective) {
-          opts.logAction(`正在将账号 [${payload.sourceId}] 的配置选择性还原至账号 [${accountID}] (范围: ${scopeLabel})...`)
+          if (mirror) opts.logAction(`正在将账号 [${payload.sourceId}] 的配置选择性还原至账号 [${accountID}] (范围: ${scopeLabel})...`)
           await restoreUserSelective(accountID, payload.sourceId, categories)
           await opts.reloadSnapshots(accountID)
           opts.showMessage(`已将账号 [${payload.sourceId}] 的配置选择性还原至账号 [${accountID}]（${scopeLabel}）！`)
-          opts.logAction(`账号 [${accountID}] 跨账号选择性还原成功 (源: ${payload.sourceId}, 范围: ${scopeLabel})`)
+          if (mirror) opts.logAction(`账号 [${accountID}] 跨账号选择性还原成功 (源: ${payload.sourceId}, 范围: ${scopeLabel})`)
         } else {
-          opts.logAction(`正在将账号 [${payload.sourceId}] 的配置克隆还原至账号 [${accountID}]...`)
+          if (mirror) opts.logAction(`正在将账号 [${payload.sourceId}] 的配置克隆还原至账号 [${accountID}]...`)
           // 签名顺序：RestoreUser(目标账号, 来源账号)——目标是被覆盖的一方
           await restoreUser(accountID, payload.sourceId)
           opts.showMessage(`已成功将账号 [${payload.sourceId}] 的配置克隆还原至账号 [${accountID}]！`)
-          opts.logAction(`账号 [${accountID}] 跨账号克隆还原成功 (源: ${payload.sourceId})`)
+          if (mirror) opts.logAction(`账号 [${accountID}] 跨账号克隆还原成功 (源: ${payload.sourceId})`)
         }
       } else {
         if (selective) {
-          opts.logAction(`正在将账号 [${accountID}] 本地备份选择性还原 (范围: ${scopeLabel})...`)
+          if (mirror) opts.logAction(`正在将账号 [${accountID}] 本地备份选择性还原 (范围: ${scopeLabel})...`)
           await restoreUserSelective(accountID, accountID, categories)
           await opts.reloadSnapshots(accountID)
           opts.showMessage(`账号 [${accountID}] 已选择性还原（${scopeLabel}），原配置已留底。`)
-          opts.logAction(`用户 [${accountID}] 选择性还原成功 (范围: ${scopeLabel})`)
+          if (mirror) opts.logAction(`用户 [${accountID}] 选择性还原成功 (范围: ${scopeLabel})`)
         } else {
-          opts.logAction(`正在将账号 [${accountID}] 本地备份还原...`)
+          if (mirror) opts.logAction(`正在将账号 [${accountID}] 本地备份还原...`)
           await restoreUser(accountID, accountID)
           opts.showMessage(`账号 [${accountID}] 配置已还原，原配置已备份至 restore_originals。`)
-          opts.logAction(`用户 [${accountID}] 配置恢复成功`)
+          if (mirror) opts.logAction(`用户 [${accountID}] 配置恢复成功`)
         }
       }
 
@@ -249,7 +255,9 @@ export function useBackup(opts: UseBackupOptions) {
           const dropped = await applyBackupPrune(accountID)
           await loadBackedUpAccounts()
           opts.showMessage(`已清理 ${dropped.length} 个旧版本`)
-          opts.logAction(`账号 [${accountID}] 历史版本已收敛，清理: ${dropped.join(', ') || '(无)'}`)
+          if (shouldMirrorBackendLog()) {
+            opts.logAction(`账号 [${accountID}] 历史版本已收敛，清理: ${dropped.join(', ') || '(无)'}`)
+          }
         } catch (err) {
           opts.showMessage(`清理历史版本失败: ${(err as Error)?.message || err}`, true)
         } finally {
@@ -273,10 +281,14 @@ export function useBackup(opts: UseBackupOptions) {
       onConfirm: async () => {
         opts.setBusy(true)
         try {
-          opts.logAction(`正在撤销账号 [${accountID}] 的还原操作...`)
+          if (shouldMirrorBackendLog()) {
+            opts.logAction(`正在撤销账号 [${accountID}] 的还原操作...`)
+          }
           await rollbackUserRestore(accountID)
           opts.showMessage(`账号 [${accountID}] 已成功回退至还原前的原始配置！`)
-          opts.logAction(`账号 [${accountID}] 撤销还原成功`)
+          if (shouldMirrorBackendLog()) {
+            opts.logAction(`账号 [${accountID}] 撤销还原成功`)
+          }
           await checkRollbackStatus(accountID)
           await opts.reloadAccountDetail(accountID)
         } catch (err) {

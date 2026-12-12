@@ -20,6 +20,7 @@ import NumericField from './NumericField.vue'
 import CrosshairScenePreview from './CrosshairScenePreview.vue'
 import { fieldsOfGroup } from '../utils/crosshairFields'
 import { useFocusTrap } from '../utils/a11y'
+import { shouldMirrorBackendLog } from '../utils/logMirror'
 import {
   getCrosshairState,
   saveCrosshair,
@@ -386,7 +387,9 @@ async function handleExport() {
   try {
     const path = await exportCrosshairCFG(model.value)
     showToast(`已导出 crosshair.cfg：${path}`)
-    emit('log-action', `导出准星配置到 ${path}`)
+    if (shouldMirrorBackendLog()) {
+      emit('log-action', `导出准星配置到 ${path}`)
+    }
   } catch (e) {
     showToast(e instanceof Error ? e.message : '导出失败', 'error')
   } finally {
@@ -400,7 +403,9 @@ async function handleSave() {
     const res = await saveCrosshair(model.value)
     shareCode.value = res.share_code
     showToast('准星已写入 autoexec.cfg')
-    emit('log-action', `准星已写入 autoexec.cfg（${res.share_code}）`)
+    if (shouldMirrorBackendLog()) {
+      emit('log-action', `准星已写入 autoexec.cfg（${res.share_code}）`)
+    }
     // 交给视图层弹软件内的侧边提示，与其它操作的反馈保持一致。
     emit('saved', res)
     await loadState()

@@ -30,12 +30,17 @@ func (s *AppService) CreateSnapshot(accountID, note string) (*backup.SnapshotInf
 	}
 
 	s.LogInfo(fmt.Sprintf("正在为账号 [%s] 创建配置快照 (备注: %s)...", accountID, note))
-	snap, err := svc.CreateSnapshot(accountID, note)
+	snap, changes, err := svc.CreateSnapshotWithChanges(accountID, note)
 	if err != nil {
 		s.LogError(fmt.Sprintf("创建快照失败 [AccountID %s]: %v", accountID, err))
 		return nil, err
 	}
-	s.LogSuccess(fmt.Sprintf("成功创建配置快照 [AccountID %s, ID %s, 文件数 %d]", accountID, snap.ID, snap.TotalFiles))
+	s.LogSuccessDetail(
+		"backup",
+		fmt.Sprintf("%s/%s", accountID, snap.ID),
+		fmt.Sprintf("成功创建配置快照 [AccountID %s, ID %s, 文件数 %d, 变动 %d 项]", accountID, snap.ID, snap.TotalFiles, len(changes)),
+		changes,
+	)
 	return snap, nil
 }
 
@@ -49,11 +54,17 @@ func (s *AppService) RestoreSnapshot(accountID, snapshotID string) error {
 	}
 
 	s.LogInfo(fmt.Sprintf("正在恢复账号 [%s] 的快照版本 [%s] (已自动生成原配置回滚存档)...", accountID, snapshotID))
-	if err := svc.RestoreSnapshot(accountID, snapshotID); err != nil {
+	res, err := svc.RestoreSnapshotWithReport(accountID, snapshotID)
+	if err != nil {
 		s.LogError(fmt.Sprintf("还原快照失败 [AccountID %s, ID %s]: %v", accountID, snapshotID, err))
 		return err
 	}
-	s.LogSuccess(fmt.Sprintf("成功恢复账号 [%s] 的快照版本 [%s]", accountID, snapshotID))
+	s.LogSuccessDetail(
+		"restore",
+		fmt.Sprintf("%s/%s", accountID, snapshotID),
+		fmt.Sprintf("成功恢复账号 [%s] 的快照版本 [%s]（变更明细 %d 项）", accountID, snapshotID, len(res.Changes)),
+		res.Changes,
+	)
 	return nil
 }
 

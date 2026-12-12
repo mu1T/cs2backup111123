@@ -1,5 +1,6 @@
 import { ref } from 'vue'
 import type { UserCardInfo } from '../types'
+import { shouldMirrorBackendLog } from '../utils/logMirror'
 
 export interface UseModalsOptions {
   showMessage: (msg: string, isError?: boolean) => void
@@ -100,7 +101,9 @@ export function useModals(opts: UseModalsOptions) {
 
   function handleTextEditorSaved(filename: string) {
     opts.showMessage(`配置文件 [${filename}] 保存成功！`)
-    opts.logAction(`已在内置编辑器中修改并保存配置文件: ${filename}`)
+    if (shouldMirrorBackendLog()) {
+      opts.logAction(`已在内置编辑器中修改并保存配置文件: ${filename}`)
+    }
   }
 
   return {

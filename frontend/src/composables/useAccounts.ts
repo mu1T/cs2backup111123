@@ -1,5 +1,6 @@
 import { computed, ref, type Ref } from 'vue'
 import { getUsers, saveUserNote } from '../utils/wails'
+import { shouldMirrorBackendLog } from '../utils/logMirror'
 import type { UserCardInfo } from '../types'
 
 export type AccountFilterMode = 'all' | 'remembered' | 'backed_up'
@@ -149,7 +150,9 @@ export function useAccounts(opts: UseAccountsOptions) {
       // 就地改，不整表重载：重载会让正在编辑的那张卡闪一下。
       u.notes = note
       editingAccountId.value = null
-      opts.logAction(`已更新账号 ${u.account_id} 备注为: ${note || '(空)'}`)
+      if (shouldMirrorBackendLog()) {
+        opts.logAction(`已更新账号 ${u.account_id} 备注为: ${note || '(空)'}`)
+      }
     } catch (err) {
       opts.showMessage(`保存备注失败: ${(err as Error)?.message || err}`, true)
     }

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"cs2backup/internal/atomicfile"
+	"cs2backup/internal/logger"
 )
 
 // resolveConfigFilePath validates accountID and relPath against path traversal attacks
@@ -111,19 +112,32 @@ func (s *Service) ReadConfigFile(accountID, relPath string) (string, error) {
 // SaveConfigFileText safely writes content with 0644 permissions to either
 // userdata/<accountID>/730/local/cfg/<relPath> or game/csgo/cfg/<relPath> (when accountID == "game_cfg").
 func (s *Service) SaveConfigFileText(accountID, relPath, content string) error {
+	_, err := s.SaveConfigFileTextWithReport(accountID, relPath, content)
+	return err
+}
+
+// SaveConfigFileTextWithReport saves config text and returns exact command/key-value/line changes.
+func (s *Service) SaveConfigFileTextWithReport(accountID, relPath, content string) ([]logger.LogChange, error) {
 	targetPath, err := s.resolveConfigFilePath(accountID, relPath)
 	if err != nil {
-		return err
+		return nil, err
+	}
+
+	var oldBytes []byte
+	if skip, exists, statErr := checkDiffGuardrail(targetPath); statErr == nil && exists && skip == "" {
+		if data, readErr := os.ReadFile(targetPath); readErr == nil {
+			oldBytes = data
+		}
 	}
 
 	// 建目录、解只读、临时文件 + rename 都在 atomicfile 里。
 	// cfg 是游戏加载时才读的内容，写一半崩掉会让游戏读到半截配置，
 	// 所以优先原子写；目标被占用时它会自动退回原地覆盖。
 	if _, err := atomicfile.Write(targetPath, []byte(content), atomicfile.Options{}); err != nil {
-		return fmt.Errorf("failed to write config file %s: %w", relPath, err)
+		return nil, fmt.Errorf("failed to write config file %s: %w", relPath, err)
 	}
 
-	return nil
+	return diffConfigFileSave(relPath, oldBytes, []byte(content)), nil
 }
 
 // windowsReservedNames 是 Windows 不允许用作文件名的设备名。

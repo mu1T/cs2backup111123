@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"cs2backup/internal/atomicfile"
+	"cs2backup/internal/logger"
 )
 
 // SnapshotInfo holds metadata for a single snapshot of user configuration.
@@ -258,26 +259,43 @@ func CreateSnapshot(steamPath, backupPath, accountID, note string) (*SnapshotInf
 //
 // keep <= 0 表示不清理（见 SelectVersionsToKeep 的注释）。
 func CreateSnapshotWithRetention(steamPath, backupPath, accountID, note string, keep int) (*SnapshotInfo, []string, error) {
-	return createSnapshotInternal(steamPath, backupPath, accountID, note, keep, true)
+	snap, dropped, _, err := createSnapshotInternalWithDiff(steamPath, backupPath, accountID, note, keep, true)
+	return snap, dropped, err
+}
+
+// CreateSnapshotWithDiff creates a snapshot and returns file-level diff changes compared against the previous snapshot.
+func CreateSnapshotWithDiff(steamPath, backupPath, accountID, note string, keep int) (*SnapshotInfo, []string, []logger.LogChange, error) {
+	return createSnapshotInternalWithDiff(steamPath, backupPath, accountID, note, keep, true)
 }
 
 func createSnapshotInternal(steamPath, backupPath, accountID, note string, keep int, syncMirror bool) (*SnapshotInfo, []string, error) {
+	snap, dropped, _, err := createSnapshotInternalWithDiff(steamPath, backupPath, accountID, note, keep, syncMirror)
+	return snap, dropped, err
+}
+
+func createSnapshotInternalWithDiff(steamPath, backupPath, accountID, note string, keep int, syncMirror bool) (*SnapshotInfo, []string, []logger.LogChange, error) {
 	if steamPath == "" || backupPath == "" {
-		return nil, nil, errors.New("steam path and backup path must be configured")
+		return nil, nil, nil, errors.New("steam path and backup path must be configured")
 	}
 	if accountID == "" {
-		return nil, nil, errors.New("account ID cannot be empty")
+		return nil, nil, nil, errors.New("account ID cannot be empty")
 	}
 
 	srcDir := filepath.Join(steamPath, "userdata", accountID, "730")
 	fi, err := os.Stat(srcDir)
 	if err != nil || !fi.IsDir() {
-		return nil, nil, fmt.Errorf("用户数据不存在: %s", srcDir)
+		return nil, nil, nil, fmt.Errorf("用户数据不存在: %s", srcDir)
 	}
 
 	m, err := loadManifest(backupPath, accountID)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
+	}
+
+	var prevSnap *SnapshotInfo
+	if len(m.Snapshots) > 0 {
+		prevCopy := m.Snapshots[0]
+		prevSnap = &prevCopy
 	}
 
 	// Index existing files by SHA-256 for hardlink deduplication
@@ -307,7 +325,7 @@ func createSnapshotInternal(steamPath, backupPath, accountID, note string, keep 
 	targetDir := filepath.Join(backupPath, "snapshots", accountID, snapID)
 
 	if err := os.MkdirAll(targetDir, 0755); err != nil {
-		return nil, nil, fmt.Errorf("failed to create snapshot dir %s: %w", targetDir, err)
+		return nil, nil, nil, fmt.Errorf("failed to create snapshot dir %s: %w", targetDir, err)
 	}
 
 	fileHashes := make(map[string]string)
@@ -361,7 +379,7 @@ func createSnapshotInternal(steamPath, backupPath, accountID, note string, keep 
 	})
 	if err != nil {
 		_ = os.RemoveAll(targetDir)
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
 	snapInfo := SnapshotInfo{
@@ -376,14 +394,14 @@ func createSnapshotInternal(steamPath, backupPath, accountID, note string, keep 
 
 	m.Snapshots = append([]SnapshotInfo{snapInfo}, m.Snapshots...)
 	if err := saveManifest(backupPath, accountID, m); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
 	// Mirror to userdata_backup atomically for legacy compatibility
 	if syncMirror {
 		legacyDst := filepath.Join(backupPath, "userdata_backup", accountID, "730")
 		if err := syncLegacyMirrorAtomic(targetDir, legacyDst); err != nil {
-			return nil, nil, fmt.Errorf("快照已创建但刷新镜像失败: %w", err)
+			return nil, nil, nil, fmt.Errorf("快照已创建但刷新镜像失败: %w", err)
 		}
 	}
 
@@ -394,7 +412,8 @@ func createSnapshotInternal(steamPath, backupPath, accountID, note string, keep 
 		dropped = []string{}
 	}
 
-	return &snapInfo, dropped, nil
+	changes := DiffSnapshotWithPrevious(prevSnap, &snapInfo)
+	return &snapInfo, dropped, changes, nil
 }
 
 // pruneSnapshots 按上限裁掉最旧的版本，返回被删的 ID 列表。
@@ -603,7 +622,7 @@ func RestoreVersionSelective(steamPath, backupPath, accountID, versionID string,
 		return nil, errors.New("account ID and version ID cannot be empty")
 	}
 
-	_, canonical, isFull, err := normalizeRestoreCategories(categories)
+	selected, canonical, isFull, err := normalizeRestoreCategories(categories)
 	if err != nil {
 		return nil, err
 	}
@@ -612,6 +631,9 @@ func RestoreVersionSelective(steamPath, backupPath, accountID, versionID string,
 	if fi, err := os.Stat(versionDir); err != nil || !fi.IsDir() {
 		return nil, fmt.Errorf("版本不存在: %s", versionID)
 	}
+
+	liveDst := filepath.Join(steamPath, "userdata", accountID, "730")
+	restoredFiles, changes := collectRestoreChanges(versionDir, liveDst, selected)
 
 	// 1. 还原前留底：这一步失败就不该继续，否则还原不可撤销。
 	_, dropped, err := createSnapshotInternal(
@@ -628,6 +650,8 @@ func RestoreVersionSelective(steamPath, backupPath, accountID, versionID string,
 		DroppedVersions: dropped,
 		Selective:       !isFull,
 		Categories:      canonical,
+		RestoredFiles:   restoredFiles,
+		Changes:         changes,
 	}
 
 	// 2. 还原文件。RestoreSnapshotSelective 自己会再往 restore_originals 写一份兼容备份。

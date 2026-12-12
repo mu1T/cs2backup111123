@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 
+	"cs2backup/internal/logger"
 	"cs2backup/internal/steam"
 )
 
@@ -95,18 +96,26 @@ func (s *AppService) SwitchSteamAccount(accountName string) error {
 	s.mu.RUnlock()
 
 	s.LogInfo(fmt.Sprintf("正在切换 Steam 登录账号至 [%s]...", accountName))
-	var err error
+	var (
+		changes []logger.LogChange
+		err     error
+	)
 	if svc != nil {
-		err = svc.SwitchSteamAccount(accountName)
+		changes, err = svc.SwitchSteamAccountWithReport(accountName)
 	} else {
-		err = steam.SwitchSteamAccount("", accountName)
+		changes, err = steam.SwitchSteamAccountWithReport("", accountName)
 	}
 
 	if err != nil {
 		s.LogError(fmt.Sprintf("切换 Steam 账号失败 [%s]: %v", accountName, err))
 		return err
 	}
-	s.LogSuccess(fmt.Sprintf("成功切换 Steam 账号至 [%s]，Steam 客户端正在启动", accountName))
+	s.LogSuccessDetail(
+		"steam",
+		accountName,
+		fmt.Sprintf("成功切换 Steam 账号至 [%s]，Steam 客户端正在启动", accountName),
+		changes,
+	)
 	return nil
 }
 
@@ -132,10 +141,16 @@ func (s *AppService) SetLaunchOptions(accountID, options string) error {
 	}
 
 	s.LogInfo(fmt.Sprintf("正在更新账号 [%s] 的 CS2 启动项配置...", accountID))
-	if err := svc.SetLaunchOptions(accountID, options); err != nil {
+	changes, err := svc.SetLaunchOptionsWithReport(accountID, options)
+	if err != nil {
 		s.LogError(fmt.Sprintf("更新启动项失败 [AccountID %s]: %v", accountID, err))
 		return err
 	}
-	s.LogSuccess(fmt.Sprintf("成功更新账号 [%s] 的 CS2 启动项配置", accountID))
+	s.LogSuccessDetail(
+		"launch_options",
+		accountID,
+		fmt.Sprintf("成功更新账号 [%s] 的 CS2 启动项配置（变更 %d 项）", accountID, len(changes)),
+		changes,
+	)
 	return nil
 }

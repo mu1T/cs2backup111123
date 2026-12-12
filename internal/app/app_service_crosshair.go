@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"cs2backup/internal/crosshair"
+	"cs2backup/internal/logger"
 )
 
 // crosshairService 用当前配置的 CS2 游戏 cfg 目录构造准星服务。
@@ -56,11 +57,16 @@ func (s *AppService) SaveCrosshair(ch crosshair.Crosshair) (*crosshair.SaveResul
 	if res.Created {
 		verb = "创建"
 	}
-	s.LogSuccess(fmt.Sprintf(
-		"已%s autoexec.cfg：原位替换 %d 项，追加 %d 项，注释旧键 %d 项（准星开关保留为 %s）",
-		verb, len(res.Report.ReplacedKeys), len(res.Report.AppendedKeys),
-		len(res.Report.CommentedKeys), describeToggle(res.Report),
-	))
+	s.LogSuccessDetail(
+		"crosshair",
+		res.Path,
+		fmt.Sprintf(
+			"已%s autoexec.cfg：原位替换 %d 项，追加 %d 项，注释旧键 %d 项（准星开关保留为 %s）",
+			verb, len(res.Report.ReplacedKeys), len(res.Report.AppendedKeys),
+			len(res.Report.CommentedKeys), describeToggle(res.Report),
+		),
+		res.Report.Changes,
+	)
 	return res, nil
 }
 
@@ -124,7 +130,9 @@ func (s *AppService) ExportCrosshairCFG(ch crosshair.Crosshair) (string, error) 
 		s.LogError(fmt.Sprintf("导出 crosshair.cfg 失败: %v", err))
 		return "", err
 	}
-	s.LogSuccess(fmt.Sprintf("已导出准星配置: %s", path))
+	s.LogSuccessDetail("crosshair", path, fmt.Sprintf("已导出准星配置: %s", path), []logger.LogChange{
+		{Kind: "file", Action: "add", Key: path, NewValue: crosshair.Encode(ch), Note: "导出独立 crosshair.cfg"},
+	})
 	return path, nil
 }
 

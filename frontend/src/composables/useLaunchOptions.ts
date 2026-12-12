@@ -1,5 +1,6 @@
 import { ref } from 'vue'
 import { getLaunchOptions, setLaunchOptions, isSteamRunning, shutdownSteam } from '../utils/wails'
+import { shouldMirrorBackendLog } from '../utils/logMirror'
 import { hasFlag, addFlag, toggleFlag } from '../utils/launchOptions'
 
 export interface UseLaunchOptionsOptions {
@@ -123,24 +124,32 @@ export function useLaunchOptions(opts: UseLaunchOptionsOptions) {
     opts.setBusy(true)
     try {
       if (exitSteam) {
-        opts.logAction('正在退出 Steam 以便使启动项写入生效...')
+        if (shouldMirrorBackendLog()) {
+          opts.logAction('正在退出 Steam 以便使启动项写入生效...')
+        }
         await shutdownSteam()
         opts.markSteamStopped()
       }
 
-      opts.logAction(
-        wasActive
-          ? `正在从账号 [${accountID}] 启动项中移除 [${preset}]...`
-          : `正在向账号 [${accountID}] 启动项中追加 [${preset}]...`,
-      )
+      if (shouldMirrorBackendLog()) {
+        opts.logAction(
+          wasActive
+            ? `正在从账号 [${accountID}] 启动项中移除 [${preset}]...`
+            : `正在向账号 [${accountID}] 启动项中追加 [${preset}]...`,
+        )
+      }
       await setLaunchOptions(accountID, next)
       current.value = next
       opts.showMessage(wasActive ? `已从启动项移除: ${preset}` : `已追加至启动项: ${preset}`)
-      opts.logAction(`账号 [${accountID}] CS2 启动项已更新为: ${next || '(空)'}`)
+      if (shouldMirrorBackendLog()) {
+        opts.logAction(`账号 [${accountID}] CS2 启动项已更新为: ${next || '(空)'}`)
+      }
     } catch (err) {
       const detail = (err as Error)?.message || err
       opts.showMessage(`更新启动项失败: ${detail}`, true)
-      opts.logAction(`更新启动项失败: ${detail}`)
+      if (shouldMirrorBackendLog()) {
+        opts.logAction(`更新启动项失败: ${detail}`)
+      }
     } finally {
       opts.setBusy(false)
     }
@@ -179,22 +188,30 @@ export function useLaunchOptions(opts: UseLaunchOptionsOptions) {
     opts.setBusy(true)
     try {
       if (exitSteam) {
-        opts.logAction('正在退出 Steam 以便使启动项写入生效...')
+        if (shouldMirrorBackendLog()) {
+          opts.logAction('正在退出 Steam 以便使启动项写入生效...')
+        }
         await shutdownSteam()
         opts.markSteamStopped()
       }
 
       const value = editInput.value.trim()
-      opts.logAction(`正在更新账号 [${accountID}] 的 CS2 启动项...`)
+      if (shouldMirrorBackendLog()) {
+        opts.logAction(`正在更新账号 [${accountID}] 的 CS2 启动项...`)
+      }
       await setLaunchOptions(accountID, value)
       current.value = value
       editVisible.value = false
       opts.showMessage('CS2 启动项保存成功！')
-      opts.logAction(`账号 [${accountID}] CS2 启动项更新成功: ${value}`)
+      if (shouldMirrorBackendLog()) {
+        opts.logAction(`账号 [${accountID}] CS2 启动项更新成功: ${value}`)
+      }
     } catch (err) {
       const detail = (err as Error)?.message || err
       opts.showMessage(`保存启动项失败: ${detail}`, true)
-      opts.logAction(`保存启动项失败: ${detail}`)
+      if (shouldMirrorBackendLog()) {
+        opts.logAction(`保存启动项失败: ${detail}`)
+      }
     } finally {
       opts.setBusy(false)
     }

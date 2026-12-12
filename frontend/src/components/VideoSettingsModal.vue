@@ -4,6 +4,7 @@ import type { VideoPreset } from '../types'
 import SvgIcon from './SvgIcon.vue'
 import ConfirmModal from './ConfirmModal.vue'
 import { useFocusTrap } from '../utils/a11y'
+import { shouldMirrorBackendLog } from '../utils/logMirror'
 import type { DisplayMode } from '../types'
 import {
   getVideoSettings,
@@ -244,11 +245,15 @@ const handleSaveSettings = async () => {
   try {
     await saveVideoSettings(props.accountId, settings.value, isReadOnly.value)
     showToast('视频设置保存成功！')
-    emit('log-action', `已成功更新账号 [${props.accountId}] 视频配置 (只读锁定: ${isReadOnly.value ? '已开启' : '关闭'})`)
+    if (shouldMirrorBackendLog()) {
+      emit('log-action', `已成功更新账号 [${props.accountId}] 视频配置 (只读锁定: ${isReadOnly.value ? '已开启' : '关闭'})`)
+    }
     emit('saved')
   } catch (err: any) {
     showToast(`保存失败: ${err?.message || err}`, 'error')
-    emit('log-action', `保存视频设置失败 [AccountID ${props.accountId}]: ${err?.message || err}`)
+    if (shouldMirrorBackendLog()) {
+      emit('log-action', `保存视频设置失败 [AccountID ${props.accountId}]: ${err?.message || err}`)
+    }
   } finally {
     saving.value = false
   }
@@ -285,10 +290,14 @@ const onConfirmImportName = async (name?: string) => {
       syncResolutionFromSettings()
     }
     showToast(`已成功导入预设: ${p.name}`)
-    emit('log-action', `已导入视频预设模板 [${p.name}]`)
+    if (shouldMirrorBackendLog()) {
+      emit('log-action', `已导入视频预设模板 [${p.name}]`)
+    }
   } catch (err: any) {
     showToast(`导入预设失败: ${err?.message || err}`, 'error')
-    emit('log-action', `导入预设失败: ${err?.message || err}`)
+    if (shouldMirrorBackendLog()) {
+      emit('log-action', `导入预设失败: ${err?.message || err}`)
+    }
   } finally {
     loading.value = false
   }
@@ -308,10 +317,14 @@ const handleSaveCurrentAsPreset = async () => {
     newPresetName.value = ''
     isSavingPreset.value = false
     showToast(`已成功将当前画质存为预设: ${p.name}`)
-    emit('log-action', `已将账号 [${props.accountId}] 当前配置存为新预设 [${p.name}]`)
+    if (shouldMirrorBackendLog()) {
+      emit('log-action', `已将账号 [${props.accountId}] 当前配置存为新预设 [${p.name}]`)
+    }
   } catch (err: any) {
     showToast(`另存预设失败: ${err?.message || err}`, 'error')
-    emit('log-action', `另存预设失败: ${err?.message || err}`)
+    if (shouldMirrorBackendLog()) {
+      emit('log-action', `另存预设失败: ${err?.message || err}`)
+    }
   } finally {
     loading.value = false
   }

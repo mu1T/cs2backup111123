@@ -7,10 +7,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 
 	"cs2backup/internal/atomicfile"
+	"cs2backup/internal/logger"
 )
 
 var bufPool = sync.Pool{
@@ -154,14 +156,62 @@ func LoadConfigFile(path string) (*ConfigFile, error) {
 	}, nil
 }
 
+// DiffVideoSettings computes key-value changes between old and new cs2_video.txt settings.
+func DiffVideoSettings(oldSettings, newSettings map[string]string) []logger.LogChange {
+	keys := make([]string, 0, len(newSettings))
+	for k := range newSettings {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	changes := make([]logger.LogChange, 0)
+	for _, k := range keys {
+		newVal := newSettings[k]
+		if oldVal, exists := oldSettings[k]; exists {
+			if oldVal != newVal {
+				changes = append(changes, logger.LogChange{
+					Kind:     "kv",
+					Action:   "replace",
+					Key:      k,
+					OldValue: oldVal,
+					NewValue: newVal,
+				})
+			}
+			continue
+		}
+		changes = append(changes, logger.LogChange{
+			Kind:     "kv",
+			Action:   "add",
+			Key:      k,
+			NewValue: newVal,
+		})
+	}
+	return changes
+}
+
 // SaveConfigFile writes or updates cs2_video.txt with updated settings and sets the read-only attribute.
 func SaveConfigFile(path string, updatedSettings map[string]string, setReadOnly bool) error {
+	_, err := SaveConfigFileWithReport(path, updatedSettings, setReadOnly)
+	return err
+}
+
+// SaveConfigFileWithReport writes or updates cs2_video.txt and returns exact key-value and read-only attribute changes.
+func SaveConfigFileWithReport(path string, updatedSettings map[string]string, setReadOnly bool) ([]logger.LogChange, error) {
 	// 建目录、解只读都由 atomicfile 负责；这里只关心内容怎么变。
 	var cf *ConfigFile
+	existed := false
+	oldReadOnly := false
+	oldSettings := make(map[string]string)
+
 	if _, err := os.Stat(path); err == nil {
+		existed = true
 		loaded, loadErr := LoadConfigFile(path)
 		if loadErr == nil {
 			cf = loaded
+			oldReadOnly = loaded.ReadOnly
+			for k, v := range loaded.Settings {
+				oldSettings[k] = v
+			}
 		}
 	}
 
@@ -191,17 +241,23 @@ func SaveConfigFile(path string, updatedSettings map[string]string, setReadOnly 
 		}
 	}
 
-	// Check if there are new settings not yet in lines
-	var missingLines []ConfigLine
-	for k, v := range updatedSettings {
+	// Check if there are new settings not yet in lines (deterministic order)
+	missingKeys := make([]string, 0)
+	for k := range updatedSettings {
 		if !updatedKeys[k] {
-			missingLines = append(missingLines, ConfigLine{
-				Type:   LineKV,
-				Indent: "\t",
-				Key:    k,
-				Value:  v,
-			})
+			missingKeys = append(missingKeys, k)
 		}
+	}
+	sort.Strings(missingKeys)
+
+	var missingLines []ConfigLine
+	for _, k := range missingKeys {
+		missingLines = append(missingLines, ConfigLine{
+			Type:   LineKV,
+			Indent: "\t",
+			Key:    k,
+			Value:  updatedSettings[k],
+		})
 	}
 
 	// Insert missing lines before the closing brace '}' if found
@@ -243,13 +299,39 @@ func SaveConfigFile(path string, updatedSettings map[string]string, setReadOnly 
 	// Write out to file
 	// cs2_video.txt 在游戏运行时被 Steam 持有，rename 会失败，只能原地覆盖。
 	if _, err := atomicfile.WriteInPlace(path, buf.Bytes(), atomicfile.Options{Mode: 0o666}); err != nil {
-		return err
+		return nil, err
 	}
 
 	// Apply read-only status
 	if err := SetReadOnly(path, setReadOnly); err != nil {
-		return fmt.Errorf("设置文件只读属性失败: %w", err)
+		return nil, fmt.Errorf("设置文件只读属性失败: %w", err)
 	}
 
-	return nil
+	changes := DiffVideoSettings(oldSettings, updatedSettings)
+	boolLabel := func(v bool) string {
+		if v {
+			return "只读"
+		}
+		return "可写"
+	}
+	if !existed {
+		if setReadOnly {
+			changes = append(changes, logger.LogChange{
+				Kind:     "attr",
+				Action:   "set",
+				Key:      "ReadOnly",
+				NewValue: boolLabel(true),
+			})
+		}
+	} else if oldReadOnly != setReadOnly {
+		changes = append(changes, logger.LogChange{
+			Kind:     "attr",
+			Action:   "replace",
+			Key:      "ReadOnly",
+			OldValue: boolLabel(oldReadOnly),
+			NewValue: boolLabel(setReadOnly),
+		})
+	}
+
+	return changes, nil
 }

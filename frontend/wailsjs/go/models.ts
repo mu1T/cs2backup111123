@@ -145,6 +145,8 @@ export namespace backup {
 	    dropped_versions: string[];
 	    selective: boolean;
 	    categories: string[];
+	    restored_files?: string[];
+	    changes?: logger.LogChange[];
 	
 	    static createFrom(source: any = {}) {
 	        return new RestoreResult(source);
@@ -155,7 +157,27 @@ export namespace backup {
 	        this.dropped_versions = source["dropped_versions"];
 	        this.selective = source["selective"];
 	        this.categories = source["categories"];
+	        this.restored_files = source["restored_files"];
+	        this.changes = this.convertValues(source["changes"], logger.LogChange);
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class SnapshotInfo {
 	    id: string;
@@ -404,6 +426,7 @@ export namespace crosshair {
 	    commented_keys: string[];
 	    display_toggle: string;
 	    preserved_toggle: boolean;
+	    changes: logger.LogChange[];
 	
 	    static createFrom(source: any = {}) {
 	        return new WriteReport(source);
@@ -416,7 +439,26 @@ export namespace crosshair {
 	        this.commented_keys = source["commented_keys"];
 	        this.display_toggle = source["display_toggle"];
 	        this.preserved_toggle = source["preserved_toggle"];
+	        this.changes = this.convertValues(source["changes"], logger.LogChange);
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class SaveResult {
 	    path: string;
@@ -647,11 +689,37 @@ export namespace lan {
 
 export namespace logger {
 	
+	export class LogChange {
+	    kind: string;
+	    action: string;
+	    key: string;
+	    old_value?: string;
+	    new_value?: string;
+	    note?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new LogChange(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.kind = source["kind"];
+	        this.action = source["action"];
+	        this.key = source["key"];
+	        this.old_value = source["old_value"];
+	        this.new_value = source["new_value"];
+	        this.note = source["note"];
+	    }
+	}
 	export class LogEntry {
 	    id: number;
 	    timestamp: string;
 	    level: string;
+	    category?: string;
+	    target?: string;
 	    message: string;
+	    changes?: LogChange[];
+	    truncated_count?: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new LogEntry(source);
@@ -662,8 +730,30 @@ export namespace logger {
 	        this.id = source["id"];
 	        this.timestamp = source["timestamp"];
 	        this.level = source["level"];
+	        this.category = source["category"];
+	        this.target = source["target"];
 	        this.message = source["message"];
+	        this.changes = this.convertValues(source["changes"], LogChange);
+	        this.truncated_count = source["truncated_count"];
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 
 }
@@ -865,6 +955,7 @@ export namespace viewmodel {
 	    replaced_keys: string[];
 	    appended_keys: string[];
 	    commented_keys: string[];
+	    changes: logger.LogChange[];
 	
 	    static createFrom(source: any = {}) {
 	        return new WriteReport(source);
@@ -875,7 +966,26 @@ export namespace viewmodel {
 	        this.replaced_keys = source["replaced_keys"];
 	        this.appended_keys = source["appended_keys"];
 	        this.commented_keys = source["commented_keys"];
+	        this.changes = this.convertValues(source["changes"], logger.LogChange);
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 
 }

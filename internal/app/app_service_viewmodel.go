@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"cs2backup/internal/logger"
 	"cs2backup/internal/viewmodel"
 )
 
@@ -53,10 +54,15 @@ func (s *AppService) SaveViewmodelToAutoexec(vm viewmodel.Viewmodel) (*viewmodel
 		return nil, err
 	}
 
-	s.LogSuccess(fmt.Sprintf(
-		"已更新 autoexec.cfg 持枪视角区块：替换 %d 项，追加 %d 项，归档注释 %d 项",
-		len(report.ReplacedKeys), len(report.AppendedKeys), len(report.CommentedKeys),
-	))
+	s.LogSuccessDetail(
+		"viewmodel",
+		autoexecPath,
+		fmt.Sprintf(
+			"已更新 autoexec.cfg 持枪视角区块：替换 %d 项，追加 %d 项，归档注释 %d 项",
+			len(report.ReplacedKeys), len(report.AppendedKeys), len(report.CommentedKeys),
+		),
+		report.Changes,
+	)
 	return report, nil
 }
 
@@ -77,7 +83,9 @@ func (s *AppService) ExportViewmodelCFG(vm viewmodel.Viewmodel, targetPath strin
 		return "", err
 	}
 
-	s.LogSuccess(fmt.Sprintf("已导出持枪视角配置: %s", path))
+	s.LogSuccessDetail("viewmodel", path, fmt.Sprintf("已导出持枪视角配置: %s", path), []logger.LogChange{
+		{Kind: "file", Action: "add", Key: path, Note: "导出独立 viewmodel.cfg"},
+	})
 	return path, nil
 }
 

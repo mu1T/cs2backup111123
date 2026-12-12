@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"cs2backup/internal/backup"
+	"cs2backup/internal/logger"
 )
 
 // BackupUser copies userdata/<accountID>/730 to backup repository.
@@ -17,12 +18,23 @@ func (s *AppService) BackupUser(accountID string) error {
 	}
 
 	s.LogInfo(fmt.Sprintf("开始备份用户 [AccountID %s] Userdata 配置...", accountID))
-	dropped, err := svc.BackupUserWithReport(accountID)
+	dropped, snap, changes, err := svc.BackupUserWithDetailedReport(accountID)
 	if err != nil {
 		s.LogError(fmt.Sprintf("备份用户 [AccountID %s] 失败: %v", accountID, err))
 		return err
 	}
-	s.LogSuccess(fmt.Sprintf("用户 [AccountID %s] Userdata 配置备份成功", accountID))
+	snapLabel := accountID
+	totalFiles := 0
+	if snap != nil {
+		snapLabel = fmt.Sprintf("%s / %s", accountID, snap.ID)
+		totalFiles = snap.TotalFiles
+	}
+	s.LogSuccessDetail(
+		"backup",
+		snapLabel,
+		fmt.Sprintf("用户 [AccountID %s] Userdata 配置备份成功（共 %d 个文件，相对上次变动 %d 项）", accountID, totalFiles, len(changes)),
+		changes,
+	)
 
 	// 自动裁剪不弹窗打断用户，但必须留痕：删了哪几个版本要能在日志里查到。
 	if len(dropped) > 0 {
@@ -57,10 +69,24 @@ func (s *AppService) RestoreVersionSelective(accountID, snapshotID string, categ
 		return res, err
 	}
 
+	var restoreChanges []logger.LogChange
+	if res != nil {
+		restoreChanges = res.Changes
+	}
 	if res != nil && res.Selective {
-		s.LogSuccess(fmt.Sprintf("账号 [%s] 已选择性还原到版本 [%s] (范围: %s)", accountID, snapshotID, strings.Join(res.Categories, ", ")))
+		s.LogSuccessDetail(
+			"restore",
+			fmt.Sprintf("%s/%s", accountID, snapshotID),
+			fmt.Sprintf("账号 [%s] 已选择性还原到版本 [%s] (范围: %s，变更明细 %d 项)", accountID, snapshotID, strings.Join(res.Categories, ", "), len(restoreChanges)),
+			restoreChanges,
+		)
 	} else {
-		s.LogSuccess(fmt.Sprintf("账号 [%s] 已还原到版本 [%s]", accountID, snapshotID))
+		s.LogSuccessDetail(
+			"restore",
+			fmt.Sprintf("%s/%s", accountID, snapshotID),
+			fmt.Sprintf("账号 [%s] 已还原到版本 [%s]（变更明细 %d 项）", accountID, snapshotID, len(restoreChanges)),
+			restoreChanges,
+		)
 	}
 	if res != nil && len(res.DroppedVersions) > 0 {
 		s.LogInfo(fmt.Sprintf("历史版本超出上限，已清理最旧的 %d 个: %s", len(res.DroppedVersions), strings.Join(res.DroppedVersions, ", ")))
@@ -97,12 +123,17 @@ func (s *AppService) RestoreGameCFGVersion(versionID string) (int, error) {
 	}
 
 	s.LogInfo(fmt.Sprintf("正在把通用 CFG 还原到版本 [%s]...", versionID))
-	n, err := svc.RestoreGameCFGVersion(versionID)
+	n, changes, err := svc.RestoreGameCFGVersionWithReport(versionID)
 	if err != nil {
 		s.LogError(fmt.Sprintf("还原通用 CFG 到版本 [%s] 失败: %v", versionID, err))
 		return 0, err
 	}
-	s.LogSuccess(fmt.Sprintf("通用 CFG 已还原到版本 [%s]，共 %d 个文件", versionID, n))
+	s.LogSuccessDetail(
+		"restore",
+		"game_cfg/"+versionID,
+		fmt.Sprintf("通用 CFG 已还原到版本 [%s]，共 %d 个文件（变更明细 %d 项）", versionID, n, len(changes)),
+		changes,
+	)
 	return n, nil
 }
 
@@ -188,14 +219,29 @@ func (s *AppService) RestoreUserSelective(targetAccountID, sourceAccountID strin
 	} else {
 		s.LogInfo(fmt.Sprintf("开始选择性还原用户配置至 [目标 AccountID %s] (来源: %s, 范围: %s)...", targetAccountID, sourceAccountID, strings.Join(categories, ", ")))
 	}
-	if err := svc.RestoreUserSelective(targetAccountID, sourceAccountID, categories); err != nil {
+	res, err := svc.RestoreUserSelectiveWithReport(targetAccountID, sourceAccountID, categories)
+	if err != nil {
 		s.LogError(fmt.Sprintf("还原用户 [AccountID %s] 失败: %v", targetAccountID, err))
 		return err
 	}
+	var restoreChanges []logger.LogChange
+	if res != nil {
+		restoreChanges = res.Changes
+	}
 	if backup.IsFullRestoreSelection(categories) {
-		s.LogSuccess(fmt.Sprintf("用户 [AccountID %s] Userdata 配置还原成功 (已生成安全回滚存档)", targetAccountID))
+		s.LogSuccessDetail(
+			"restore",
+			targetAccountID,
+			fmt.Sprintf("用户 [AccountID %s] Userdata 配置还原成功 (变更明细 %d 项，已生成安全回滚存档)", targetAccountID, len(restoreChanges)),
+			restoreChanges,
+		)
 	} else {
-		s.LogSuccess(fmt.Sprintf("用户 [AccountID %s] Userdata 选择性还原成功 (范围: %s, 已生成安全回滚存档)", targetAccountID, strings.Join(categories, ", ")))
+		s.LogSuccessDetail(
+			"restore",
+			targetAccountID,
+			fmt.Sprintf("用户 [AccountID %s] Userdata 选择性还原成功 (范围: %s，变更明细 %d 项，已生成安全回滚存档)", targetAccountID, strings.Join(categories, ", "), len(restoreChanges)),
+			restoreChanges,
+		)
 	}
 	return nil
 }
@@ -232,12 +278,17 @@ func (s *AppService) BackupGameCFG(mode string, selectedFiles []string) (int, er
 	}
 
 	s.LogInfo(fmt.Sprintf("开始备份 CS2 全局游戏配置 (模式: %s)...", mode))
-	count, err := svc.BackupGameCFG(mode, selectedFiles)
+	count, changes, err := svc.BackupGameCFGWithReport(mode, selectedFiles)
 	if err != nil {
 		s.LogError(fmt.Sprintf("备份 CS2 游戏配置失败: %v", err))
 		return 0, err
 	}
-	s.LogSuccess(fmt.Sprintf("成功备份 %d 个 CS2 游戏配置文件 (模式: %s)", count, mode))
+	s.LogSuccessDetail(
+		"backup",
+		"game_cfg",
+		fmt.Sprintf("成功备份 %d 个 CS2 游戏配置文件 (模式: %s)", count, mode),
+		changes,
+	)
 	return count, nil
 }
 
@@ -251,12 +302,17 @@ func (s *AppService) RestoreGameCFG() (int, error) {
 	}
 
 	s.LogInfo("开始还原 CS2 全局游戏配置...")
-	count, err := svc.RestoreGameCFG()
+	count, changes, err := svc.RestoreGameCFGWithReport()
 	if err != nil {
 		s.LogError(fmt.Sprintf("还原 CS2 游戏配置失败: %v", err))
 		return 0, err
 	}
-	s.LogSuccess(fmt.Sprintf("成功还原 %d 个 CS2 游戏配置 (原配置已备份至全局回滚点)", count))
+	s.LogSuccessDetail(
+		"restore",
+		"game_cfg",
+		fmt.Sprintf("成功还原 %d 个 CS2 游戏配置（变更明细 %d 项，原配置已备份至全局回滚点）", count, len(changes)),
+		changes,
+	)
 	return count, nil
 }
 
@@ -377,10 +433,16 @@ func (s *AppService) SaveConfigFileText(accountID, relPath, content string) erro
 	}
 
 	s.LogInfo(fmt.Sprintf("正在保存配置文件 [%s/%s]...", accountID, relPath))
-	if err := svc.SaveConfigFileText(accountID, relPath, content); err != nil {
+	changes, err := svc.SaveConfigFileTextWithReport(accountID, relPath, content)
+	if err != nil {
 		s.LogError(fmt.Sprintf("保存配置文件失败 [%s/%s]: %v", accountID, relPath, err))
 		return err
 	}
-	s.LogSuccess(fmt.Sprintf("成功保存配置文件 [%s/%s]", accountID, relPath))
+	s.LogSuccessDetail(
+		"config_editor",
+		fmt.Sprintf("%s/%s", accountID, relPath),
+		fmt.Sprintf("成功保存配置文件 [%s/%s]（变更 %d 项）", accountID, relPath, len(changes)),
+		changes,
+	)
 	return nil
 }

@@ -88,3 +88,41 @@ func TestLogBuffer_ConcurrentSafety(t *testing.T) {
 		t.Fatalf("expected bounded 100 entries, got %d", len(entries))
 	}
 }
+
+func TestLogBuffer_AddStructuredAndTruncation(t *testing.T) {
+	buf := NewLogBuffer(10)
+
+	changes := make([]LogChange, MaxChangesPerEntry+5)
+	for i := range changes {
+		changes[i] = LogChange{
+			Kind:     "convar",
+			Action:   "replace",
+			Key:      fmt.Sprintf("cl_key_%d", i),
+			OldValue: "0",
+			NewValue: "1",
+		}
+	}
+
+	entry := buf.AddStructured(LevelSuccess, "crosshair", "autoexec.cfg", "已更新", changes)
+	if entry.Category != "crosshair" || entry.Target != "autoexec.cfg" {
+		t.Fatalf("unexpected metadata: %+v", entry)
+	}
+	if len(entry.Changes) != MaxChangesPerEntry {
+		t.Fatalf("expected %d changes, got %d", MaxChangesPerEntry, len(entry.Changes))
+	}
+	if entry.TruncatedCount != 5 {
+		t.Fatalf("expected TruncatedCount=5, got %d", entry.TruncatedCount)
+	}
+
+	// Mutate caller slice and returned slice to ensure defensive copy
+	changes[0].Key = "mutated"
+	got := buf.GetAll()
+	if got[0].Changes[0].Key != "cl_key_0" {
+		t.Fatalf("buffer mutated via caller slice: %s", got[0].Changes[0].Key)
+	}
+	got[0].Changes[0].Key = "mutated_reader"
+	gotAgain := buf.GetAll()
+	if gotAgain[0].Changes[0].Key != "cl_key_0" {
+		t.Fatalf("buffer mutated via GetAll slice: %s", gotAgain[0].Changes[0].Key)
+	}
+}

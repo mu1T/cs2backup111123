@@ -10,6 +10,7 @@ import {
   compareSnapshots,
 } from '../utils/wails'
 import type { SnapshotInfo, FileDiffItem } from '../types'
+import { shouldMirrorBackendLog } from '../utils/logMirror'
 
 export interface UseSnapshotsOptions {
   showMessage: (msg: string, isError?: boolean) => void
@@ -90,13 +91,17 @@ export function useSnapshots(opts: UseSnapshotsOptions) {
     opts.setBusy(true)
     try {
       const text = note.value.trim()
-      opts.logAction(`正在为账号 [${accountID}] 创建配置备份 (备注: ${text || '无'})...`)
+      if (shouldMirrorBackendLog()) {
+        opts.logAction(`正在为账号 [${accountID}] 创建配置备份 (备注: ${text || '无'})...`)
+      }
       const snap = await createSnapshot(accountID, text)
       note.value = ''
       await load(accountID)
       await opts.reloadBackedUpAccounts()
       opts.showMessage(`成功为账号 [${accountID}] 创建快照 [${snap.id}]！`)
-      opts.logAction(`快照 [${snap.id}] 创建成功 (哈希去重已应用)`)
+      if (shouldMirrorBackendLog()) {
+        opts.logAction(`快照 [${snap.id}] 创建成功 (哈希去重已应用)`)
+      }
     } catch (err) {
       opts.showMessage(`创建快照失败: ${(err as Error)?.message || err}`, true)
     } finally {
@@ -117,10 +122,14 @@ export function useSnapshots(opts: UseSnapshotsOptions) {
       onConfirm: async () => {
         opts.setBusy(true)
         try {
-          opts.logAction(`正在还原账号 [${accountID}] 的备份 [${snap.id}]...`)
+          if (shouldMirrorBackendLog()) {
+            opts.logAction(`正在还原账号 [${accountID}] 的备份 [${snap.id}]...`)
+          }
           await restoreVersion(accountID, snap.id)
           opts.showMessage(`快照 [${snap.id}] 已安全恢复至本地账号 [${accountID}]！`)
-          opts.logAction(`账号 [${accountID}] 快照版本 [${snap.id}] 恢复成功`)
+          if (shouldMirrorBackendLog()) {
+            opts.logAction(`账号 [${accountID}] 快照版本 [${snap.id}] 恢复成功`)
+          }
           await opts.reloadAccountDetail(accountID)
         } catch (err) {
           opts.showMessage(`恢复快照失败: ${(err as Error)?.message || err}`, true)
@@ -144,14 +153,18 @@ export function useSnapshots(opts: UseSnapshotsOptions) {
       onConfirm: async () => {
         opts.setBusy(true)
         try {
-          opts.logAction(`正在删除账号 [${accountID}] 的快照 [${snap.id}]...`)
+          if (shouldMirrorBackendLog()) {
+            opts.logAction(`正在删除账号 [${accountID}] 的快照 [${snap.id}]...`)
+          }
           await deleteSnapshot(accountID, snap.id)
           if (compareBaseId.value === snap.id) {
             compareBaseId.value = ''
           }
           await load(accountID)
           opts.showMessage(`快照 [${snap.id}] 已成功删除`)
-          opts.logAction(`账号 [${accountID}] 的快照 [${snap.id}] 已删除`)
+          if (shouldMirrorBackendLog()) {
+            opts.logAction(`账号 [${accountID}] 的快照 [${snap.id}] 已删除`)
+          }
         } catch (err) {
           opts.showMessage(`删除快照失败: ${(err as Error)?.message || err}`, true)
         } finally {
@@ -170,7 +183,9 @@ export function useSnapshots(opts: UseSnapshotsOptions) {
       const updated = await updateSnapshotNote(accountID, snapshotID, trimmed)
       list.value = list.value.map((item) => (item.id === snapshotID ? { ...item, ...updated } : item))
       opts.showMessage(`快照 [${snapshotID}] 备注已更新`)
-      opts.logAction(`账号 [${accountID}] 快照 [${snapshotID}] 备注已更新`)
+      if (shouldMirrorBackendLog()) {
+        opts.logAction(`账号 [${accountID}] 快照 [${snapshotID}] 备注已更新`)
+      }
       return true
     } catch (err) {
       opts.showMessage(`修改快照备注失败: ${(err as Error)?.message || err}`, true)
@@ -189,10 +204,14 @@ export function useSnapshots(opts: UseSnapshotsOptions) {
       list.value = list.value.map((item) => (item.id === snap.id ? { ...item, ...updated } : item))
       if (updated.pinned) {
         opts.showMessage(`已将快照 [${snap.id}] 设为置顶快照（豁免自动清理）`)
-        opts.logAction(`账号 [${accountID}] 快照 [${snap.id}] 已设为置顶快照`)
+        if (shouldMirrorBackendLog()) {
+          opts.logAction(`账号 [${accountID}] 快照 [${snap.id}] 已设为置顶快照`)
+        }
       } else {
         opts.showMessage(`已取消快照 [${snap.id}] 的置顶状态`)
-        opts.logAction(`账号 [${accountID}] 快照 [${snap.id}] 已取消置顶`)
+        if (shouldMirrorBackendLog()) {
+          opts.logAction(`账号 [${accountID}] 快照 [${snap.id}] 已取消置顶`)
+        }
       }
       return true
     } catch (err) {
@@ -207,14 +226,18 @@ export function useSnapshots(opts: UseSnapshotsOptions) {
   async function openDiff(accountID: string, snap: SnapshotInfo) {
     diffLoading.value = true
     try {
-      opts.logAction(`正在比对账号 [${accountID}] 快照 [${snap.id}] 与本地实时配置差异...`)
+      if (shouldMirrorBackendLog()) {
+        opts.logAction(`正在比对账号 [${accountID}] 快照 [${snap.id}] 与本地实时配置差异...`)
+      }
       const items = await compareSnapshot(accountID, snap.id)
       diffItems.value = items
       diffSnapshotId.value = snap.id
       diffTargetSnapshotId.value = ''
       diffVisible.value = true
       const changed = items.filter((i) => i.status !== 'identical').length
-      opts.logAction(`比对完成，发现 ${changed} 处配置文件变动`)
+      if (shouldMirrorBackendLog()) {
+        opts.logAction(`比对完成，发现 ${changed} 处配置文件变动`)
+      }
     } catch (err) {
       opts.showMessage(`比对失败: ${(err as Error)?.message || err}`, true)
     } finally {
@@ -231,14 +254,18 @@ export function useSnapshots(opts: UseSnapshotsOptions) {
     }
     diffLoading.value = true
     try {
-      opts.logAction(`正在比对账号 [${accountID}] 快照 [${baseId}] vs [${targetId}]...`)
+      if (shouldMirrorBackendLog()) {
+        opts.logAction(`正在比对账号 [${accountID}] 快照 [${baseId}] vs [${targetId}]...`)
+      }
       const items = await compareSnapshots(accountID, baseId, targetId)
       diffItems.value = items
       diffSnapshotId.value = baseId
       diffTargetSnapshotId.value = targetId
       diffVisible.value = true
       const changed = items.filter((i) => i.status !== 'identical').length
-      opts.logAction(`双快照比对完成 [${baseId} vs ${targetId}]，发现 ${changed} 处配置文件变动`)
+      if (shouldMirrorBackendLog()) {
+        opts.logAction(`双快照比对完成 [${baseId} vs ${targetId}]，发现 ${changed} 处配置文件变动`)
+      }
     } catch (err) {
       opts.showMessage(`双快照比对失败: ${(err as Error)?.message || err}`, true)
     } finally {

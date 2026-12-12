@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"cs2backup/internal/atomicfile"
+	"cs2backup/internal/logger"
 )
 
 var (
@@ -234,14 +235,20 @@ func UpdateLoginUsersMostRecent(vdfPath, targetAccount string) error {
 // 4. Updates loginusers.vdf (MostRecent = "1" for target, "0" for all other accounts).
 // 5. Starts Steam in background mode.
 func SwitchSteamAccount(steamPath, accountName string) error {
+	_, err := SwitchSteamAccountWithReport(steamPath, accountName)
+	return err
+}
+
+// SwitchSteamAccountWithReport switches the active Steam account and returns detailed registry and VDF changes.
+func SwitchSteamAccountWithReport(steamPath, accountName string) ([]logger.LogChange, error) {
 	if strings.TrimSpace(accountName) == "" {
-		return errors.New("accountName cannot be empty")
+		return nil, errors.New("accountName cannot be empty")
 	}
 
 	if steamPath == "" {
 		detected, err := DetectSteamPath()
 		if err != nil {
-			return fmt.Errorf("steam path not found: %w", err)
+			return nil, fmt.Errorf("steam path not found: %w", err)
 		}
 		steamPath = detected
 	}
@@ -259,10 +266,11 @@ func SwitchSteamAccount(steamPath, accountName string) error {
 	}
 
 	targetLoginName := accountName
+	var preBlocks []userBlockOffsets
 	if loginVDFPath != "" {
 		users, err := ParseLoginUsersFile(loginVDFPath)
 		if err != nil {
-			return fmt.Errorf("failed to parse loginusers.vdf: %w", err)
+			return nil, fmt.Errorf("failed to parse loginusers.vdf: %w", err)
 		}
 
 		var matchedUser *LoginUserInfo
@@ -276,54 +284,97 @@ func SwitchSteamAccount(steamPath, accountName string) error {
 		}
 
 		if matchedUser == nil {
-			return fmt.Errorf("target account %q not found in %s", accountName, loginVDFPath)
+			return nil, fmt.Errorf("target account %q not found in %s", accountName, loginVDFPath)
 		}
 
 		if !matchedUser.RememberPassword {
-			return fmt.Errorf("account %s does not have RememberPassword enabled: %w", accountName, ErrRememberPasswordDisabled)
+			return nil, fmt.Errorf("account %s does not have RememberPassword enabled: %w", accountName, ErrRememberPasswordDisabled)
 		}
 
 		if matchedUser.AccountName != "" {
 			targetLoginName = matchedUser.AccountName
+		}
+
+		if rawVDF, err := os.ReadFile(loginVDFPath); err == nil {
+			preBlocks, _ = scanUserBlocks(rawVDF)
 		}
 	}
 
 	// 1. Refuse to switch accounts while CS2 is running (fail-closed on inspection error)
 	cs2Running, err := IsCS2Running()
 	if err != nil {
-		return fmt.Errorf("failed to check cs2 running state: %w", err)
+		return nil, fmt.Errorf("failed to check cs2 running state: %w", err)
 	}
 	if cs2Running {
-		return ErrCS2Running
+		return nil, ErrCS2Running
 	}
 
 	// 2. Process running check and graceful shutdown
 	running, err := IsSteamRunning()
 	if err != nil {
-		return fmt.Errorf("failed to check steam running state: %w", err)
+		return nil, fmt.Errorf("failed to check steam running state: %w", err)
 	}
 	if running {
 		if err := steamShutdowner(steamPath); err != nil {
-			return fmt.Errorf("failed to shutdown steam: %w", err)
+			return nil, fmt.Errorf("failed to shutdown steam: %w", err)
 		}
 	}
 
 	// 2. Set Windows registry
 	if err := registrySetter(targetLoginName); err != nil {
-		return fmt.Errorf("failed to set steam registry autologin: %w", err)
+		return nil, fmt.Errorf("failed to set steam registry autologin: %w", err)
+	}
+
+	changes := []logger.LogChange{
+		{
+			Kind:     "kv",
+			Action:   "set",
+			Key:      `HKCU\Software\Valve\Steam\AutoLoginUser`,
+			NewValue: targetLoginName,
+		},
+		{
+			Kind:     "kv",
+			Action:   "set",
+			Key:      `HKCU\Software\Valve\Steam\RememberPassword`,
+			NewValue: "1",
+		},
 	}
 
 	// 3. Update loginusers.vdf
 	if loginVDFPath != "" {
 		if err := UpdateLoginUsersMostRecent(loginVDFPath, accountName); err != nil {
-			return fmt.Errorf("failed to update loginusers.vdf: %w", err)
+			return nil, fmt.Errorf("failed to update loginusers.vdf: %w", err)
+		}
+		for _, b := range preBlocks {
+			isTarget := matchesAccount(b, accountName)
+			oldVal := "0"
+			if b.mostRecentValToken != nil {
+				oldVal = b.mostRecentValToken.val
+			}
+			newVal := "0"
+			if isTarget {
+				newVal = "1"
+			}
+			if oldVal != newVal || b.mostRecentValToken == nil {
+				label := b.accountName
+				if label == "" {
+					label = b.steam64
+				}
+				changes = append(changes, logger.LogChange{
+					Kind:     "kv",
+					Action:   "replace",
+					Key:      fmt.Sprintf("loginusers.vdf[%s].MostRecent", label),
+					OldValue: oldVal,
+					NewValue: newVal,
+				})
+			}
 		}
 	}
 
 	// 4. Start Steam
 	if err := StartSteam(steamPath); err != nil {
-		return fmt.Errorf("failed to start steam: %w", err)
+		return nil, fmt.Errorf("failed to start steam: %w", err)
 	}
 
-	return nil
+	return changes, nil
 }

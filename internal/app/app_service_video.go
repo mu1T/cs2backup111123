@@ -58,7 +58,8 @@ func (s *AppService) SaveVideoSettings(accountID string, settings map[string]str
 	targetPath := video.GetAccountVideoPath(steamPath, accountID)
 	s.LogInfo(fmt.Sprintf("正在保存账号 [%s] 视频配置 (只读锁定: %v)...", accountID, readOnly))
 
-	if err := video.SaveConfigFile(targetPath, settings, readOnly); err != nil {
+	changes, err := video.SaveConfigFileWithReport(targetPath, settings, readOnly)
+	if err != nil {
 		s.LogError(fmt.Sprintf("保存账号 [%s] 视频配置失败: %v", accountID, err))
 		return err
 	}
@@ -67,7 +68,12 @@ func (s *AppService) SaveVideoSettings(accountID string, settings map[string]str
 	if readOnly {
 		lockStr = "已锁定只读"
 	}
-	s.LogSuccess(fmt.Sprintf("成功保存账号 [%s] 的视频配置 (%s)", accountID, lockStr))
+	s.LogSuccessDetail(
+		"video",
+		targetPath,
+		fmt.Sprintf("成功保存账号 [%s] 的视频配置 (%s，变更 %d 项)", accountID, lockStr, len(changes)),
+		changes,
+	)
 	return nil
 }
 
@@ -200,12 +206,19 @@ func (s *AppService) ApplyVideoPreset(accountID, presetID string, setReadOnly bo
 	}
 
 	s.LogInfo(fmt.Sprintf("正在将预设 [%s] 应用至账号 [%s] (只读锁定: %v)...", presetID, accountID, setReadOnly))
-	if err := mgr.ApplyPreset(steamPath, accountID, presetID, setReadOnly); err != nil {
+	preset, changes, err := mgr.ApplyPresetWithReport(steamPath, accountID, presetID, setReadOnly)
+	if err != nil {
 		s.LogError(fmt.Sprintf("应用视频预设失败 [AccountID %s]: %v", accountID, err))
 		return err
 	}
 
-	s.LogSuccess(fmt.Sprintf("成功将视频预设 [%s] 应用至账号 [%s]", presetID, accountID))
+	targetPath := video.GetAccountVideoPath(steamPath, accountID)
+	s.LogSuccessDetail(
+		"video",
+		targetPath,
+		fmt.Sprintf("成功将视频预设 [%s] 应用至账号 [%s]（变更 %d 项）", preset.Name, accountID, len(changes)),
+		changes,
+	)
 	return nil
 }
 
@@ -225,11 +238,18 @@ func (s *AppService) ApplyDefaultVideoPreset(accountID string, setReadOnly bool)
 	}
 
 	s.LogInfo(fmt.Sprintf("正在将全局默认视频预设应用至账号 [%s] (只读锁定: %v)...", accountID, setReadOnly))
-	if err := mgr.ApplyDefaultPreset(steamPath, accountID, setReadOnly); err != nil {
+	preset, changes, err := mgr.ApplyDefaultPresetWithReport(steamPath, accountID, setReadOnly)
+	if err != nil {
 		s.LogError(fmt.Sprintf("应用默认视频预设失败 [AccountID %s]: %v", accountID, err))
 		return err
 	}
 
-	s.LogSuccess(fmt.Sprintf("成功将全局默认视频预设应用至账号 [%s]", accountID))
+	targetPath := video.GetAccountVideoPath(steamPath, accountID)
+	s.LogSuccessDetail(
+		"video",
+		targetPath,
+		fmt.Sprintf("成功将全局默认视频预设 [%s] 应用至账号 [%s]（变更 %d 项）", preset.Name, accountID, len(changes)),
+		changes,
+	)
 	return nil
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"cs2backup/internal/atomicfile"
+	"cs2backup/internal/logger"
 )
 
 // VideoPreset represents a saved video configuration template.
@@ -283,27 +284,43 @@ func (pm *PresetManager) DeletePreset(presetID string) error {
 
 // ApplyPreset applies the preset settings to the target account's cs2_video.txt and sets read-only lock.
 func (pm *PresetManager) ApplyPreset(steamPath, accountID, presetID string, setReadOnly bool) error {
+	_, _, err := pm.ApplyPresetWithReport(steamPath, accountID, presetID, setReadOnly)
+	return err
+}
+
+// ApplyPresetWithReport applies the preset settings and returns the preset metadata and key-value changes.
+func (pm *PresetManager) ApplyPresetWithReport(steamPath, accountID, presetID string, setReadOnly bool) (*VideoPreset, []logger.LogChange, error) {
 	preset, err := pm.GetPreset(presetID)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 
 	targetPath := GetAccountVideoPath(steamPath, accountID)
-	return SaveConfigFile(targetPath, preset.Settings, setReadOnly)
+	changes, err := SaveConfigFileWithReport(targetPath, preset.Settings, setReadOnly)
+	if err != nil {
+		return nil, nil, err
+	}
+	return preset, changes, nil
 }
 
 // ApplyDefaultPreset applies the default preset to the target account's cs2_video.txt.
 func (pm *PresetManager) ApplyDefaultPreset(steamPath, accountID string, setReadOnly bool) error {
+	_, _, err := pm.ApplyDefaultPresetWithReport(steamPath, accountID, setReadOnly)
+	return err
+}
+
+// ApplyDefaultPresetWithReport applies the global default preset and returns preset metadata and key-value changes.
+func (pm *PresetManager) ApplyDefaultPresetWithReport(steamPath, accountID string, setReadOnly bool) (*VideoPreset, []logger.LogChange, error) {
 	pm.mu.RLock()
 	m, err := pm.loadManifestLocked()
 	pm.mu.RUnlock()
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 
 	if m.DefaultPresetID == "" {
-		return fmt.Errorf("尚未设置全局默认视频预设，请先指定默认预设")
+		return nil, nil, fmt.Errorf("尚未设置全局默认视频预设，请先指定默认预设")
 	}
 
-	return pm.ApplyPreset(steamPath, accountID, m.DefaultPresetID, setReadOnly)
+	return pm.ApplyPresetWithReport(steamPath, accountID, m.DefaultPresetID, setReadOnly)
 }

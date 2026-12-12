@@ -1,3 +1,4 @@
+import { shouldMirrorBackendLog } from '../utils/logMirror'
 import { computed, ref } from 'vue'
 import type {
   ViewmodelConfig,
@@ -296,6 +297,7 @@ export function useViewmodel(opts: UseViewmodelOptions = {}) {
         replaced_keys: report?.replaced_keys || [],
         appended_keys: report?.appended_keys || [],
         commented_keys: report?.commented_keys || [],
+        ...(report?.changes ? { changes: report.changes } : {}),
       }
       lastWriteReport.value = normalizedReport
       original.value = { ...payload }
@@ -321,7 +323,9 @@ export function useViewmodel(opts: UseViewmodelOptions = {}) {
     }
     const detail = formatViewmodelWriteReport(report)
     opts.showMessage?.(`持枪视角已写入 autoexec.cfg（${detail}）。重启 CS2 或输入 exec autoexec 生效。`)
-    opts.logAction?.(`持枪视角设置已写入 autoexec.cfg（${detail}）`)
+    if (shouldMirrorBackendLog()) {
+      opts.logAction?.(`持枪视角设置已写入 autoexec.cfg（${detail}）`)
+    }
   }
 
   return {

@@ -1,10 +1,23 @@
 export type LogLevel = 'info' | 'success' | 'warning' | 'error'
 
+export interface LogChange {
+  kind: string
+  action: string
+  key: string
+  old_value?: string
+  new_value?: string
+  note?: string
+}
+
 export interface LogEntry {
   id: number
   timestamp: string
   level: LogLevel
+  category?: string
+  target?: string
   message: string
+  changes?: LogChange[]
+  truncated_count?: number
 }
 
 export interface AppInfo {
@@ -47,6 +60,8 @@ export interface RestoreResult {
   dropped_versions: string[]
   selective: boolean
   categories: string[]
+  restored_files?: string[]
+  changes?: LogChange[]
 }
 
 // Diff types
@@ -235,6 +250,7 @@ export interface CrosshairWriteReport {
   commented_keys: string[]
   display_toggle: string
   preserved_toggle: boolean
+  changes?: LogChange[]
 }
 
 export interface CrosshairSaveResult {
@@ -340,6 +356,7 @@ export interface ViewmodelWriteReport {
   replaced_keys: string[]
   appended_keys: string[]
   commented_keys: string[]
+  changes?: LogChange[]
 }
 
 /** 可整体套用的持枪视角预设（官方三档 / 职业选手 / 用户自定义）。 */

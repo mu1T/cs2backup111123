@@ -3,6 +3,8 @@ package crosshair
 import (
 	"strconv"
 	"strings"
+
+	"cs2backup/internal/logger"
 )
 
 // blockStartMarker / blockEndMarker 是工具自管的准星区块边界。
@@ -41,6 +43,8 @@ type WriteReport struct {
 	DisplayToggle string `json:"display_toggle"`
 	// PreservedToggle 表示 crosshair 开关是否被原样保留。
 	PreservedToggle bool `json:"preserved_toggle"`
+	// Changes 是精确到每条指令与前后值的变更明细。
+	Changes []logger.LogChange `json:"changes"`
 }
 
 // OwnedKeys 返回工具接管的全部键名：现行指令 + 已删除旧键 + 隐藏遗留键。
@@ -225,8 +229,13 @@ func ApplyToCFG(text string, ch Crosshair, shareCode string) (string, WriteRepor
 
 	lines = removeManagedBlock(lines)
 
-	// 同上：三张清单都必须是空切片，不能是 nil。
-	report := WriteReport{ReplacedKeys: []string{}, AppendedKeys: []string{}, CommentedKeys: []string{}}
+	// 同上：四张清单都必须是空切片，不能是 nil。
+	report := WriteReport{
+		ReplacedKeys:  []string{},
+		AppendedKeys:  []string{},
+		CommentedKeys: []string{},
+		Changes:       []logger.LogChange{},
+	}
 	written := make(map[string]bool, len(targets))
 	out := make([]string, 0, len(lines)+len(targets)+4)
 
@@ -248,12 +257,26 @@ func ApplyToCFG(text string, ch Crosshair, shareCode string) (string, WriteRepor
 		if replacement, gone := DeletedConvars[key]; gone {
 			out = append(out, managedPrefix+"已废弃（CS2 2026-09 删除），改用 "+replacement+"："+strings.TrimSpace(raw))
 			report.CommentedKeys = append(report.CommentedKeys, key)
+			report.Changes = append(report.Changes, logger.LogChange{
+				Kind:     "convar",
+				Action:   "comment",
+				Key:      key,
+				OldValue: rest,
+				Note:     "已废弃（CS2 2026-09 删除），改用 " + replacement,
+			})
 			continue
 		}
 
 		if replacement, hidden := LegacyHiddenConvars[key]; hidden {
 			out = append(out, managedPrefix+"旧键已不再描述外观，改用 "+replacement+"："+strings.TrimSpace(raw))
 			report.CommentedKeys = append(report.CommentedKeys, key)
+			report.Changes = append(report.Changes, logger.LogChange{
+				Kind:     "convar",
+				Action:   "comment",
+				Key:      key,
+				OldValue: rest,
+				Note:     "旧键已不再描述外观，改用 " + replacement,
+			})
 			continue
 		}
 
@@ -267,12 +290,26 @@ func ApplyToCFG(text string, ch Crosshair, shareCode string) (string, WriteRepor
 		if key == "cl_crosshair_screen_height" {
 			out = append(out, managedPrefix+"已移至区块末尾（写尺寸类指令会重置该值）："+strings.TrimSpace(raw))
 			report.CommentedKeys = append(report.CommentedKeys, key)
+			report.Changes = append(report.Changes, logger.LogChange{
+				Kind:     "convar",
+				Action:   "comment",
+				Key:      key,
+				OldValue: rest,
+				Note:     "原位行已注释并移至受管区块末尾",
+			})
 			continue
 		}
 
 		if written[key] {
 			out = append(out, managedPrefix+"重复行已注释："+strings.TrimSpace(raw))
 			report.CommentedKeys = append(report.CommentedKeys, key)
+			report.Changes = append(report.Changes, logger.LogChange{
+				Kind:     "convar",
+				Action:   "comment",
+				Key:      key,
+				OldValue: rest,
+				Note:     "重复指令行已注释归档",
+			})
 			continue
 		}
 
@@ -309,10 +346,23 @@ func ApplyToCFG(text string, ch Crosshair, shareCode string) (string, WriteRepor
 		if got, ok := before[key]; ok {
 			if got != want {
 				report.ReplacedKeys = append(report.ReplacedKeys, key)
+				report.Changes = append(report.Changes, logger.LogChange{
+					Kind:     "convar",
+					Action:   "replace",
+					Key:      key,
+					OldValue: got,
+					NewValue: want,
+				})
 			}
 			continue
 		}
 		report.AppendedKeys = append(report.AppendedKeys, key)
+		report.Changes = append(report.Changes, logger.LogChange{
+			Kind:     "convar",
+			Action:   "add",
+			Key:      key,
+			NewValue: want,
+		})
 	}
 
 	// 区块前留一个空行，避免和最后一行粘连。

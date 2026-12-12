@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"cs2backup/internal/atomicfile"
+	"cs2backup/internal/logger"
 )
 
 // 受管区块起止标记与散落重复行归档前缀（与准星工坊区块完全独立，互不干扰）。
@@ -73,9 +74,10 @@ func RenderStandaloneCFG(vm Viewmodel) string {
 //
 // 所有切片均保证初始化为非 nil 空切片，避免 JSON 序列化为 null。
 type WriteReport struct {
-	ReplacedKeys  []string `json:"replaced_keys"`
-	AppendedKeys  []string `json:"appended_keys"`
-	CommentedKeys []string `json:"commented_keys"`
+	ReplacedKeys  []string           `json:"replaced_keys"`
+	AppendedKeys  []string           `json:"appended_keys"`
+	CommentedKeys []string           `json:"commented_keys"`
+	Changes       []logger.LogChange `json:"changes"`
 }
 
 // WriteToAutoexecText 将持枪视角受管区块写入 autoexec.cfg 文本，返回更新后文本与写入报告。
@@ -91,6 +93,7 @@ func WriteToAutoexecText(existing string, vm Viewmodel) (string, WriteReport) {
 		ReplacedKeys:  []string{},
 		AppendedKeys:  []string{},
 		CommentedKeys: []string{},
+		Changes:       []logger.LogChange{},
 	}
 
 	lines, eol, trailingNewline, bom := splitLinesWithMeta(existing)
@@ -100,11 +103,18 @@ func WriteToAutoexecText(existing string, vm Viewmodel) (string, WriteReport) {
 
 	before := collectExistingConvarValues(lines)
 	commentedSeen := make(map[string]bool, len(AllKeys))
-	recordCommented := func(key string) {
-		if !commentedSeen[key] {
-			commentedSeen[key] = true
-			report.CommentedKeys = append(report.CommentedKeys, key)
+	recordCommented := func(stmt convarEntry) {
+		if !commentedSeen[stmt.key] {
+			commentedSeen[stmt.key] = true
+			report.CommentedKeys = append(report.CommentedKeys, stmt.key)
 		}
+		report.Changes = append(report.Changes, logger.LogChange{
+			Kind:     "convar",
+			Action:   "comment",
+			Key:      stmt.key,
+			OldValue: stmt.value,
+			Note:     "散落持枪指令已注释归档，统一由受管区块生效",
+		})
 	}
 
 	start, end := findManagedBlock(lines)
@@ -119,10 +129,10 @@ func WriteToAutoexecText(existing string, vm Viewmodel) (string, WriteReport) {
 			continue
 		}
 
-		rewritten, commentedKeys := archiveScatteredViewmodelLine(raw)
+		rewritten, commentedStmts := archiveScatteredViewmodelLine(raw)
 		out = append(out, rewritten...)
-		for _, k := range commentedKeys {
-			recordCommented(k)
+		for _, st := range commentedStmts {
+			recordCommented(st)
 		}
 	}
 
@@ -137,9 +147,22 @@ func WriteToAutoexecText(existing string, vm Viewmodel) (string, WriteReport) {
 		if prev, ok := before[e.key]; ok {
 			if prev != e.value {
 				report.ReplacedKeys = append(report.ReplacedKeys, e.key)
+				report.Changes = append(report.Changes, logger.LogChange{
+					Kind:     "convar",
+					Action:   "replace",
+					Key:      e.key,
+					OldValue: prev,
+					NewValue: e.value,
+				})
 			}
 		} else {
 			report.AppendedKeys = append(report.AppendedKeys, e.key)
+			report.Changes = append(report.Changes, logger.LogChange{
+				Kind:     "convar",
+				Action:   "add",
+				Key:      e.key,
+				NewValue: e.value,
+			})
 		}
 	}
 
@@ -181,7 +204,7 @@ func ExportStandaloneFile(targetPath string, vm Viewmodel) error {
 	return err
 }
 
-func archiveScatteredViewmodelLine(raw string) ([]string, []string) {
+func archiveScatteredViewmodelLine(raw string) ([]string, []convarEntry) {
 	clean := stripCFGComment(raw)
 	if clean == "" {
 		return []string{raw}, nil
@@ -190,7 +213,7 @@ func archiveScatteredViewmodelLine(raw string) ([]string, []string) {
 	stmts := splitCFGStatements(clean)
 	var keptStmts []string
 	var vmStmts []string
-	var vmKeys []string
+	var vmEntries []convarEntry
 
 	for _, stmt := range stmts {
 		tokens := tokenizeCFGStatement(stmt)
@@ -198,7 +221,11 @@ func archiveScatteredViewmodelLine(raw string) ([]string, []string) {
 			key := strings.ToLower(strings.TrimSpace(tokens[0]))
 			if isViewmodelKey(key) {
 				vmStmts = append(vmStmts, stmt)
-				vmKeys = append(vmKeys, key)
+				val := ""
+				if len(tokens) > 1 {
+					val = strings.Join(tokens[1:], " ")
+				}
+				vmEntries = append(vmEntries, convarEntry{key: key, value: val})
 				continue
 			}
 		}
@@ -209,12 +236,12 @@ func archiveScatteredViewmodelLine(raw string) ([]string, []string) {
 		return []string{raw}, nil
 	}
 	if len(keptStmts) == 0 {
-		return []string{managedCommentPrefix + strings.TrimSpace(raw)}, vmKeys
+		return []string{managedCommentPrefix + strings.TrimSpace(raw)}, vmEntries
 	}
 	return []string{
 		strings.Join(keptStmts, "; "),
 		managedCommentPrefix + strings.Join(vmStmts, "; "),
-	}, vmKeys
+	}, vmEntries
 }
 
 func isViewmodelKey(key string) bool {

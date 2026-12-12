@@ -1,5 +1,6 @@
 import { ref } from 'vue'
 import { getSteamPath, getBackupPath, getCS2Path, getCS2CFGPath, detectSteamPath, openPathInExplorer } from '../utils/wails'
+import { shouldMirrorBackendLog } from '../utils/logMirror'
 
 export interface UsePathsOptions {
   showMessage: (msg: string, isError?: boolean) => void
@@ -104,12 +105,16 @@ export function usePaths(opts: UsePathsOptions) {
     try {
       const detected = await detectSteamPath()
       steamPathInput.value = detected
-      opts.logAction(`自动侦测 Steam 目录成功: ${detected}`)
+      if (shouldMirrorBackendLog()) {
+        opts.logAction(`自动侦测 Steam 目录成功: ${detected}`)
+      }
       await opts.reloadAfterPathChange()
     } catch (err) {
       const msg = `侦测失败: ${(err as Error)?.message || err}`
       opts.showMessage(msg, true)
-      opts.logAction(msg)
+      if (shouldMirrorBackendLog()) {
+        opts.logAction(msg)
+      }
     } finally {
       detecting.value = false
     }

@@ -245,7 +245,12 @@ func (s *AppService) ClearLogs() {
 
 // EmitLog appends a log entry to the buffer and emits a "log" event if emitter & context exist.
 func (s *AppService) EmitLog(level, message string) logger.LogEntry {
-	entry := s.logBuffer.Add(level, message)
+	return s.EmitStructuredLog(level, "", "", message, nil)
+}
+
+// EmitStructuredLog appends a structured log entry with category, target, and detailed changes.
+func (s *AppService) EmitStructuredLog(level, category, target, message string, changes []logger.LogChange) logger.LogEntry {
+	entry := s.logBuffer.AddStructured(level, category, target, message, changes)
 
 	s.mu.RLock()
 	emitter := s.emitter
@@ -266,6 +271,14 @@ func (s *AppService) LogInfo(msg string) logger.LogEntry {
 
 func (s *AppService) LogSuccess(msg string) logger.LogEntry {
 	return s.EmitLog(logger.LevelSuccess, msg)
+}
+
+func (s *AppService) LogSuccessDetail(category, target, msg string, changes []logger.LogChange) logger.LogEntry {
+	return s.EmitStructuredLog(logger.LevelSuccess, category, target, msg, changes)
+}
+
+func (s *AppService) LogInfoDetail(category, target, msg string, changes []logger.LogChange) logger.LogEntry {
+	return s.EmitStructuredLog(logger.LevelInfo, category, target, msg, changes)
 }
 
 func (s *AppService) LogWarning(msg string) logger.LogEntry {

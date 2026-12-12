@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"cs2backup/internal/atomicfile"
+	"cs2backup/internal/logger"
 )
 
 // ErrLocalConfigNodeNotFound is returned when an existing localconfig.vdf
@@ -290,14 +291,20 @@ func tokenizeWithOffsets(data []byte) []offsetToken {
 // SetLaunchOptions updates the LaunchOptions key under AppID 730 in localconfig.vdf,
 // preserving exact existing formatting, indentation, and structure without regex backtracking.
 func (m *LaunchOptionsManager) SetLaunchOptions(accountID, options string) error {
+	_, err := m.SetLaunchOptionsWithReport(accountID, options)
+	return err
+}
+
+// SetLaunchOptionsWithReport updates AppID 730 LaunchOptions and returns exact flag-level changes.
+func (m *LaunchOptionsManager) SetLaunchOptionsWithReport(accountID, options string) ([]logger.LogChange, error) {
 	if m.steamPath == "" {
-		return ErrSteamNotFound
+		return nil, ErrSteamNotFound
 	}
 
 	filePath := m.GetLocalConfigPath(accountID)
 	cfgDir := filepath.Dir(filePath)
 	if err := os.MkdirAll(cfgDir, 0755); err != nil {
-		return fmt.Errorf("failed to create config directory: %w", err)
+		return nil, fmt.Errorf("failed to create config directory: %w", err)
 	}
 
 	sanitized := SanitizeLaunchOptions(options)
@@ -308,10 +315,17 @@ func (m *LaunchOptionsManager) SetLaunchOptions(accountID, options string) error
 		if errors.Is(err, os.ErrNotExist) {
 			// Create new skeleton
 			skeleton := fmt.Sprintf("\"UserLocalConfigStore\"\n{\n\t\"Software\"\n\t{\n\t\t\"Valve\"\n\t\t{\n\t\t\t\"Steam\"\n\t\t\t{\n\t\t\t\t\"Apps\"\n\t\t\t\t{\n\t\t\t\t\t\"730\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"LaunchOptions\"\t\t\"%s\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n", escapedVal)
-			_, err := atomicfile.WriteInPlace(filePath, []byte(skeleton), atomicfile.Options{})
-			return err
+			if _, werr := atomicfile.WriteInPlace(filePath, []byte(skeleton), atomicfile.Options{}); werr != nil {
+				return nil, werr
+			}
+			return DiffLaunchOptions("", sanitized), nil
 		}
-		return fmt.Errorf("failed to read localconfig.vdf: %w", err)
+		return nil, fmt.Errorf("failed to read localconfig.vdf: %w", err)
+	}
+
+	oldOptions := ""
+	if parsedOld, parseErr := ParseLaunchOptions(bytes.NewReader(data)); parseErr == nil {
+		oldOptions = SanitizeLaunchOptions(parsedOld)
 	}
 
 	// Detect newline style
@@ -398,11 +412,136 @@ func (m *LaunchOptionsManager) SetLaunchOptions(accountID, options string) error
 		newBytes = append(newBytes, []byte(insertStr)...)
 		newBytes = append(newBytes, data[steamSectionOpen:]...)
 	} else {
-		return fmt.Errorf("%w (%s)", ErrLocalConfigNodeNotFound, filePath)
+		return nil, fmt.Errorf("%w (%s)", ErrLocalConfigNodeNotFound, filePath)
 	}
 
-	_, err = atomicfile.WriteInPlace(filePath, newBytes, atomicfile.Options{})
-	return err
+	if _, err = atomicfile.WriteInPlace(filePath, newBytes, atomicfile.Options{}); err != nil {
+		return nil, err
+	}
+	return DiffLaunchOptions(oldOptions, sanitized), nil
+}
+
+type launchFlagItem struct {
+	key string
+	val string
+}
+
+func parseLaunchOptionItems(raw string) []launchFlagItem {
+	tokens := splitLaunchTokens(SanitizeLaunchOptions(raw))
+	items := make([]launchFlagItem, 0, len(tokens))
+	seen := make(map[string]int, len(tokens))
+
+	for i := 0; i < len(tokens); i++ {
+		tok := tokens[i]
+		key := tok
+		val := "启用"
+		if (strings.HasPrefix(tok, "-") || strings.HasPrefix(tok, "+")) && i+1 < len(tokens) {
+			next := tokens[i+1]
+			if !strings.HasPrefix(next, "-") && !strings.HasPrefix(next, "+") {
+				val = next
+				i++
+			}
+		}
+		lowerKey := strings.ToLower(key)
+		if idx, exists := seen[lowerKey]; exists {
+			items[idx] = launchFlagItem{key: key, val: val}
+			continue
+		}
+		seen[lowerKey] = len(items)
+		items = append(items, launchFlagItem{key: key, val: val})
+	}
+	return items
+}
+
+func splitLaunchTokens(s string) []string {
+	var tokens []string
+	var cur strings.Builder
+	inQuote := false
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if b == '"' {
+			inQuote = !inQuote
+			cur.WriteByte(b)
+			continue
+		}
+		if !inQuote && b == ' ' {
+			if cur.Len() > 0 {
+				tokens = append(tokens, cur.String())
+				cur.Reset()
+			}
+			continue
+		}
+		cur.WriteByte(b)
+	}
+	if cur.Len() > 0 {
+		tokens = append(tokens, cur.String())
+	}
+	return tokens
+}
+
+// DiffLaunchOptions compares old and new CS2 launch option strings into structured flag/value changes.
+func DiffLaunchOptions(oldOpts, newOpts string) []logger.LogChange {
+	oldClean := SanitizeLaunchOptions(oldOpts)
+	newClean := SanitizeLaunchOptions(newOpts)
+	if oldClean == newClean {
+		return nil
+	}
+
+	changes := []logger.LogChange{
+		{
+			Kind:     "kv",
+			Action:   "replace",
+			Key:      "Apps/730/LaunchOptions",
+			OldValue: oldClean,
+			NewValue: newClean,
+		},
+	}
+
+	oldItems := parseLaunchOptionItems(oldClean)
+	newItems := parseLaunchOptionItems(newClean)
+
+	oldMap := make(map[string]launchFlagItem, len(oldItems))
+	for _, item := range oldItems {
+		oldMap[strings.ToLower(item.key)] = item
+	}
+	newMap := make(map[string]launchFlagItem, len(newItems))
+	for _, item := range newItems {
+		newMap[strings.ToLower(item.key)] = item
+	}
+
+	for _, item := range oldItems {
+		lk := strings.ToLower(item.key)
+		if _, exists := newMap[lk]; !exists {
+			changes = append(changes, logger.LogChange{
+				Kind:     "flag",
+				Action:   "remove",
+				Key:      item.key,
+				OldValue: item.val,
+			})
+		}
+	}
+	for _, item := range newItems {
+		lk := strings.ToLower(item.key)
+		if prev, exists := oldMap[lk]; exists {
+			if prev.val != item.val {
+				changes = append(changes, logger.LogChange{
+					Kind:     "flag",
+					Action:   "replace",
+					Key:      item.key,
+					OldValue: prev.val,
+					NewValue: item.val,
+				})
+			}
+		} else {
+			changes = append(changes, logger.LogChange{
+				Kind:     "flag",
+				Action:   "add",
+				Key:      item.key,
+				NewValue: item.val,
+			})
+		}
+	}
+	return changes
 }
 
 func isInsideApps(stack []string) bool {

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"cs2backup/internal/logger"
 	"cs2backup/internal/steam"
 )
 
@@ -215,8 +216,14 @@ func (s *Service) BackupUser(accountID string) error {
 //
 // 自动删除不该弹窗打断用户，但也不能毫无痕迹——上层拿到这个列表写进日志。
 func (s *Service) BackupUserWithReport(accountID string) ([]string, error) {
+	dropped, _, _, err := s.BackupUserWithDetailedReport(accountID)
+	return dropped, err
+}
+
+// BackupUserWithDetailedReport performs a user backup and returns dropped versions, snapshot info, and file-level changes.
+func (s *Service) BackupUserWithDetailedReport(accountID string) ([]string, *SnapshotInfo, []logger.LogChange, error) {
 	if accountID == "" {
-		return nil, errors.New("account ID cannot be empty")
+		return nil, nil, nil, errors.New("account ID cannot be empty")
 	}
 
 	unlock := s.lockAccount(accountID)
@@ -229,12 +236,12 @@ func (s *Service) BackupUserWithReport(accountID string) ([]string, error) {
 	s.mu.RUnlock()
 
 	if sp == "" || bp == "" {
-		return nil, errors.New("steam path or backup path is not configured")
+		return nil, nil, nil, errors.New("steam path or backup path is not configured")
 	}
 
 	// 备注留空：备份是快捷路径，要写备注的用户走「创建快照」。
-	_, dropped, err := CreateSnapshotWithRetention(sp, bp, accountID, "", keep)
-	return dropped, err
+	snap, dropped, changes, err := CreateSnapshotWithDiff(sp, bp, accountID, "", keep)
+	return dropped, snap, changes, err
 }
 
 // RestoreVersion 把账号还原到指定历史版本，并在还原前自动留底。
@@ -337,16 +344,22 @@ func (s *Service) RestoreUser(targetAccountID, sourceAccountID string) error {
 // RestoreUserSelective restores userdata/730 from backupPath/userdata_backup/<sourceAccountID>/730
 // into target userdata/730, either in full or restricted to selected categories.
 func (s *Service) RestoreUserSelective(targetAccountID, sourceAccountID string, categories []string) error {
+	_, err := s.RestoreUserSelectiveWithReport(targetAccountID, sourceAccountID, categories)
+	return err
+}
+
+// RestoreUserSelectiveWithReport restores userdata/730 and returns file-level and semantic command/key-value changes.
+func (s *Service) RestoreUserSelectiveWithReport(targetAccountID, sourceAccountID string, categories []string) (*RestoreResult, error) {
 	if targetAccountID == "" {
-		return errors.New("target account ID cannot be empty")
+		return nil, errors.New("target account ID cannot be empty")
 	}
 	if sourceAccountID == "" {
 		sourceAccountID = targetAccountID
 	}
 
-	selected, _, isFull, err := normalizeRestoreCategories(categories)
+	selected, canonical, isFull, err := normalizeRestoreCategories(categories)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	unlock := s.lockAccount(targetAccountID)
@@ -359,47 +372,70 @@ func (s *Service) RestoreUserSelective(targetAccountID, sourceAccountID string, 
 	s.mu.RUnlock()
 
 	if sp == "" || bp == "" {
-		return errors.New("steam path or backup path is not configured")
+		return nil, errors.New("steam path or backup path is not configured")
 	}
 
 	src := filepath.Join(bp, "userdata_backup", sourceAccountID, "730")
 	if fi, err := os.Stat(src); err != nil || !fi.IsDir() {
-		return fmt.Errorf("恢复源不存在: %s", src)
+		return nil, fmt.Errorf("恢复源不存在: %s", src)
 	}
 
 	dst := filepath.Join(sp, "userdata", targetAccountID, "730")
+	restoredFiles, changes := collectRestoreChanges(src, dst, selected)
 	rollbackDir := filepath.Join(bp, "restore_originals", "user_730", targetAccountID)
 
+	var dropped []string
 	// Save rollback point and automatic pre-restore snapshot of existing destination data if present.
 	if fi, err := os.Stat(dst); err == nil && fi.IsDir() {
 		if _, err := os.Stat(rollbackDir); err == nil {
 			_ = os.RemoveAll(rollbackDir)
 		}
 		if err := CopyDir(dst, rollbackDir); err != nil {
-			return fmt.Errorf("failed to create rollback snapshot at %s: %w", rollbackDir, err)
+			return nil, fmt.Errorf("failed to create rollback snapshot at %s: %w", rollbackDir, err)
 		}
-		if _, _, err := createSnapshotInternal(sp, bp, targetAccountID, "还原前自动留底", keep, false); err != nil {
-			return fmt.Errorf("还原前自动历史版本留底失败，已中止: %w", err)
+		var snapErr error
+		_, dropped, snapErr = createSnapshotInternal(sp, bp, targetAccountID, "还原前自动留底", keep, false)
+		if snapErr != nil {
+			return nil, fmt.Errorf("还原前自动历史版本留底失败，已中止: %w", snapErr)
 		}
 		if isFull {
 			if err := os.RemoveAll(dst); err != nil {
-				return fmt.Errorf("failed to clear destination directory %s: %w", dst, err)
+				return nil, fmt.Errorf("failed to clear destination directory %s: %w", dst, err)
 			}
 		}
 	}
 
 	if isFull {
-		return CopyDir(src, dst)
+		if err := CopyDir(src, dst); err != nil {
+			return nil, err
+		}
+	} else {
+		if err := CopyDirFiltered(src, dst, selected); err != nil {
+			return nil, err
+		}
 	}
-	return CopyDirFiltered(src, dst, selected)
+
+	return &RestoreResult{
+		DroppedVersions: dropped,
+		Selective:       !isFull,
+		Categories:      canonical,
+		RestoredFiles:   restoredFiles,
+		Changes:         changes,
+	}, nil
 }
 
 // BackupGameCFG backs up CS2 game configuration files according to the specified mode ("all", "custom", "selected").
 // Returns the number of files backed up.
 func (s *Service) BackupGameCFG(mode string, selectedFiles []string) (int, error) {
+	n, _, err := s.BackupGameCFGWithReport(mode, selectedFiles)
+	return n, err
+}
+
+// BackupGameCFGWithReport backs up CS2 game configuration files and returns detailed file changes.
+func (s *Service) BackupGameCFGWithReport(mode string, selectedFiles []string) (int, []logger.LogChange, error) {
 	cfgDir, err := s.GetCS2CFGPath()
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 
 	s.mu.RLock()
@@ -407,7 +443,7 @@ func (s *Service) BackupGameCFG(mode string, selectedFiles []string) (int, error
 	s.mu.RUnlock()
 
 	if bp == "" {
-		return 0, errors.New("backup path is not configured")
+		return 0, nil, errors.New("backup path is not configured")
 	}
 
 	// 通用 CFG 也走版本化：每次备份写进 cs2_cfg_versions/<时间戳>/，
@@ -422,29 +458,37 @@ func (s *Service) BackupGameCFG(mode string, selectedFiles []string) (int, error
 	}
 	targetDir := filepath.Join(versionsRoot, versionID)
 	if err := os.MkdirAll(targetDir, 0755); err != nil {
-		return 0, fmt.Errorf("failed to create target backup directory: %w", err)
+		return 0, nil, fmt.Errorf("failed to create target backup directory: %w", err)
 	}
 
 	fileCount := 0
+	var changes []logger.LogChange
 
 	if mode == "selected" {
 		allowedFiles := FilterSelectedCFGFiles(selectedFiles)
 		if len(allowedFiles) == 0 {
-			return 0, errors.New("未选择任何有效的 .cfg/.vcfg/.txt 配置文件")
+			return 0, nil, errors.New("未选择任何有效的 .cfg/.vcfg/.txt 配置文件")
 		}
 
 		for _, srcFile := range allowedFiles {
 			if fi, err := os.Stat(srcFile); err == nil && !fi.IsDir() {
-				dstFile := filepath.Join(targetDir, filepath.Base(srcFile))
+				baseName := filepath.Base(srcFile)
+				dstFile := filepath.Join(targetDir, baseName)
 				if err := CopyFile(srcFile, dstFile); err == nil {
 					fileCount++
+					changes = append(changes, logger.LogChange{
+						Kind:   "file",
+						Action: "add",
+						Key:    baseName,
+						Note:   "来源: " + ClassifyGameCFG(baseName),
+					})
 				}
 			}
 		}
 	} else {
 		entries, err := os.ReadDir(cfgDir)
 		if err != nil {
-			return 0, fmt.Errorf("failed to read CS2 cfg directory %s: %w", cfgDir, err)
+			return 0, nil, fmt.Errorf("failed to read CS2 cfg directory %s: %w", cfgDir, err)
 		}
 
 		for _, entry := range entries {
@@ -463,30 +507,36 @@ func (s *Service) BackupGameCFG(mode string, selectedFiles []string) (int, error
 					shouldBackup = true
 				}
 			default:
-				return 0, fmt.Errorf("unknown backup mode: %s", mode)
+				return 0, nil, fmt.Errorf("unknown backup mode: %s", mode)
 			}
 
 			if shouldBackup {
 				srcFile := filepath.Join(cfgDir, filename)
 				dstFile := filepath.Join(targetDir, filename)
 				if err := CopyFile(srcFile, dstFile); err != nil {
-					return fileCount, fmt.Errorf("failed to copy %s: %w", filename, err)
+					return fileCount, nil, fmt.Errorf("failed to copy %s: %w", filename, err)
 				}
 				fileCount++
+				changes = append(changes, logger.LogChange{
+					Kind:   "file",
+					Action: "add",
+					Key:    filename,
+					Note:   "来源: " + ClassifyGameCFG(filename),
+				})
 			}
 		}
 	}
 
 	if fileCount == 0 {
 		_ = os.RemoveAll(targetDir)
-		return 0, fmt.Errorf("备份完成，但没有文件被复制 (模式: %s)", mode)
+		return 0, nil, fmt.Errorf("备份完成，但没有文件被复制 (模式: %s)", mode)
 	}
 
 	// 镜像刷到最新版本。先写版本再刷镜像：镜像中途失败也不影响历史。
 	mirrorDir := filepath.Join(bp, "cs2_cfg")
 	_ = os.RemoveAll(mirrorDir)
 	if err := CopyDir(targetDir, mirrorDir); err != nil {
-		return fileCount, fmt.Errorf("备份成功但刷新镜像失败: %w", err)
+		return fileCount, changes, fmt.Errorf("备份成功但刷新镜像失败: %w", err)
 	}
 
 	// 按同一个上限裁剪历史。失败不影响本次备份成功。
@@ -495,15 +545,21 @@ func (s *Service) BackupGameCFG(mode string, selectedFiles []string) (int, error
 	s.mu.RUnlock()
 	_, _ = pruneVersionDirs(versionsRoot, keep)
 
-	return fileCount, nil
+	return fileCount, changes, nil
 }
 
 // RestoreGameCFG saves a rollback snapshot to restore_originals/cs2_cfg_global,
 // then restores all files and directories from backupPath/cs2_cfg to the CS2 game cfg directory.
 func (s *Service) RestoreGameCFG() (int, error) {
+	n, _, err := s.RestoreGameCFGWithReport()
+	return n, err
+}
+
+// RestoreGameCFGWithReport restores game/csgo/cfg and returns detailed file and command changes.
+func (s *Service) RestoreGameCFGWithReport() (int, []logger.LogChange, error) {
 	cfgDir, err := s.GetCS2CFGPath()
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 
 	s.mu.RLock()
@@ -511,10 +567,10 @@ func (s *Service) RestoreGameCFG() (int, error) {
 	s.mu.RUnlock()
 
 	if bp == "" {
-		return 0, errors.New("backup path is not configured")
+		return 0, nil, errors.New("backup path is not configured")
 	}
 
-	return s.restoreGameCFFrom(cfgDir, bp, filepath.Join(bp, "cs2_cfg"))
+	return s.restoreGameCFFromWithReport(cfgDir, bp, filepath.Join(bp, "cs2_cfg"))
 }
 
 // ListGameCFGVersions 返回通用 CFG 的历史版本 ID，最新的在前。
@@ -552,35 +608,43 @@ func (s *Service) ListGameCFGVersions() ([]string, error) {
 // 与 RestoreGameCFG 的区别：那个只认 `cs2_cfg` 镜像（最新一份），这个能回到
 // 任意一个历史版本。还原前同样会把当前状态存进 restore_originals。
 func (s *Service) RestoreGameCFGVersion(versionID string) (int, error) {
+	n, _, err := s.RestoreGameCFGVersionWithReport(versionID)
+	return n, err
+}
+
+// RestoreGameCFGVersionWithReport restores a game CFG version and returns detailed file and command changes.
+func (s *Service) RestoreGameCFGVersionWithReport(versionID string) (int, []logger.LogChange, error) {
 	if versionID == "" {
-		return 0, errors.New("version ID cannot be empty")
+		return 0, nil, errors.New("version ID cannot be empty")
 	}
 	cfgDir, err := s.GetCS2CFGPath()
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 
 	s.mu.RLock()
 	bp := s.backupPath
 	s.mu.RUnlock()
 	if bp == "" {
-		return 0, errors.New("backup path is not configured")
+		return 0, nil, errors.New("backup path is not configured")
 	}
 
 	versionDir := filepath.Join(bp, "cs2_cfg_versions", versionID)
 	if fi, err := os.Stat(versionDir); err != nil || !fi.IsDir() {
-		return 0, fmt.Errorf("通用 CFG 版本不存在: %s", versionID)
+		return 0, nil, fmt.Errorf("通用 CFG 版本不存在: %s", versionID)
 	}
 
-	return s.restoreGameCFFrom(cfgDir, bp, versionDir)
+	return s.restoreGameCFFromWithReport(cfgDir, bp, versionDir)
 }
 
-// restoreGameCFFrom 把 srcDir 里的文件铺到 cfgDir，并在动之前留一份还原点。
-func (s *Service) restoreGameCFFrom(cfgDir, bp, srcDir string) (int, error) {
+// restoreGameCFFromWithReport 把 srcDir 里的文件铺到 cfgDir，并在动之前留一份还原点与变更明细。
+func (s *Service) restoreGameCFFromWithReport(cfgDir, bp, srcDir string) (int, []logger.LogChange, error) {
 	entries, err := os.ReadDir(srcDir)
 	if err != nil || len(entries) == 0 {
-		return 0, errors.New("找不到 CS2 配置备份或备份目录为空")
+		return 0, nil, errors.New("找不到 CS2 配置备份或备份目录为空")
 	}
+
+	_, changes := collectRestoreChanges(srcDir, cfgDir, nil)
 
 	// Create rollback point of current game cfg
 	rollbackDir := filepath.Join(bp, "restore_originals", "cs2_cfg_global")
@@ -610,7 +674,7 @@ func (s *Service) restoreGameCFFrom(cfgDir, bp, srcDir string) (int, error) {
 		}
 	}
 
-	return fileCount, nil
+	return fileCount, changes, nil
 }
 
 // HasUserRollback checks if an automatic pre-restore rollback snapshot exists for the target account.
@@ -777,6 +841,12 @@ func (s *Service) GetSnapshots(accountID string) ([]SnapshotInfo, error) {
 
 // CreateSnapshot creates a new immutable snapshot of the account's userdata/730.
 func (s *Service) CreateSnapshot(accountID, note string) (*SnapshotInfo, error) {
+	snap, _, err := s.CreateSnapshotWithChanges(accountID, note)
+	return snap, err
+}
+
+// CreateSnapshotWithChanges creates an immutable snapshot and returns file-level diff against previous snapshot.
+func (s *Service) CreateSnapshotWithChanges(accountID, note string) (*SnapshotInfo, []logger.LogChange, error) {
 	unlock := s.lockAccount(accountID)
 	defer unlock()
 
@@ -785,11 +855,18 @@ func (s *Service) CreateSnapshot(accountID, note string) (*SnapshotInfo, error) 
 	bp := s.backupPath
 	s.mu.RUnlock()
 
-	return CreateSnapshot(sp, bp, accountID, note)
+	snap, _, changes, err := CreateSnapshotWithDiff(sp, bp, accountID, note, DefaultRetentionLimit)
+	return snap, changes, err
 }
 
 // RestoreSnapshot restores the specified snapshot into the target account userdata.
 func (s *Service) RestoreSnapshot(targetAccountID, snapshotID string) error {
+	_, err := s.RestoreSnapshotWithReport(targetAccountID, snapshotID)
+	return err
+}
+
+// RestoreSnapshotWithReport restores a snapshot and returns file-level and semantic command/key-value changes.
+func (s *Service) RestoreSnapshotWithReport(targetAccountID, snapshotID string) (*RestoreResult, error) {
 	unlock := s.lockAccount(targetAccountID)
 	defer unlock()
 
@@ -798,7 +875,23 @@ func (s *Service) RestoreSnapshot(targetAccountID, snapshotID string) error {
 	bp := s.backupPath
 	s.mu.RUnlock()
 
-	return RestoreSnapshot(sp, bp, targetAccountID, snapshotID)
+	if sp == "" || bp == "" {
+		return nil, errors.New("steam path and backup path must be configured")
+	}
+	snapDir := filepath.Join(bp, "snapshots", targetAccountID, snapshotID)
+	liveDst := filepath.Join(sp, "userdata", targetAccountID, "730")
+	restoredFiles, changes := collectRestoreChanges(snapDir, liveDst, nil)
+
+	if err := RestoreSnapshot(sp, bp, targetAccountID, snapshotID); err != nil {
+		return nil, err
+	}
+	return &RestoreResult{
+		DroppedVersions: []string{},
+		Selective:       false,
+		Categories:      append([]string(nil), AllRestoreCategories...),
+		RestoredFiles:   restoredFiles,
+		Changes:         changes,
+	}, nil
 }
 
 // DeleteSnapshot deletes the specified snapshot from disk and manifest.
