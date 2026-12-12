@@ -4,7 +4,10 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"sync"
+	"time"
 
+	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"cs2backup/internal/app"
@@ -12,15 +15,67 @@ import (
 	"cs2backup/internal/crosshair"
 	"cs2backup/internal/lan"
 	"cs2backup/internal/logger"
+	"cs2backup/internal/memopt"
 	"cs2backup/internal/steam"
+	"cs2backup/internal/tray"
 	"cs2backup/internal/video"
 	"cs2backup/internal/viewmodel"
 )
 
 // App struct manages Wails lifecycle and frontend bindings
 type App struct {
-	ctx        context.Context
-	appService *app.AppService
+	ctxMu           sync.RWMutex
+	ctx             context.Context
+	appService      *app.AppService
+	windowActivator func(ctx context.Context)
+	windowHider     func(ctx context.Context)
+	appQuitter      func(ctx context.Context)
+	eventEmitter    func(ctx context.Context, name string, data ...interface{})
+	trayStarter     func(opts tray.Options) (tray.Controller, error)
+
+	trayIcon       []byte
+	trayController tray.Controller
+	quitting       bool
+	inBackground   bool
+	memOptimizer   *memopt.Optimizer
+	bgTrimDelay    time.Duration
+	bgTrimTimer    *time.Timer
+}
+
+const (
+	secondInstanceEventName = "app:second-instance"
+	windowHiddenEventName   = "app:window-hidden"
+	windowShownEventName    = "app:window-shown"
+	defaultBgTrimDelay      = 4 * time.Second
+)
+
+// activateMainWindow restores and focuses the existing desktop window when a duplicate launch or tray click occurs.
+func activateMainWindow(ctx context.Context) {
+	if ctx == nil || ctx.Value("frontend") == nil {
+		return
+	}
+	if runtime.WindowIsMinimised(ctx) {
+		runtime.WindowUnminimise(ctx)
+	}
+	runtime.WindowShow(ctx)
+	if !runtime.WindowIsFullscreen(ctx) {
+		runtime.WindowSetAlwaysOnTop(ctx, true)
+		runtime.WindowSetAlwaysOnTop(ctx, false)
+	}
+}
+
+func hideMainWindow(ctx context.Context) {
+	if ctx == nil || ctx.Value("frontend") == nil {
+		return
+	}
+	runtime.WindowHide(ctx)
+}
+
+func quitDesktopApp(ctx context.Context) {
+	if ctx == nil || ctx.Value("frontend") == nil {
+		return
+	}
+	runtime.Quit(ctx)
 }
 
 // safeEventEmitter emits events only when a valid Wails context is active
@@ -41,14 +96,64 @@ func NewAppWithConfigDir(configDir string) *App {
 	svc := app.NewAppServiceWithConfigDir(configDir)
 	svc.SetEventEmitter(safeEventEmitter)
 	return &App{
-		appService: svc,
+		appService:      svc,
+		windowActivator: activateMainWindow,
+		windowHider:     hideMainWindow,
+		appQuitter:      quitDesktopApp,
+		eventEmitter:    safeEventEmitter,
+		memOptimizer:    memopt.NewOptimizer(),
+		bgTrimDelay:     defaultBgTrimDelay,
 	}
+}
+
+func (a *App) setTrayIcon(icon []byte) {
+	a.ctxMu.Lock()
+	a.trayIcon = icon
+	a.ctxMu.Unlock()
+}
+
+func (a *App) startTrayIfAvailable(ctx context.Context) {
+	a.ctxMu.Lock()
+	if a.trayController != nil {
+		a.ctxMu.Unlock()
+		return
+	}
+	starter := a.trayStarter
+	icon := a.trayIcon
+	a.ctxMu.Unlock()
+
+	if starter == nil {
+		// Skip spawning a real OS tray icon when running headless unit tests without Wails frontend.
+		if ctx == nil || ctx.Value("frontend") == nil {
+			return
+		}
+		starter = tray.Start
+	}
+
+	ctrl, err := starter(tray.Options{
+		Tooltip:   "CS2 个人配置备份工具",
+		IconBytes: icon,
+		OnShow:    a.showFromTray,
+		OnQuit:    a.quitFromTray,
+	})
+	if err != nil {
+		if a.appService != nil {
+			a.appService.LogWarning(fmt.Sprintf("系统托盘初始化失败，关闭窗口将直接退出: %v", err))
+		}
+		return
+	}
+
+	a.ctxMu.Lock()
+	a.trayController = ctrl
+	a.ctxMu.Unlock()
 }
 
 // startup is called when the app starts. The context is saved
 // so we can call runtime methods.
 func (a *App) startup(ctx context.Context) {
+	a.ctxMu.Lock()
 	a.ctx = ctx
+	a.ctxMu.Unlock()
 	a.appService.SetContext(ctx)
 
 	a.appService.SetDirectoryPicker(func(title string) (string, error) {
@@ -87,6 +192,156 @@ func (a *App) startup(ctx context.Context) {
 	// 首次启动没有保存过 Steam 路径时自动探一次，让首屏路径栏就有值，
 	// 也让备份服务拿到 Steam 目录（游戏 cfg、快照、准星都靠它）。
 	a.appService.EnsureSteamPath()
+
+	// 启动系统托盘以支持关闭窗口后后台常驻。
+	a.startTrayIfAvailable(ctx)
+}
+
+func (a *App) isInBackground() bool {
+	a.ctxMu.RLock()
+	defer a.ctxMu.RUnlock()
+	return a.inBackground
+}
+
+func (a *App) enterBackgroundMode(ctx context.Context) {
+	a.ctxMu.Lock()
+	a.inBackground = true
+	emitter := a.eventEmitter
+	optimizer := a.memOptimizer
+	delay := a.bgTrimDelay
+	if a.bgTrimTimer != nil {
+		a.bgTrimTimer.Stop()
+		a.bgTrimTimer = nil
+	}
+	if optimizer != nil && delay > 0 {
+		a.bgTrimTimer = time.AfterFunc(delay, func() {
+			if a.isInBackground() {
+				optimizer.TrimIfBackground()
+			}
+		})
+	}
+	a.ctxMu.Unlock()
+
+	if emitter != nil {
+		emitter(ctx, windowHiddenEventName)
+	}
+	if a.appService != nil {
+		a.appService.LogInfo("主窗口已最小化至系统托盘并在后台运行（已启用低内存模式）")
+	}
+	if optimizer != nil {
+		go func() {
+			if a.isInBackground() {
+				optimizer.EnterBackground()
+			}
+		}()
+	}
+}
+
+func (a *App) exitBackgroundMode(ctx context.Context) {
+	a.ctxMu.Lock()
+	wasBackground := a.inBackground
+	a.inBackground = false
+	if a.bgTrimTimer != nil {
+		a.bgTrimTimer.Stop()
+		a.bgTrimTimer = nil
+	}
+	optimizer := a.memOptimizer
+	emitter := a.eventEmitter
+	a.ctxMu.Unlock()
+
+	if optimizer != nil {
+		optimizer.EnterForeground()
+	}
+	if wasBackground && emitter != nil {
+		emitter(ctx, windowShownEventName)
+	}
+}
+
+// beforeClose intercepts the window close button to hide into the system tray unless an explicit quit was requested.
+func (a *App) beforeClose(ctx context.Context) bool {
+	a.ctxMu.RLock()
+	quitting := a.quitting
+	hasTray := a.trayController != nil
+	hider := a.windowHider
+	savedCtx := a.ctx
+	a.ctxMu.RUnlock()
+
+	if quitting || !hasTray {
+		return false
+	}
+	if ctx == nil {
+		ctx = savedCtx
+	}
+	if hider != nil {
+		hider(ctx)
+	}
+	a.enterBackgroundMode(ctx)
+	return true
+}
+
+func (a *App) showFromTray() {
+	a.ctxMu.RLock()
+	ctx := a.ctx
+	activator := a.windowActivator
+	a.ctxMu.RUnlock()
+
+	a.exitBackgroundMode(ctx)
+	if activator != nil {
+		activator(ctx)
+	}
+}
+
+func (a *App) quitFromTray() {
+	a.ctxMu.Lock()
+	a.quitting = true
+	ctx := a.ctx
+	quitter := a.appQuitter
+	a.ctxMu.Unlock()
+
+	if quitter != nil {
+		quitter(ctx)
+	}
+}
+
+func (a *App) shutdown(_ context.Context) {
+	a.ctxMu.Lock()
+	if a.bgTrimTimer != nil {
+		a.bgTrimTimer.Stop()
+		a.bgTrimTimer = nil
+	}
+	ctrl := a.trayController
+	a.trayController = nil
+	a.ctxMu.Unlock()
+
+	if ctrl != nil {
+		ctrl.Stop()
+	}
+	if a.appService != nil {
+		a.appService.Shutdown()
+	}
+}
+
+// onSecondInstanceLaunch handles duplicate launch notifications forwarded by Wails SingleInstanceLock.
+func (a *App) onSecondInstanceLaunch(data options.SecondInstanceData) {
+	a.ctxMu.RLock()
+	ctx := a.ctx
+	activator := a.windowActivator
+	emitter := a.eventEmitter
+	a.ctxMu.RUnlock()
+
+	a.exitBackgroundMode(ctx)
+
+	if activator != nil {
+		activator(ctx)
+	}
+
+	if a.appService != nil {
+		a.appService.LogInfo("检测到重复启动请求，已激活当前窗口")
+	}
+
+	if emitter != nil {
+		emitter(ctx, secondInstanceEventName, data)
+	}
 }
 
 // GetAppInfo returns application metadata

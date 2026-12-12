@@ -12,13 +12,13 @@ import (
 //go:embed all:frontend/dist
 var assets embed.FS
 
-func main() {
-	// Create an instance of the app structure
-	app := NewApp()
-	app.SetAssets(assets)
+//go:embed img/app_icon.ico
+var trayIcon []byte
 
-	// Create application with options
-	err := wails.Run(&options.App{
+const singleInstanceUniqueID = "cs2backup-config-sync-single-instance"
+
+func newAppOptions(app *App) *options.App {
+	return &options.App{
 		Title:     "CS2个人配置备份工具",
 		Width:     1360,
 		Height:    850,
@@ -29,6 +29,12 @@ func main() {
 		},
 		BackgroundColour: &options.RGBA{R: 32, G: 32, B: 32, A: 255},
 		OnStartup:        app.startup,
+		OnBeforeClose:    app.beforeClose,
+		OnShutdown:       app.shutdown,
+		SingleInstanceLock: &options.SingleInstanceLock{
+			UniqueId:               singleInstanceUniqueID,
+			OnSecondInstanceLaunch: app.onSecondInstanceLaunch,
+		},
 		Bind: []interface{}{
 			app,
 		},
@@ -38,7 +44,17 @@ func main() {
 			DisableWindowIcon:    false,
 			Theme:                windows.Dark,
 		},
-	})
+	}
+}
+
+func main() {
+	// Create an instance of the app structure
+	app := NewApp()
+	app.SetAssets(assets)
+	app.setTrayIcon(trayIcon)
+
+	// Create application with options
+	err := wails.Run(newAppOptions(app))
 
 	if err != nil {
 		println("Error:", err.Error())

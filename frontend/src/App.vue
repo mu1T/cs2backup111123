@@ -11,6 +11,7 @@ import {
   getLogs,
   clearLogs,
   subscribeToLogs,
+  onWailsEvent,
   isWailsAvailable,
   getLANServerStatus,
 } from './utils/wails'
@@ -23,6 +24,7 @@ const isDesktop = query.get('mode') !== 'share' && (isWailsAvailable() || import
 const activeTab = ref<ActiveTab>('local')
 const logs = ref<LogEntry[]>([])
 const lanRunning = ref(false)
+const isBackgroundSuspended = ref(false)
 const appInfo = ref<AppInfo>({
   name: 'CS2 Config Backup & Sync',
   version: '',
@@ -31,8 +33,76 @@ const appInfo = ref<AppInfo>({
   arch: 'amd64',
 })
 
+const HIBERNATE_DELAY_MS = 3000
+const BACKGROUND_LOG_LIMIT = 100
+
 let unsubscribeLogs: (() => void) | null = null
+let unsubscribeSecondInstance: (() => void) | null = null
+let unsubscribeWindowHidden: (() => void) | null = null
+let unsubscribeWindowShown: (() => void) | null = null
 let lanPollTimer: number | null = null
+let hibernateTimer: number | null = null
+let noticeTimer: number | null = null
+const systemNotice = ref('')
+
+const stopLanPolling = () => {
+  if (lanPollTimer !== null) {
+    window.clearInterval(lanPollTimer)
+    lanPollTimer = null
+  }
+}
+
+const startLanPolling = () => {
+  stopLanPolling()
+  lanPollTimer = window.setInterval(refreshLanStatus, 5000)
+}
+
+const clearHibernateTimer = () => {
+  if (hibernateTimer !== null) {
+    window.clearTimeout(hibernateTimer)
+    hibernateTimer = null
+  }
+}
+
+const handleWindowHidden = () => {
+  stopLanPolling()
+  clearHibernateTimer()
+  hibernateTimer = window.setTimeout(() => {
+    isBackgroundSuspended.value = true
+    if (logs.value.length > BACKGROUND_LOG_LIMIT) {
+      logs.value = logs.value.slice(-BACKGROUND_LOG_LIMIT)
+    }
+    hibernateTimer = null
+  }, HIBERNATE_DELAY_MS)
+}
+
+const handleWindowShown = async () => {
+  clearHibernateTimer()
+  const wasSuspended = isBackgroundSuspended.value
+  isBackgroundSuspended.value = false
+  startLanPolling()
+  await refreshLanStatus()
+  if (wasSuspended) {
+    try {
+      logs.value = await getLogs()
+    } catch {
+      // 恢复日志失败时保留当前内存中的日志
+    }
+  }
+}
+
+const showSystemNotice = (message: string) => {
+  systemNotice.value = message
+  if (noticeTimer !== null) {
+    window.clearTimeout(noticeTimer)
+  }
+  noticeTimer = window.setTimeout(() => {
+    if (systemNotice.value === message) {
+      systemNotice.value = ''
+    }
+    noticeTimer = null
+  }, 3500)
+}
 
 const handleTabChange = (tab: ActiveTab) => {
   activeTab.value = tab
@@ -85,13 +155,27 @@ onMounted(async () => {
     }
   })
 
+  // 检测到重复启动并由后端唤起当前窗口时，给出短暂提示
+  unsubscribeSecondInstance = onWailsEvent('app:second-instance', () => {
+    showSystemNotice('程序已在运行，已激活当前窗口')
+  })
+
+  // 窗口最小化至系统托盘时暂停轮询并延时卸载重视图释放 WebView2 内存，恢复时自动重载
+  unsubscribeWindowHidden = onWailsEvent('app:window-hidden', handleWindowHidden)
+  unsubscribeWindowShown = onWailsEvent('app:window-shown', handleWindowShown)
+
   await refreshLanStatus()
-  lanPollTimer = window.setInterval(refreshLanStatus, 5000)
+  startLanPolling()
 })
 
 onUnmounted(() => {
   if (unsubscribeLogs) unsubscribeLogs()
-  if (lanPollTimer) window.clearInterval(lanPollTimer)
+  if (unsubscribeSecondInstance) unsubscribeSecondInstance()
+  if (unsubscribeWindowHidden) unsubscribeWindowHidden()
+  if (unsubscribeWindowShown) unsubscribeWindowShown()
+  stopLanPolling()
+  clearHibernateTimer()
+  if (noticeTimer !== null) window.clearTimeout(noticeTimer)
 })
 </script>
 
@@ -108,8 +192,14 @@ onUnmounted(() => {
       @open-lan="handleTabChange('lan')"
     />
 
+    <transition name="fade">
+      <div v-if="systemNotice" class="system-notice" role="status" aria-live="polite">
+        {{ systemNotice }}
+      </div>
+    </transition>
+
     <main class="main-content">
-      <transition name="fade" mode="out-in">
+      <transition v-if="!isBackgroundSuspended" name="fade" mode="out-in">
         <LocalBackupView
           v-if="activeTab === 'local'"
           key="local"
@@ -129,12 +219,29 @@ onUnmounted(() => {
 
 <style scoped>
 .app-layout {
+  position: relative;
   display: flex;
   flex-direction: column;
   width: 100vw;
   height: 100vh;
   background-color: var(--bg-app);
   overflow: hidden;
+}
+
+.system-notice {
+  position: fixed;
+  top: 56px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1200;
+  padding: 8px 16px;
+  border-radius: 6px;
+  background-color: var(--bg-surface-alt);
+  border: 1px solid var(--tone-info-stroke);
+  color: var(--color-text);
+  font-size: 13px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
+  pointer-events: none;
 }
 
 .main-content {

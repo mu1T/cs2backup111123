@@ -536,3 +536,22 @@ func (s *AppService) GetCS2CFGPath() (string, error) {
 	}
 	return svc.GetCS2CFGPath()
 }
+
+// Shutdown releases background network listeners and client resources before app exit.
+func (s *AppService) Shutdown() {
+	s.mu.RLock()
+	lanSrv := s.lanServer
+	discovery := s.discoveryService
+	lanClient := s.lanClient
+	s.mu.RUnlock()
+
+	if lanSrv != nil {
+		_ = lanSrv.Stop()
+	}
+	if discovery != nil {
+		_ = discovery.Stop()
+	}
+	if lanClient != nil {
+		lanClient.Close()
+	}
+}

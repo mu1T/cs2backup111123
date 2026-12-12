@@ -6,9 +6,12 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/wailsapp/wails/v2/pkg/options"
+
 	"cs2backup/internal/lan"
 	"cs2backup/internal/logger"
 	"cs2backup/internal/steam"
+	"cs2backup/internal/tray"
 
 	"cs2backup/internal/testutil"
 )
@@ -506,5 +509,160 @@ func TestApp_OpenPathInExplorer(t *testing.T) {
 	}
 	if openedPath != filepath.Clean(existingDir) {
 		t.Errorf("expected openedPath=%s, got %s", filepath.Clean(existingDir), openedPath)
+	}
+}
+
+func TestApp_SingleInstanceOptions(t *testing.T) {
+	tempDir := testutil.TempDir(t)
+	app := NewAppWithConfigDir(filepath.Join(tempDir, "config"))
+	opts := newAppOptions(app)
+
+	if opts.SingleInstanceLock == nil {
+		t.Fatalf("expected SingleInstanceLock to be configured")
+	}
+	if opts.SingleInstanceLock.UniqueId != singleInstanceUniqueID {
+		t.Errorf("UniqueId = %q, want %q", opts.SingleInstanceLock.UniqueId, singleInstanceUniqueID)
+	}
+	if opts.SingleInstanceLock.OnSecondInstanceLaunch == nil {
+		t.Fatalf("expected OnSecondInstanceLaunch callback to be configured")
+	}
+}
+
+func TestApp_OnSecondInstanceLaunch(t *testing.T) {
+	restoreDetect := steam.SetSteamPathDetectorForTesting(func() (string, error) {
+		return "", steam.ErrSteamNotFound
+	})
+	defer restoreDetect()
+
+	tempDir := testutil.TempDir(t)
+	app := NewAppWithConfigDir(filepath.Join(tempDir, "config"))
+
+	type ctxKey string
+	testCtx := context.WithValue(context.Background(), ctxKey("marker"), "ok")
+	app.startup(testCtx)
+
+	var activatedCtx context.Context
+	app.windowActivator = func(ctx context.Context) {
+		activatedCtx = ctx
+	}
+
+	var emittedEvent string
+	var emittedArgs []interface{}
+	app.eventEmitter = func(ctx context.Context, name string, data ...interface{}) {
+		emittedEvent = name
+		emittedArgs = data
+	}
+
+	launchData := options.SecondInstanceData{
+		Args:             []string{"--reopen"},
+		WorkingDirectory: tempDir,
+	}
+	app.onSecondInstanceLaunch(launchData)
+
+	if activatedCtx != testCtx {
+		t.Fatalf("expected windowActivator to receive startup context")
+	}
+	if emittedEvent != secondInstanceEventName {
+		t.Errorf("emittedEvent = %q, want %q", emittedEvent, secondInstanceEventName)
+	}
+	if len(emittedArgs) != 1 {
+		t.Fatalf("expected 1 emitted arg, got %d", len(emittedArgs))
+	}
+	gotData, ok := emittedArgs[0].(options.SecondInstanceData)
+	if !ok || gotData.WorkingDirectory != tempDir || len(gotData.Args) != 1 || gotData.Args[0] != "--reopen" {
+		t.Errorf("unexpected emitted SecondInstanceData: %#v", emittedArgs[0])
+	}
+
+	logs := app.GetLogs()
+	if len(logs) == 0 {
+		t.Fatalf("expected log entry for second instance")
+	}
+	last := logs[len(logs)-1]
+	if last.Level != logger.LevelInfo || last.Message != "检测到重复启动请求，已激活当前窗口" {
+		t.Errorf("unexpected log entry: %+v", last)
+	}
+
+	// Default activator must be a safe no-op when ctx has no Wails frontend attached.
+	activateMainWindow(nil)
+	activateMainWindow(context.Background())
+}
+
+type fakeTrayController struct {
+	stopped bool
+}
+
+func (f *fakeTrayController) Stop() {
+	f.stopped = true
+}
+
+func TestApp_BackgroundResidencyLifecycle(t *testing.T) {
+	restoreDetect := steam.SetSteamPathDetectorForTesting(func() (string, error) {
+		return "", steam.ErrSteamNotFound
+	})
+	defer restoreDetect()
+
+	tempDir := testutil.TempDir(t)
+	app := NewAppWithConfigDir(filepath.Join(tempDir, "config"))
+	app.bgTrimDelay = 0 // avoid spawning delayed timer in unit test
+
+	opts := newAppOptions(app)
+	if opts.OnBeforeClose == nil || opts.OnShutdown == nil {
+		t.Fatalf("expected OnBeforeClose and OnShutdown to be configured")
+	}
+
+	fakeTray := &fakeTrayController{}
+	var capturedTrayOpts tray.Options
+	app.trayStarter = func(o tray.Options) (tray.Controller, error) {
+		capturedTrayOpts = o
+		return fakeTray, nil
+	}
+
+	hiddenCount := 0
+	shownCount := 0
+	quitCount := 0
+	var events []string
+	app.windowHider = func(context.Context) { hiddenCount++ }
+	app.windowActivator = func(context.Context) { shownCount++ }
+	app.appQuitter = func(context.Context) { quitCount++ }
+	app.eventEmitter = func(_ context.Context, name string, _ ...interface{}) {
+		events = append(events, name)
+	}
+
+	app.startup(context.Background())
+	if capturedTrayOpts.OnShow == nil || capturedTrayOpts.OnQuit == nil {
+		t.Fatalf("expected tray callbacks to be registered")
+	}
+
+	// Closing the window hides to tray and prevents exit.
+	if prevent := app.beforeClose(context.Background()); !prevent {
+		t.Fatalf("expected beforeClose to prevent exit when tray is active")
+	}
+	if hiddenCount != 1 || !app.isInBackground() {
+		t.Fatalf("expected window hidden and inBackground=true, hiddenCount=%d bg=%v", hiddenCount, app.isInBackground())
+	}
+
+	// Clicking tray icon restores window and exits background mode.
+	capturedTrayOpts.OnShow()
+	if shownCount != 1 || app.isInBackground() {
+		t.Fatalf("expected window shown and inBackground=false, shownCount=%d bg=%v", shownCount, app.isInBackground())
+	}
+
+	// Clicking Quit in tray menu marks quitting=true and allows beforeClose to proceed.
+	capturedTrayOpts.OnQuit()
+	if quitCount != 1 {
+		t.Fatalf("expected appQuitter called once, got %d", quitCount)
+	}
+	if prevent := app.beforeClose(context.Background()); prevent {
+		t.Fatalf("expected beforeClose to allow exit after tray quit")
+	}
+
+	// Shutdown stops the tray icon cleanly.
+	app.shutdown(context.Background())
+	if !fakeTray.stopped {
+		t.Fatalf("expected tray controller Stop() to be called on shutdown")
+	}
+
+	if len(events) < 2 || events[0] != windowHiddenEventName || events[1] != windowShownEventName {
+		t.Errorf("unexpected lifecycle events: %v", events)
 	}
 }
