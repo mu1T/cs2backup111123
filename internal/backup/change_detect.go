@@ -28,8 +28,8 @@ type AccountChangeSummary struct {
 
 // DetectAccountChanges compares live userdata/<accountID>/730 files against the latest backup.
 func (s *Service) DetectAccountChanges(accountID string) (*AccountChangeSummary, error) {
+	sp := s.effectiveSteamPath()
 	s.mu.RLock()
-	sp := s.steamPath
 	bp := s.backupPath
 	s.mu.RUnlock()
 
@@ -161,25 +161,34 @@ func DetectAccountChanges(steamPath, backupPath, accountID string) (*AccountChan
 	return summary, nil
 }
 
+const preRestoreSnapshotNote = "还原前自动留底"
+
 func loadLatestBackupHashes(backupPath, accountID string) (map[string]string, bool, error) {
 	m, err := loadManifest(backupPath, accountID)
-	if err == nil && m != nil && len(m.Snapshots) > 0 && len(m.Snapshots[0].FileHashes) > 0 {
+	hasManifestHead := err == nil && m != nil && len(m.Snapshots) > 0 && len(m.Snapshots[0].FileHashes) > 0
+	// Immediately after a restore, Snapshots[0] is the pre-restore archive ("还原前自动留底")
+	// rather than the restored state. Compare against the synced userdata_backup mirror instead
+	// so the change sniffer does not emit a false positive right after restoring.
+	if hasManifestHead && m.Snapshots[0].Note != preRestoreSnapshotNote {
 		return m.Snapshots[0].FileHashes, true, nil
 	}
 
 	legacyDir := filepath.Join(backupPath, "userdata_backup", accountID, "730")
 	fi, statErr := os.Stat(legacyDir)
-	if statErr != nil || !fi.IsDir() {
-		return nil, false, nil
+	if statErr == nil && fi.IsDir() {
+		hashes, _, hashErr := hashDirectoryFiles(legacyDir)
+		if hashErr != nil {
+			return nil, false, hashErr
+		}
+		if len(hashes) > 0 {
+			return hashes, true, nil
+		}
 	}
-	hashes, _, err := hashDirectoryFiles(legacyDir)
-	if err != nil {
-		return nil, false, err
+
+	if hasManifestHead {
+		return m.Snapshots[0].FileHashes, true, nil
 	}
-	if len(hashes) == 0 {
-		return nil, false, nil
-	}
-	return hashes, true, nil
+	return nil, false, nil
 }
 
 func hashDirectoryFiles(rootDir string) (map[string]string, map[string]struct{}, error) {

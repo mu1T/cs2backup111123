@@ -56,9 +56,7 @@ func (s *Service) resolveConfigFilePath(accountID, relPath string) (string, erro
 			return "", fmt.Errorf("invalid accountID: %s", accountID)
 		}
 
-		s.mu.RLock()
-		sp := s.steamPath
-		s.mu.RUnlock()
+		sp := s.effectiveSteamPath()
 		if sp == "" {
 			return "", errors.New("steam installation path is not set")
 		}

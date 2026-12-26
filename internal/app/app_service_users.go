@@ -38,11 +38,11 @@ func (s *AppService) GetRemoteBackups() []steam.UserCardInfo {
 	bkSvc := s.backupService
 	s.mu.RUnlock()
 	if bkSvc == nil {
-		return nil
+		return []steam.UserCardInfo{}
 	}
 	backedUp, err := bkSvc.GetBackedUpAccounts()
 	if err != nil {
-		return nil
+		return []steam.UserCardInfo{}
 	}
 	bp := bkSvc.GetBackupPath()
 	cards := make([]steam.UserCardInfo, 0)

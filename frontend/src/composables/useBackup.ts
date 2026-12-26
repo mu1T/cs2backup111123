@@ -180,6 +180,7 @@ export function useBackup(opts: UseBackupOptions) {
         } else {
           if (mirror) opts.logAction(`正在将快照 [${payload.sourceId}] 还原至账号 [${accountID}]...`)
           await restoreSnapshot(accountID, payload.sourceId)
+          await opts.reloadSnapshots(accountID)
           opts.showMessage(`快照 [${payload.sourceId}] 已成功还原至账号 [${accountID}]！`)
           if (mirror) opts.logAction(`账号 [${accountID}] 快照 [${payload.sourceId}] 还原成功`)
         }
@@ -194,6 +195,7 @@ export function useBackup(opts: UseBackupOptions) {
           if (mirror) opts.logAction(`正在将账号 [${payload.sourceId}] 的配置克隆还原至账号 [${accountID}]...`)
           // 签名顺序：RestoreUser(目标账号, 来源账号)——目标是被覆盖的一方
           await restoreUser(accountID, payload.sourceId)
+          await opts.reloadSnapshots(accountID)
           opts.showMessage(`已成功将账号 [${payload.sourceId}] 的配置克隆还原至账号 [${accountID}]！`)
           if (mirror) opts.logAction(`账号 [${accountID}] 跨账号克隆还原成功 (源: ${payload.sourceId})`)
         }
@@ -207,6 +209,7 @@ export function useBackup(opts: UseBackupOptions) {
         } else {
           if (mirror) opts.logAction(`正在将账号 [${accountID}] 本地备份还原...`)
           await restoreUser(accountID, accountID)
+          await opts.reloadSnapshots(accountID)
           opts.showMessage(`账号 [${accountID}] 配置已还原，原配置已备份至 restore_originals。`)
           if (mirror) opts.logAction(`用户 [${accountID}] 配置恢复成功`)
         }

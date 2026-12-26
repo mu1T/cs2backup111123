@@ -338,3 +338,54 @@ func TestService_RestoreSelective_InvalidCategory(t *testing.T) {
 		t.Fatal("expected error for unknown category")
 	}
 }
+
+func TestService_RestoreUserSelective_OverwritesReadOnlyVideoConfig(t *testing.T) {
+	steamDir, backupDir, configDir := setupTestEnvironment(t)
+	svc, err := NewService(configDir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.SetSteamPath(steamDir)
+	if err := svc.SetBackupPath(backupDir); err != nil {
+		t.Fatal(err)
+	}
+
+	const srcAcc = "111001"
+	const dstAcc = "222001"
+
+	srcRoot := filepath.Join(steamDir, "userdata", srcAcc, "730")
+	dstRoot := filepath.Join(steamDir, "userdata", dstAcc, "730")
+
+	writeTestFiles(t, srcRoot, map[string]string{
+		"local/cfg/cs2_user_keys_0_slot0.vcfg": "SRC_KEYS",
+		"local/cfg/cs2_video.txt":              "SRC_VIDEO_NEW",
+	})
+	writeTestFiles(t, dstRoot, map[string]string{
+		"local/cfg/cs2_user_keys_0_slot0.vcfg": "DST_KEYS",
+		"local/cfg/cs2_video.txt":              "DST_VIDEO_LOCKED",
+	})
+
+	srcVideo := filepath.Join(srcRoot, "local", "cfg", "cs2_video.txt")
+	dstVideo := filepath.Join(dstRoot, "local", "cfg", "cs2_video.txt")
+	if err := os.Chmod(srcVideo, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(srcVideo, 0o644) }()
+	if err := os.Chmod(dstVideo, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(dstVideo, 0o644) }()
+
+	if err := svc.BackupUser(srcAcc); err != nil {
+		t.Fatalf("BackupUser failed: %v", err)
+	}
+
+	// Partial selective restore (2 of 5 categories -> CopyDirFiltered path) with locked dst cs2_video.txt.
+	if err := svc.RestoreUserSelective(dstAcc, srcAcc, []string{RestoreCategoryKeys, RestoreCategoryVideo}); err != nil {
+		t.Fatalf("RestoreUserSelective onto read-only cs2_video.txt failed: %v", err)
+	}
+
+	if got := string(readTestFile(t, dstVideo)); got != "SRC_VIDEO_NEW" {
+		t.Fatalf("dst cs2_video.txt = %q, want %q", got, "SRC_VIDEO_NEW")
+	}
+}

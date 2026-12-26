@@ -184,7 +184,7 @@ func WriteAutoexecFile(autoexecPath string, vm Viewmodel) (*WriteReport, error) 
 	}
 
 	updated, report := WriteToAutoexecText(string(original), vm)
-	if _, err := atomicfile.Write(path, []byte(updated), atomicfile.Options{}); err != nil {
+	if _, err := atomicfile.Write(path, []byte(updated), atomicfile.Options{Backup: true}); err != nil {
 		return nil, err
 	}
 	return &report, nil

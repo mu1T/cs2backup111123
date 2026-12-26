@@ -1,6 +1,7 @@
 import { ref } from 'vue'
 import { isSteamRunning, isCS2Running, startSteam, shutdownSteam, switchSteamAccount } from '../utils/wails'
 import type { UserCardInfo } from '../types'
+import { shouldMirrorBackendLog } from '../utils/logMirror'
 
 const CS2_RUNNING_SWITCH_BLOCK_MSG = '检测到 CS2 正在运行，请先退出游戏后再切换账号'
 
@@ -23,6 +24,9 @@ export interface UseSteamProcessOptions {
  * 混在一起时，「切换账号到底刷新了哪些东西」要靠通读整个文件才能回答。
  */
 export function useSteamProcess(opts: UseSteamProcessOptions) {
+  const mirrorLog = (msg: string) => {
+    if (shouldMirrorBackendLog()) opts.logAction(msg)
+  }
   const isSteamActive = ref(false)
   const steamCheckLoading = ref(false)
   const steamActionLoading = ref(false)
@@ -45,16 +49,16 @@ export function useSteamProcess(opts: UseSteamProcessOptions) {
 
   async function shutdown() {
     steamActionLoading.value = true
-    opts.logAction('正在退出 Steam 客户端...')
+    mirrorLog('正在退出 Steam 客户端...')
     try {
       await shutdownSteam()
       isSteamActive.value = false
       opts.showMessage('Steam 客户端已安全退出')
-      opts.logAction('Steam 客户端已成功退出')
+      mirrorLog('Steam 客户端已成功退出')
     } catch (err) {
       const msg = (err as Error)?.message || err
       opts.showMessage(`退出 Steam 失败: ${msg}`, true)
-      opts.logAction(`退出 Steam 失败: ${msg}`)
+      mirrorLog(`退出 Steam 失败: ${msg}`)
     } finally {
       steamActionLoading.value = false
     }
@@ -68,16 +72,16 @@ export function useSteamProcess(opts: UseSteamProcessOptions) {
    */
   async function start(launchGame = true) {
     steamActionLoading.value = true
-    opts.logAction(launchGame ? '正在启动 Steam 并运行 CS2...' : '正在后台启动 Steam 客户端...')
+    mirrorLog(launchGame ? '正在启动 Steam 并运行 CS2...' : '正在后台启动 Steam 客户端...')
     try {
       await startSteam(launchGame)
       isSteamActive.value = true
       opts.showMessage(launchGame ? 'Steam 已启动并拉起 CS2！' : 'Steam 客户端已启动！')
-      opts.logAction(launchGame ? 'Steam 及 CS2 启动成功' : 'Steam 客户端启动成功')
+      mirrorLog(launchGame ? 'Steam 及 CS2 启动成功' : 'Steam 客户端启动成功')
     } catch (err) {
       const msg = (err as Error)?.message || err
       opts.showMessage(`启动 Steam 失败: ${msg}`, true)
-      opts.logAction(`启动 Steam 失败: ${msg}`)
+      mirrorLog(`启动 Steam 失败: ${msg}`)
     } finally {
       steamActionLoading.value = false
     }
@@ -88,13 +92,13 @@ export function useSteamProcess(opts: UseSteamProcessOptions) {
     try {
       if (await isCS2Running()) {
         opts.showMessage(CS2_RUNNING_SWITCH_BLOCK_MSG, true)
-        opts.logAction(CS2_RUNNING_SWITCH_BLOCK_MSG)
+        mirrorLog(CS2_RUNNING_SWITCH_BLOCK_MSG)
         return
       }
     } catch (err) {
       const msg = (err as Error)?.message || String(err)
       opts.showMessage(`检测 CS2 运行状态失败: ${msg}`, true)
-      opts.logAction(`检测 CS2 运行状态失败: ${msg}`)
+      mirrorLog(`检测 CS2 运行状态失败: ${msg}`)
       return
     }
     switchTargetUser.value = u
@@ -109,21 +113,21 @@ export function useSteamProcess(opts: UseSteamProcessOptions) {
     const targetAcc = u.account_name || u.account_id
     switchActionLoading.value = true
     try {
-      opts.logAction(`正在切换 Steam 账号至 [${u.username}] (${targetAcc})...`)
+      mirrorLog(`正在切换 Steam 账号至 [${u.username}] (${targetAcc})...`)
       await switchSteamAccount(targetAcc)
       switchModalVisible.value = false
       opts.showMessage('切换成功，Steam 正在重新启动...')
-      opts.logAction(`已成功切换 Steam 账号至 [${u.username}] (${targetAcc})，Steam 正在重新启动`)
+      mirrorLog(`已成功切换 Steam 账号至 [${u.username}] (${targetAcc})，Steam 正在重新启动`)
       await opts.reloadUsers()
       await checkSteamStatus()
     } catch (err) {
       if (isCS2RunningError(err)) {
         opts.showMessage(CS2_RUNNING_SWITCH_BLOCK_MSG, true)
-        opts.logAction(CS2_RUNNING_SWITCH_BLOCK_MSG)
+        mirrorLog(CS2_RUNNING_SWITCH_BLOCK_MSG)
       } else {
         const msg = (err as Error)?.message || err
         opts.showMessage(`切换 Steam 账号失败: ${msg}`, true)
-        opts.logAction(`切换 Steam 账号失败: ${msg}`)
+        mirrorLog(`切换 Steam 账号失败: ${msg}`)
       }
     } finally {
       switchActionLoading.value = false

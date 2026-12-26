@@ -4,6 +4,7 @@ import SvgIcon from './SvgIcon.vue'
 import type { Crosshair, ViewmodelPreset, ViewmodelWriteReport } from '../types'
 import { ASPECT_MODES, VIEWMODEL_LIMITS, type AspectModeKey } from '../utils/viewmodelProjection'
 import { formatViewmodelWriteReport, useViewmodel } from '../composables/useViewmodel'
+import { useEscapeHandler } from '../utils/modalStack'
 import { setWindowFullscreen } from '../utils/wails'
 
 /**
@@ -123,6 +124,32 @@ function onNumberInput(field: 'fov' | 'offset_x' | 'offset_y' | 'offset_z', raw:
   updateDraft({ [field]: num })
 }
 
+const LIMIT_KEY_MAP = {
+  fov: 'fov',
+  offset_x: 'x',
+  offset_y: 'y',
+  offset_z: 'z',
+} as const
+
+function onNumericFieldInput(field: 'fov' | 'offset_x' | 'offset_y' | 'offset_z', e: Event) {
+  const el = e.target as HTMLInputElement
+  if (el.value.trim() === '') return
+  const num = Number(el.value)
+  if (!Number.isFinite(num)) return
+  const [min, max] = VIEWMODEL_LIMITS[LIMIT_KEY_MAP[field]]
+  if (num < min || num > max) return
+  updateDraft({ [field]: num })
+}
+
+function onNumericFieldCommit(field: 'fov' | 'offset_x' | 'offset_y' | 'offset_z', e: Event) {
+  const el = e.target as HTMLInputElement
+  const raw = Number(el.value)
+  if (Number.isFinite(raw) && el.value.trim() !== '') {
+    updateDraft({ [field]: raw })
+  }
+  el.value = String(draft.value[field])
+}
+
 function onSelectAspect(raw: string) {
   if (raw in ASPECT_MODES) {
     aspectMode.value = raw as AspectModeKey
@@ -218,20 +245,22 @@ function close() {
   emit('close')
 }
 
-function handleKeydown(e: KeyboardEvent) {
-  if (!props.visible) return
-  if (e.key === 'F11') {
-    e.preventDefault()
-    toggleFullscreen()
-    return
-  }
-  if (e.key === 'Escape') {
-    e.preventDefault()
+useEscapeHandler(
+  computed(() => props.visible),
+  () => {
     if (isFullscreen.value) {
       void exitFullscreen()
     } else {
       close()
     }
+  }
+)
+
+function handleKeydown(e: KeyboardEvent) {
+  if (!props.visible) return
+  if (e.key === 'F11') {
+    e.preventDefault()
+    toggleFullscreen()
   }
 }
 
@@ -602,7 +631,9 @@ onUnmounted(() => {
                   step="0.5"
                   :value="draft.fov"
                   aria-label="viewmodel_fov 数值"
-                  @change="onNumberInput('fov', ($event.target as HTMLInputElement).value)"
+                  @input="onNumericFieldInput('fov', $event)"
+                  @change="onNumericFieldCommit('fov', $event)"
+                  @blur="onNumericFieldCommit('fov', $event)"
                 />
               </div>
             </div>
@@ -632,7 +663,9 @@ onUnmounted(() => {
                   step="0.1"
                   :value="draft.offset_x"
                   aria-label="viewmodel_offset_x 数值"
-                  @change="onNumberInput('offset_x', ($event.target as HTMLInputElement).value)"
+                  @input="onNumericFieldInput('offset_x', $event)"
+                  @change="onNumericFieldCommit('offset_x', $event)"
+                  @blur="onNumericFieldCommit('offset_x', $event)"
                 />
               </div>
             </div>
@@ -662,7 +695,9 @@ onUnmounted(() => {
                   step="0.1"
                   :value="draft.offset_y"
                   aria-label="viewmodel_offset_y 数值"
-                  @change="onNumberInput('offset_y', ($event.target as HTMLInputElement).value)"
+                  @input="onNumericFieldInput('offset_y', $event)"
+                  @change="onNumericFieldCommit('offset_y', $event)"
+                  @blur="onNumericFieldCommit('offset_y', $event)"
                 />
               </div>
             </div>
@@ -692,7 +727,9 @@ onUnmounted(() => {
                   step="0.1"
                   :value="draft.offset_z"
                   aria-label="viewmodel_offset_z 数值"
-                  @change="onNumberInput('offset_z', ($event.target as HTMLInputElement).value)"
+                  @input="onNumericFieldInput('offset_z', $event)"
+                  @change="onNumericFieldCommit('offset_z', $event)"
+                  @blur="onNumericFieldCommit('offset_z', $event)"
                 />
               </div>
             </div>
@@ -1014,9 +1051,11 @@ onUnmounted(() => {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 340px;
   gap: 16px;
-  padding: 14px 18px;
+  padding: 14px 18px 20px;
+  flex: 1 1 auto;
   overflow-y: auto;
   min-height: 0;
+  align-items: start;
 }
 
 .preview-column {

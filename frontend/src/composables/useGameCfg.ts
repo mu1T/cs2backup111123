@@ -8,6 +8,7 @@ import {
   selectCFGFiles,
 } from '../utils/wails'
 import type { GameCFGFile } from '../types'
+import { shouldMirrorBackendLog } from '../utils/logMirror'
 
 export interface UseGameCfgOptions {
   showMessage: (msg: string, isError?: boolean) => void
@@ -44,6 +45,9 @@ export const QUICK_CFG_PRIORITY = ['autoexec.cfg', 'practice.cfg', 'nadepractice
 const QUICK_CFG_LIMIT = 4
 
 export function useGameCfg(opts: UseGameCfgOptions) {
+  const mirrorLog = (msg: string) => {
+    if (shouldMirrorBackendLog()) opts.logAction(msg)
+  }
   const files = ref<GameCFGFile[]>([])
   const selected = ref<string[]>([])
   const scanning = ref(false)
@@ -88,7 +92,7 @@ export function useGameCfg(opts: UseGameCfgOptions) {
         selected.value = selected.value.filter((n) => names.has(n))
       }
 
-      opts.logAction(`已扫描 CS2 CFG 目录，共 ${list.length} 个配置文件`)
+      mirrorLog(`已扫描 CS2 CFG 目录，共 ${list.length} 个配置文件`)
     } catch (err) {
       files.value = []
       opts.showMessage(`扫描 CFG 目录失败: ${(err as Error)?.message || err}`, true)
@@ -141,20 +145,20 @@ export function useGameCfg(opts: UseGameCfgOptions) {
 
   /** 全量备份。 */
   async function backupAll() {
-    opts.logAction('正在执行游戏公共通用 CFG (Game CFG) 全量备份...')
+    mirrorLog('正在执行游戏公共通用 CFG (Game CFG) 全量备份...')
     const count = await backup('all')
     if (count === null) return
     opts.showMessage(`成功全量备份 ${count} 个 CS2 CFG 配置文件！`)
-    opts.logAction(`全量备份完成，共备份 ${count} 个配置文件至 cs2_cfg/`)
+    mirrorLog(`全量备份完成，共备份 ${count} 个配置文件至 cs2_cfg/`)
   }
 
   /** 只备份玩家自定义文件（剔除 Valve 官方默认）。 */
   async function backupCustom() {
-    opts.logAction('正在筛选备份玩家自定义 CFG（已剔除 Valve 官方默认文件）...')
+    mirrorLog('正在筛选备份玩家自定义 CFG（已剔除 Valve 官方默认文件）...')
     const count = await backup('custom')
     if (count === null) return
     opts.showMessage(`成功备份 ${count} 个玩家自定义 CS2 配置文件！`)
-    opts.logAction(`玩家 CFG 过滤备份完成，共写入 ${count} 个自定义配置`)
+    mirrorLog(`玩家 CFG 过滤备份完成，共写入 ${count} 个自定义配置`)
   }
 
   /** 弹系统文件选择器，挑几个备份。用户取消就什么都不做。 */
@@ -168,11 +172,11 @@ export function useGameCfg(opts: UseGameCfgOptions) {
     }
     if (!paths || paths.length === 0) return
 
-    opts.logAction(`已挑选 ${paths.length} 个配置文件，正在执行选择性备份...`)
+    mirrorLog(`已挑选 ${paths.length} 个配置文件，正在执行选择性备份...`)
     const count = await backup('selected', paths)
     if (count === null) return
     opts.showMessage(`成功备份选定的 ${count} 个配置文件！`)
-    opts.logAction(`选择性备份完成，共备份 ${count} 个配置文件`)
+    mirrorLog(`选择性备份完成，共备份 ${count} 个配置文件`)
   }
 
   /**
@@ -191,11 +195,11 @@ export function useGameCfg(opts: UseGameCfgOptions) {
     const dir = (opts.cfgDir() || '').replace(/\\/g, '/')
     const paths = names.map((n) => (dir ? `${dir}/${n}` : n))
 
-    opts.logAction(`正在备份勾选的 ${names.length} 个 CS2 配置文件...`)
+    mirrorLog(`正在备份勾选的 ${names.length} 个 CS2 配置文件...`)
     const count = await backup('selected', paths)
     if (count === null) return
     opts.showMessage(`成功备份选中的 ${count} 个 CS2 游戏配置文件！`)
-    opts.logAction(`勾选备份完成，共备份 ${count} 个配置文件至 cs2_cfg/`)
+    mirrorLog(`勾选备份完成，共备份 ${count} 个配置文件至 cs2_cfg/`)
   }
 
   /**
@@ -214,12 +218,12 @@ export function useGameCfg(opts: UseGameCfgOptions) {
       onConfirm: async () => {
         opts.setBusy(true)
         try {
-          opts.logAction(`正在还原 CS2 游戏通用 CFG（${target}）...`)
+          mirrorLog(`正在还原 CS2 游戏通用 CFG（${target}）...`)
           const count = versionID
             ? await restoreGameCFGVersion(versionID)
             : await restoreGameCFG()
           opts.showMessage(`成功还原 ${count} 个 CS2 游戏配置文件！`)
-          opts.logAction(`游戏通用 CFG 还原成功（${target}），共还原 ${count} 个文件 (原配置已备份)`)
+          mirrorLog(`游戏通用 CFG 还原成功（${target}），共还原 ${count} 个文件 (原配置已备份)`)
           await opts.afterRestore()
         } catch (err) {
           opts.showMessage(`还原 CS2 CFG 失败: ${(err as Error)?.message || err}`, true)
@@ -242,10 +246,10 @@ export function useGameCfg(opts: UseGameCfgOptions) {
       onConfirm: async () => {
         opts.setBusy(true)
         try {
-          opts.logAction('正在撤销游戏通用 CFG 的还原操作...')
+          mirrorLog('正在撤销游戏通用 CFG 的还原操作...')
           const count = await rollbackGameCFG()
           opts.showMessage(`已成功回退 ${count} 个通用配置文件至还原前的状态！`)
-          opts.logAction(`通用 CFG 撤销还原成功，已恢复 ${count} 个文件`)
+          mirrorLog(`通用 CFG 撤销还原成功，已恢复 ${count} 个文件`)
           await opts.afterRestore()
         } catch (err) {
           opts.showMessage(`撤销还原通用 CFG 失败: ${(err as Error)?.message || err}`, true)

@@ -17,6 +17,7 @@ import (
 	"cs2backup/internal/logger"
 	"cs2backup/internal/settings"
 	"cs2backup/internal/steam"
+	"cs2backup/internal/store"
 	"cs2backup/internal/version"
 	"cs2backup/internal/video"
 	"cs2backup/internal/viewmodel"
@@ -60,6 +61,7 @@ var defaultPathOpener = func(targetPath string) error {
 type AppService struct {
 	mu               sync.RWMutex
 	ctx              context.Context
+	configDir        string
 	logBuffer        *logger.LogBuffer
 	emitter          EventEmitterFunc
 	dirPicker        DirectoryPickerFunc
@@ -80,27 +82,60 @@ type AppService struct {
 
 // NewAppService initializes a new AppService with default metadata, log buffer, Steam service, and Backup service.
 func NewAppService() *AppService {
-	return NewAppServiceWithConfigDir("config")
+	return NewAppServiceWithConfigDir(DefaultConfigDir())
 }
 
 // NewAppServiceWithConfigDir initializes a new AppService with specified config directory.
 func NewAppServiceWithConfigDir(configDir string) *AppService {
-	cm, _ := steam.NewCacheManager(configDir)
-	steamSvc, _ := steam.NewService(configDir, nil)
-	backupSvc, _ := backup.NewService(configDir, cm)
-	if steamSvc != nil && backupSvc != nil {
+	if strings.TrimSpace(configDir) == "" {
+		configDir = DefaultConfigDir()
+	}
+	if abs, err := filepath.Abs(configDir); err == nil {
+		configDir = abs
+	} else {
+		configDir = filepath.Clean(configDir)
+	}
+
+	logBuf := logger.NewLogBuffer(1000)
+	recordInitErr := func(component string, err error) {
+		if err == nil {
+			return
+		}
+		msg := fmt.Sprintf("初始化 %s 失败 (%s): %v", component, configDir, err)
+		logBuf.AddStructured(logger.LevelError, "startup", configDir, msg, nil)
+		fmt.Fprintln(os.Stderr, "[cs2backup]", msg)
+	}
+
+	cfgStore, err := store.NewConfigStore(configDir)
+	recordInitErr("配置存储", err)
+
+	steamSvc, err := steam.NewServiceWithStore(configDir, nil, cfgStore)
+	recordInitErr("Steam 服务", err)
+
+	backupSvc, err := backup.NewServiceWithStore(configDir, cfgStore)
+	recordInitErr("备份服务", err)
+
+	if steamSvc != nil && backupSvc != nil && steamSvc.GetSteamPath() != "" {
 		backupSvc.SetSteamPath(steamSvc.GetSteamPath())
 	}
-	videoMgr, _ := video.NewPresetManager(configDir)
-	crosshairPresets, _ := crosshair.NewPresetStore(configDir)
-	viewmodelPresets, _ := viewmodel.NewPresetStore(filepath.Join(configDir, "viewmodel_presets.json"))
+
+	videoMgr, err := video.NewPresetManager(configDir)
+	recordInitErr("画质预设管理器", err)
+
+	crosshairPresets, err := crosshair.NewPresetStore(configDir)
+	recordInitErr("准星预设存储", err)
+
+	viewmodelPresets, err := viewmodel.NewPresetStore(filepath.Join(configDir, "viewmodel_presets.json"))
+	recordInitErr("持枪视角预设存储", err)
+
 	lanSrv := lan.NewServer()
 	discSvc := lan.NewDiscoveryService(lanSrv.GetPort(), lanSrv.GetShareName(), version.Version)
 	lanCli := lan.NewClient()
-	settingsStore := settings.NewStore(configDir)
+	settingsStore := settings.NewStoreWithConfigStore(cfgStore)
 
 	return &AppService{
-		logBuffer:        logger.NewLogBuffer(1000),
+		configDir:        configDir,
+		logBuffer:        logBuf,
 		steamService:     steamSvc,
 		backupService:    backupSvc,
 		videoManager:     videoMgr,

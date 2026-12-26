@@ -313,6 +313,12 @@ func TestWriteAutoexecFile_CreatesParentDirsAndUpdatesAtomically(t *testing.T) {
 		t.Fatalf("second WriteAutoexecFile() changed file contents")
 	}
 
+	// Updating an existing autoexec.cfg must leave a .bak.<timestamp> safety backup (matching crosshair writer).
+	baks, globErr := filepath.Glob(autoexecPath + ".bak.*")
+	if globErr != nil || len(baks) == 0 {
+		t.Fatalf("expected backup file %s.bak.* after rewriting existing autoexec.cfg, got %v (err=%v)", autoexecPath, baks, globErr)
+	}
+
 	if _, err := WriteAutoexecFile("   ", vm); err == nil {
 		t.Fatalf("expected error for empty autoexecPath")
 	}

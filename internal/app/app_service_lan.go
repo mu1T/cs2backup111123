@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"cs2backup/internal/backup"
 	"cs2backup/internal/lan"
 )
 
@@ -120,12 +121,16 @@ func (s *AppService) RegenerateLANPin() (string, error) {
 func (s *AppService) SetLANBindAddress(addr string) error {
 	s.mu.RLock()
 	srv := s.lanServer
+	disc := s.discoveryService
 	s.mu.RUnlock()
 
 	if srv == nil {
 		return fmt.Errorf("lan server not initialized")
 	}
 	srv.SetBindAddress(addr)
+	if disc != nil {
+		disc.SetBindAddress(addr)
+	}
 
 	label := "全部网卡"
 	if addr != "" {
@@ -152,8 +157,16 @@ func (s *AppService) SetLANRateLimit(bytesPerSec int) error {
 	srv.SetRateLimit(bytesPerSec)
 
 	label := "不限速"
-	if bytesPerSec > 0 {
-		label = fmt.Sprintf("%d MB/s", bytesPerSec/(1024*1024))
+	if bytesPerSec >= 1024*1024 {
+		if bytesPerSec%(1024*1024) == 0 {
+			label = fmt.Sprintf("%d MB/s", bytesPerSec/(1024*1024))
+		} else {
+			label = fmt.Sprintf("%.1f MB/s", float64(bytesPerSec)/(1024*1024))
+		}
+	} else if bytesPerSec >= 1024 {
+		label = fmt.Sprintf("%d KB/s", bytesPerSec/1024)
+	} else if bytesPerSec > 0 {
+		label = fmt.Sprintf("%d B/s", bytesPerSec)
 	}
 	s.LogSuccess(fmt.Sprintf("局域网共享限速已调整为: %s", label))
 	return nil
@@ -290,7 +303,7 @@ func (s *AppService) GetLANPackages() ([]lan.PackageInfo, error) {
 		return nil, err
 	}
 
-	var packages []lan.PackageInfo
+	packages := make([]lan.PackageInfo, 0, len(entries))
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".zip") || strings.HasSuffix(entry.Name(), ".part") {
 			continue
@@ -420,7 +433,7 @@ func (s *AppService) DownloadRemoteBackup(ip string, port int, pin, backupID str
 		backupPath = bkSvc.GetBackupPath()
 	}
 	if backupPath == "" {
-		backupPath = "backup"
+		backupPath = backup.DefaultBackupPath(s.configDir)
 	}
 
 	s.LogInfo(fmt.Sprintf("正在从 [%s:%d] 下载远程备份 [ID: %s]...", ip, port, backupID))

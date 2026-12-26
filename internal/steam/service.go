@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"cs2backup/internal/logger"
+	"cs2backup/internal/store"
 )
 
 // UserCardInfo encapsulates complete user information required for frontend cards.
@@ -35,7 +36,12 @@ type Service struct {
 
 // NewService creates a Steam service configured with the given config directory.
 func NewService(configDir string, client HTTPDoer) (*Service, error) {
-	cm, err := NewCacheManager(configDir)
+	return NewServiceWithStore(configDir, client, nil)
+}
+
+// NewServiceWithStore creates a Steam service sharing the provided ConfigStore for config.json.
+func NewServiceWithStore(configDir string, client HTTPDoer, cfgStore *store.ConfigStore) (*Service, error) {
+	cm, err := NewCacheManagerWithStore(configDir, cfgStore)
 	if err != nil {
 		return nil, fmt.Errorf("failed to init CacheManager: %w", err)
 	}

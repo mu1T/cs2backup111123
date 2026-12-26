@@ -8,6 +8,7 @@ import ConfirmModal from './ConfirmModal.vue'
 // 不该拖慢首屏。拆成独立 chunk，第一次打开编辑器时再拉。
 const CfgCodeEditor = defineAsyncComponent(() => import('./CfgCodeEditor.vue'))
 import { useFocusTrap } from '../utils/a11y'
+import { useEscapeHandler } from '../utils/modalStack'
 import { readConfigFile, saveConfigFileText, createConfigFile, getGameCFGFiles, getUserCFGFiles } from '../utils/wails'
 import { cfgNameHint, finalCfgName } from '../utils/cfgName'
 
@@ -153,9 +154,16 @@ const handleSave = async () => {
 
   saving.value = true
   try {
+    const fileEntry = availableFiles.value.find((f) => f.name === targetPath)
+    const wasReadOnly = !!fileEntry?.read_only
     await saveConfigFileText(effectiveAccountId.value, targetPath, fileContent.value)
     originalContent.value = fileContent.value
-    showToast(`文件 [${targetPath}] 保存成功！`, 'success')
+    if (fileEntry && wasReadOnly) {
+      fileEntry.read_only = false
+      showToast(`文件 [${targetPath}] 保存成功（已自动解除只读锁定）`, 'success')
+    } else {
+      showToast(`文件 [${targetPath}] 保存成功！`, 'success')
+    }
     emit('saved', targetPath)
   } catch (err: any) {
     const errMsg = err?.message || String(err)
@@ -187,6 +195,11 @@ const onConfirmDiscard = () => {
     pendingAction = null
     act()
   }
+}
+
+const onCancelDiscard = () => {
+  confirmUnsavedVisible.value = false
+  pendingAction = null
 }
 
 // Scope switching
@@ -240,10 +253,25 @@ const switchScope = async (scope: 'user' | 'game') => {
   })
 }
 
-// 下拉切换文件
-const handlePresetChange = async () => {
-  if (!selectedPresetPath.value) return
+// 下拉切换文件：受控读取目标值，仅在用户确认放弃未保存修改后再更新 selectedPresetPath，
+// 避免点「取消」后 currentRelPath 已被提前改写导致后续保存覆盖错误文件。
+const handlePresetChange = (event: Event) => {
+  const select = event.target as HTMLSelectElement | null
+  const nextPath = select?.value ?? ''
+  if (!nextPath || nextPath === selectedPresetPath.value) return
+
+  if (!isDirty.value) {
+    selectedPresetPath.value = nextPath
+    void loadFile()
+    return
+  }
+
+  if (select) {
+    select.value = selectedPresetPath.value
+  }
+
   askConfirmDiscard('当前文件有未保存的修改，切换文件将放弃修改，是否继续？', async () => {
+    selectedPresetPath.value = nextPath
     await loadFile()
   })
 }
@@ -397,10 +425,18 @@ watch(
   }
 )
 
-const handleKeydown = (e: KeyboardEvent) => {
-  if (e.key === 'Escape' && props.visible) {
+useEscapeHandler(
+  computed(() => props.visible),
+  () => {
+    if (newFileOpen.value) {
+      closeNewFile()
+      return
+    }
     handleClose()
   }
+)
+
+const handleKeydown = (e: KeyboardEvent) => {
   // Ctrl+S or Cmd+S shortcut to save
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && props.visible) {
     e.preventDefault()
@@ -494,7 +530,7 @@ onUnmounted(() => {
         <div class="file-select-group">
           <label class="toolbar-label">选择文件:</label>
           <select
-            v-model="selectedPresetPath"
+            :value="selectedPresetPath"
             class="select-control preset-select font-mono"
             :disabled="filesLoading || availableFiles.length === 0"
             @change="handlePresetChange"
@@ -641,7 +677,7 @@ onUnmounted(() => {
       cancel-text="继续编辑"
       :is-danger="true"
       @confirm="onConfirmDiscard"
-      @cancel="confirmUnsavedVisible = false"
+      @cancel="onCancelDiscard"
     />
   </div>
 </template>

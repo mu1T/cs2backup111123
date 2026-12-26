@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -377,13 +378,16 @@ func TestAppService_SnapshotAndDiffIntegration(t *testing.T) {
 		t.Errorf("restored content mismatch: %s", string(restored))
 	}
 
-	// Test DeleteSnapshot
+	// Test DeleteSnapshot (RestoreSnapshot now creates a "还原前自动留底" pre-restore snapshot too)
 	if err := appSvc.DeleteSnapshot(accountID, snap.ID); err != nil {
 		t.Fatalf("DeleteSnapshot failed: %v", err)
 	}
 	snapsAfterDelete, err := appSvc.GetSnapshots(accountID)
-	if err != nil || len(snapsAfterDelete) != 0 {
-		t.Errorf("expected 0 snapshots after delete, got %d", len(snapsAfterDelete))
+	if err != nil {
+		t.Fatalf("GetSnapshots after delete failed: %v", err)
+	}
+	if len(snapsAfterDelete) != 1 || snapsAfterDelete[0].Note != "还原前自动留底" {
+		t.Errorf("expected only pre-restore snapshot remaining after deleting %s, got %+v", snap.ID, snapsAfterDelete)
 	}
 }
 
@@ -1090,5 +1094,131 @@ func TestAppService_GetUsersExcludesRemoteBackups(t *testing.T) {
 	}
 	if !strings.Contains(remotes[0].Username, "远程主机备份") {
 		t.Errorf("unexpected remote label: %s", remotes[0].Username)
+	}
+}
+
+func TestAppService_CreateSnapshot_LogsPrunedVersionsAndRespectsRetention(t *testing.T) {
+	tempDir := testutil.TempDir(t)
+	configDir := filepath.Join(tempDir, "config")
+	steamDir := filepath.Join(tempDir, "steam")
+	backupDir := filepath.Join(tempDir, "backup")
+
+	const accountID = "123456789"
+	cfgDir := filepath.Join(steamDir, "userdata", accountID, "730", "local", "cfg")
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	videoFile := filepath.Join(cfgDir, "cs2_video.txt")
+
+	appSvc := NewAppServiceWithConfigDir(configDir)
+	defer appSvc.WaitBackground()
+
+	if err := appSvc.SetSteamPath(steamDir); err != nil {
+		t.Fatalf("SetSteamPath failed: %v", err)
+	}
+	if err := appSvc.SetBackupPath(backupDir); err != nil {
+		t.Fatalf("SetBackupPath failed: %v", err)
+	}
+	if err := appSvc.SetBackupRetention(2); err != nil {
+		t.Fatalf("SetBackupRetention failed: %v", err)
+	}
+
+	var firstSnapID string
+	for i := 1; i <= 3; i++ {
+		if err := os.WriteFile(videoFile, []byte(fmt.Sprintf("v-%d", i)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		snap, err := appSvc.CreateSnapshot(accountID, fmt.Sprintf("manual-%d", i))
+		if err != nil {
+			t.Fatalf("CreateSnapshot #%d failed: %v", i, err)
+		}
+		if i == 1 {
+			firstSnapID = snap.ID
+		}
+	}
+
+	snaps, err := appSvc.GetSnapshots(accountID)
+	if err != nil {
+		t.Fatalf("GetSnapshots failed: %v", err)
+	}
+	if len(snaps) != 2 {
+		t.Fatalf("expected 2 retained snapshots, got %d", len(snaps))
+	}
+
+	foundPruneLog := false
+	for _, entry := range appSvc.GetLogs() {
+		if strings.Contains(entry.Message, "已清理") && strings.Contains(entry.Message, firstSnapID) {
+			foundPruneLog = true
+			break
+		}
+	}
+	if !foundPruneLog {
+		t.Fatalf("expected CreateSnapshot to log pruned version %q, logs: %+v", firstSnapID, appSvc.GetLogs())
+	}
+}
+
+func TestAppService_GetUsersAutoDetectSyncsBackupSteamPathThroughSharedStore(t *testing.T) {
+	steamDir, gameCfg := fakeSteamInstall(t, "123456789")
+	restore := steam.SetSteamPathDetectorForTesting(func() (string, error) {
+		return steamDir, nil
+	})
+	defer restore()
+
+	configDir := filepath.Join(testutil.TempDir(t), "config")
+	appSvc := NewAppServiceWithConfigDir(configDir)
+	defer appSvc.WaitBackground()
+
+	// Do NOT call EnsureSteamPath() or SetSteamPath(); trigger auto-detect strictly via GetUsers().
+	users, err := appSvc.GetUsers()
+	if err != nil {
+		t.Fatalf("GetUsers failed: %v", err)
+	}
+	if len(users) != 1 {
+		t.Fatalf("expected 1 user, got %d", len(users))
+	}
+
+	// Backup service must immediately observe the auto-detected Steam path via shared ConfigStore.
+	gotCfg, err := appSvc.GetCS2CFGPath()
+	if err != nil {
+		t.Fatalf("GetCS2CFGPath failed after GetUsers auto-detect: %v", err)
+	}
+	if gotCfg != gameCfg {
+		t.Fatalf("GetCS2CFGPath() = %q, want %q", gotCfg, gameCfg)
+	}
+}
+
+func TestAppService_P2NonNilSlicesAndSubMegabyteRateLimitLog(t *testing.T) {
+	configDir := filepath.Join(testutil.TempDir(t), "config")
+	backupDir := filepath.Join(testutil.TempDir(t), "backup")
+	appSvc := NewAppServiceWithConfigDir(configDir)
+	defer appSvc.WaitBackground()
+
+	if err := appSvc.SetBackupPath(backupDir); err != nil {
+		t.Fatal(err)
+	}
+	// Create empty lan_packages directory -> must return non-nil empty slice
+	if err := os.MkdirAll(filepath.Join(backupDir, "lan_packages"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pkgs, err := appSvc.GetLANPackages()
+	if err != nil {
+		t.Fatalf("GetLANPackages failed: %v", err)
+	}
+	if pkgs == nil {
+		t.Fatalf("GetLANPackages returned nil slice instead of empty slice")
+	}
+
+	if remotes := appSvc.GetRemoteBackups(); remotes == nil {
+		t.Fatalf("GetRemoteBackups returned nil slice instead of empty slice")
+	}
+
+	// Sub-MB rate limit (512 KB/s) must log "512 KB/s", never "0 MB/s"
+	if err := appSvc.SetLANRateLimit(512 * 1024); err != nil {
+		t.Fatalf("SetLANRateLimit failed: %v", err)
+	}
+	logs := appSvc.GetLogs()
+	lastMsg := logs[len(logs)-1].Message
+	if !strings.Contains(lastMsg, "512 KB/s") || strings.Contains(lastMsg, "0 MB/s") {
+		t.Fatalf("unexpected rate limit log: %q", lastMsg)
 	}
 }

@@ -1,12 +1,10 @@
 package settings
 
 import (
-	"encoding/json"
-	"os"
-	"path/filepath"
+	"fmt"
 	"sync"
 
-	"cs2backup/internal/atomicfile"
+	"cs2backup/internal/store"
 )
 
 // AppSettings holds user-configurable desktop behavior preferences persisted in config/config.json.
@@ -27,8 +25,8 @@ func DefaultSettings() AppSettings {
 
 // Store manages persistence of AppSettings in config/config.json and OS autostart registration.
 type Store struct {
-	mu         sync.RWMutex
-	configPath string
+	mu       sync.RWMutex
+	cfgStore *store.ConfigStore
 
 	// Injectable hooks for deterministic unit tests (never touch host registry in tests).
 	readAutoStart  func() (bool, error)
@@ -40,8 +38,14 @@ func NewStore(configDir string) *Store {
 	if configDir == "" {
 		configDir = "config"
 	}
+	cs, _ := store.NewConfigStore(configDir)
+	return NewStoreWithConfigStore(cs)
+}
+
+// NewStoreWithConfigStore creates a settings store sharing an existing ConfigStore.
+func NewStoreWithConfigStore(cfgStore *store.ConfigStore) *Store {
 	return &Store{
-		configPath:     filepath.Join(configDir, "config.json"),
+		cfgStore:       cfgStore,
 		readAutoStart:  readAutoStartOS,
 		applyAutoStart: applyAutoStartOS,
 	}
@@ -59,15 +63,14 @@ func (s *Store) SetAutoStartHooksForTesting(readFn func() (bool, error), applyFn
 // and reconciling AutoStart with the OS registry when available.
 func (s *Store) Load() AppSettings {
 	s.mu.RLock()
-	configPath := s.configPath
+	cfgStore := s.cfgStore
 	readAutoStart := s.readAutoStart
 	s.mu.RUnlock()
 
 	cfg := DefaultSettings()
 
-	if data, err := os.ReadFile(configPath); err == nil {
-		var raw map[string]interface{}
-		if json.Unmarshal(data, &raw) == nil && raw != nil {
+	if cfgStore != nil {
+		if raw, err := cfgStore.ReadRaw(); err == nil && raw != nil {
 			if v, ok := raw["auto_start"].(bool); ok {
 				cfg.AutoStart = v
 			}
@@ -101,23 +104,14 @@ func (s *Store) Save(cfg AppSettings) error {
 		}
 	}
 
-	if err := os.MkdirAll(filepath.Dir(s.configPath), 0o755); err != nil {
-		return err
+	if s.cfgStore == nil {
+		return fmt.Errorf("config store not initialized")
 	}
 
-	raw := make(map[string]interface{})
-	if data, err := os.ReadFile(s.configPath); err == nil {
-		_ = json.Unmarshal(data, &raw)
-	}
-
-	raw["auto_start"] = cfg.AutoStart
-	raw["minimize_to_tray"] = cfg.MinimizeToTray
-	raw["sniff_changes"] = cfg.SniffChanges
-
-	data, err := json.MarshalIndent(raw, "", "  ")
-	if err != nil {
-		return err
-	}
-	_, err = atomicfile.Write(s.configPath, data, atomicfile.Options{Mode: 0o644})
-	return err
+	return s.cfgStore.Update(func(raw map[string]interface{}) error {
+		raw["auto_start"] = cfg.AutoStart
+		raw["minimize_to_tray"] = cfg.MinimizeToTray
+		raw["sniff_changes"] = cfg.SniffChanges
+		return nil
+	})
 }

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { defineComponent } from 'vue'
 import App from './App.vue'
+import { acquireHibernationLock, resetHibernationLocks } from './utils/hibernation'
 
 const listeners = new Map<string, (...args: any[]) => void>()
 const unsubscribers = new Map<string, ReturnType<typeof vi.fn>>()
@@ -56,6 +57,7 @@ const LocalViewStub = defineComponent({ template: '<div class="local-view-stub" 
 describe('App.vue single-instance, hibernation, and active account change sniffer', () => {
   beforeEach(() => {
     vi.useFakeTimers()
+    resetHibernationLocks()
     listeners.clear()
     unsubscribers.clear()
     getLANServerStatusMock.mockReset().mockResolvedValue({ running: false })
@@ -250,6 +252,41 @@ describe('App.vue single-instance, hibernation, and active account change sniffe
 
     expect(checkActiveAccountChangesMock).not.toHaveBeenCalled()
     expect(wrapper.find('.backup-sniff-banner').exists()).toBe(false)
+
+    wrapper.unmount()
+  })
+
+  it('defers hibernation unmount while an editor draft or active transfer holds a hibernation lock', async () => {
+    const wrapper = mount(App, {
+      global: {
+        stubs: {
+          TopBar: Stub,
+          LogDrawer: Stub,
+          PathSettingsModal: Stub,
+          LocalBackupView: LocalViewStub,
+          LanSharingView: Stub,
+          LanWebShare: Stub,
+        },
+      },
+    })
+
+    await flushPromises()
+    expect(wrapper.find('.local-view-stub').exists()).toBe(true)
+
+    const release = acquireHibernationLock()
+    listeners.get('app:window-hidden')?.()
+    vi.advanceTimersByTime(10000)
+    await wrapper.vm.$nextTick()
+
+    // View must stay mounted while lock is held so unsaved drafts / active downloads are not destroyed.
+    expect(wrapper.find('.local-view-stub').exists()).toBe(true)
+
+    // Once the draft/transfer finishes while still hidden, hibernation proceeds after the delay.
+    release()
+    await wrapper.vm.$nextTick()
+    vi.advanceTimersByTime(3500)
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.local-view-stub').exists()).toBe(false)
 
     wrapper.unmount()
   })

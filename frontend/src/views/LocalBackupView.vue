@@ -14,6 +14,7 @@ import AccountConfigCard from '../components/AccountConfigCard.vue'
 import defaultAvatar from '../assets/default_avatar.jpg'
 import {
   subscribeToUserUpdates,
+  onWailsEvent,
   openPathInExplorer,
   getCrosshairState,
   getBackupRetention,
@@ -34,10 +35,14 @@ import { useBackup, type RestoreSourcePayload } from '../composables/useBackup'
 import { useSnapshots } from '../composables/useSnapshots'
 import { useAccounts } from '../composables/useAccounts'
 import { useModals } from '../composables/useModals'
+import { useHibernationGuard } from '../utils/hibernation'
+import { useEscapeHandler } from '../utils/modalStack'
 
 const props = defineProps<{
   os?: string
   arch?: string
+  rememberedAccountId?: string
+  backupSyncSeq?: number
   savedPaths?: {
     seq: number
     steamPath: string
@@ -49,6 +54,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'log-action', message: string): void
   (e: 'open-settings'): void
+  (e: 'select-account', accountId: string): void
 }>()
 
 // State
@@ -526,7 +532,6 @@ const resetFilters = () => {
 }
 
 const launchOptionPresets = [
-  { label: '-novid', desc: '跳过开机动画' },
   { label: '-freq 240', desc: '240Hz 刷新率' },
   { label: '-freq 144', desc: '144Hz 刷新率' },
   { label: '+exec autoexec.cfg', desc: '自动执行 autoexec' },
@@ -604,49 +609,86 @@ const copyToClipboard = async (text: string, onSuccess?: () => void) => {
 
 // Launch Options methods
 // Video Settings Handlers
-// 视图内自绘的弹层（快照 / 启动项 / 切号）缺少 Esc 关闭能力，这里统一兜底
-const handleGlobalEsc = (e: KeyboardEvent) => {
-  if (e.key !== 'Escape') return
-  // 优先级更高的小弹窗自行处理 Esc，避免一次按键关闭两层
-  if (confirmState.value.visible) return
-  if (
-    videoModalVisible.value ||
-    viewmodelModalVisible.value ||
-    crosshairModalVisible.value ||
-    isTextEditorOpen.value ||
-    restoreSourceModalVisible.value ||
-    diffModalVisible.value
-  )
-    return
-
-  if (launchOptionsSteamPromptVisible.value) {
-    confirmSaveLaunchOptions(false)
-  } else if (editLaunchOptionsVisible.value) {
-    editLaunchOptionsVisible.value = false
-  } else if (switchModalVisible.value) {
-    closeSwitchModal()
-  } else if (snapshotsModalVisible.value) {
-    if (editingSnapId.value) {
-      cancelEditSnapNote()
-    } else {
-      closeSnapshotsModal()
-    }
+// 视图内自绘的弹层统一注册到全局 LIFO Esc 栈，按一次 Esc 仅关闭最顶层弹窗
+useEscapeHandler(snapshotsModalVisible, () => {
+  if (editingSnapId.value) {
+    cancelEditSnapNote()
   } else {
-    return
+    closeSnapshotsModal()
   }
-  e.preventDefault()
-}
+})
+useEscapeHandler(switchModalVisible, closeSwitchModal)
+useEscapeHandler(editLaunchOptionsVisible, () => {
+  editLaunchOptionsVisible.value = false
+})
+useEscapeHandler(launchOptionsSteamPromptVisible, () => {
+  confirmSaveLaunchOptions(false)
+})
 
 // 后台补到昵称 / 头像后只刷新卡片上的身份信息：
 // 不动选中态、不重载快照与画质摘要，避免界面整体抖一下。
 let identityTimer: number | undefined
 let unsubscribeUserUpdates: (() => void) | null = null
+let unsubscribeBackupCompleted: (() => void) | null = null
+let unsubscribeBackupUpdated: (() => void) | null = null
+
+const syncExternalBackupChange = async (accountID?: string) => {
+  await loadBackedUpAccounts()
+  const activeId = selectedAccountId.value
+  if (activeId && activeId !== 'game_cfg' && (!accountID || accountID === activeId)) {
+    await loadSnapshots(activeId)
+    await checkRollbackStatus()
+  }
+}
+
+watch(
+  () => props.backupSyncSeq,
+  (seq) => {
+    if (seq && seq > 0) {
+      void syncExternalBackupChange()
+    }
+  }
+)
+
+// 防止存在未关闭的配置编辑/还原弹窗时被托盘 3 秒低内存休眠强行卸载导致草稿丢失
+useHibernationGuard(
+  computed(
+    () =>
+      videoModalVisible.value ||
+      viewmodelModalVisible.value ||
+      crosshairModalVisible.value ||
+      isTextEditorOpen.value ||
+      editLaunchOptionsVisible.value ||
+      restoreSourceModalVisible.value ||
+      diffModalVisible.value ||
+      snapshotsModalVisible.value
+  )
+)
+
+// 同步当前选中账号给 App 根组件，确保托盘休眠唤醒后保留原先选中的账号
+watch(
+  selectedAccountId,
+  (id) => {
+    if (id) {
+      emit('select-account', id)
+    }
+  },
+  { immediate: true }
+)
 
 onMounted(async () => {
-  window.addEventListener('keydown', handleGlobalEsc)
+  if (props.rememberedAccountId && !selectedAccountId.value) {
+    selectedAccountId.value = props.rememberedAccountId
+  }
   unsubscribeUserUpdates = subscribeToUserUpdates(() => {
     if (identityTimer) window.clearTimeout(identityTimer)
     identityTimer = window.setTimeout(refreshUserIdentities, 600)
+  })
+  unsubscribeBackupCompleted = onWailsEvent('app:backup-completed', (accountID?: string) => {
+    void syncExternalBackupChange(typeof accountID === 'string' ? accountID : undefined)
+  })
+  unsubscribeBackupUpdated = onWailsEvent('backup:updated', (accountID?: string) => {
+    void syncExternalBackupChange(typeof accountID === 'string' ? accountID : undefined)
   })
   await loadSteamPath()
   await loadBackupPath()
@@ -667,8 +709,9 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
-  window.removeEventListener('keydown', handleGlobalEsc)
   unsubscribeUserUpdates?.()
+  unsubscribeBackupCompleted?.()
+  unsubscribeBackupUpdated?.()
   if (identityTimer) window.clearTimeout(identityTimer)
 })
 </script>
@@ -1351,7 +1394,7 @@ onUnmounted(() => {
               v-model="editLaunchOptionsInput"
               class="launch-textarea mono-font"
               rows="4"
-              placeholder="例如: -novid -freq 240 +exec autoexec.cfg +fps_max 0"
+              placeholder="例如: -freq 240 +exec autoexec.cfg +fps_max 0"
             ></textarea>
           </div>
         </div>
@@ -1517,7 +1560,7 @@ onUnmounted(() => {
 /* Global Floating Toast Container */
 .toast-floating-container {
   position: fixed;
-  bottom: 46px;
+  top: 62px;
   right: 20px;
   z-index: 2000;
   display: flex;
@@ -3225,7 +3268,8 @@ onUnmounted(() => {
 .snap-id-line {
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 4px 8px;
   font-size: 12px;
 }
 
@@ -3236,14 +3280,20 @@ onUnmounted(() => {
   padding: 1px 5px;
   border-radius: 4px;
   font-size: 12px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .snap-time {
   color: rgba(255, 255, 255, 0.5);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .snap-meta {
   color: rgba(255, 255, 255, 0.4);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .snap-note-line {
@@ -3283,6 +3333,8 @@ onUnmounted(() => {
   color: #fbbf24;
   background: rgba(245, 158, 11, 0.16);
   border: 1px solid rgba(245, 158, 11, 0.32);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .snap-base-badge {
@@ -3295,6 +3347,8 @@ onUnmounted(() => {
   color: #93c5fd;
   background: rgba(59, 130, 246, 0.2);
   border: 1px solid rgba(96, 165, 250, 0.4);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .snap-compare-banner {

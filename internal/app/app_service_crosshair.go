@@ -83,7 +83,8 @@ func describeToggle(r crosshair.WriteReport) string {
 // accountID 用来取该账号的 CS2 分辨率：legacy-v1 的尺寸是「480 像素高屏幕的比例」，
 // 换算成像素需要知道「当前高度」。拿不到就退回 1080（旧行为的默认值）。
 func (s *AppService) DecodeCrosshairCode(accountID, code string) (*crosshair.Crosshair, error) {
-	ch, err := crosshair.DecodeWithRef(code, s.referenceHeightFor(accountID))
+	refHeight := s.referenceHeightFor(accountID)
+	ch, err := crosshair.DecodeWithRef(code, refHeight)
 	if err != nil {
 		s.LogError(fmt.Sprintf("解析准星分享码失败: %v", err))
 		return nil, err
@@ -91,7 +92,7 @@ func (s *AppService) DecodeCrosshairCode(accountID, code string) (*crosshair.Cro
 	format := string(ch.Format)
 	if ch.Format != crosshair.FormatCS2V1 {
 		// 旧码的尺寸基准与现在不同，换算只是近似，必须提示用户核对。
-		s.LogInfo(fmt.Sprintf("已导入 %s 旧版分享码，尺寸按 1080 基准近似换算，请在预览里核对", format))
+		s.LogInfo(fmt.Sprintf("已导入 %s 旧版分享码，尺寸按 %d 基准近似换算，请在预览里核对", format, refHeight))
 	}
 	return ch, nil
 }

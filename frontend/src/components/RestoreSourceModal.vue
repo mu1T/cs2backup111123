@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { ALL_RESTORE_CATEGORIES, type RestoreCategory, type SnapshotInfo, type UserCardInfo } from '../types'
 import SvgIcon from './SvgIcon.vue'
 import { useFocusTrap } from '../utils/a11y'
+import { useEscapeHandler } from '../utils/modalStack'
 
 interface Props {
   visible: boolean
@@ -180,16 +181,10 @@ const handleClose = () => {
   emit('close')
 }
 
-// 覆盖层默认不持有焦点，Esc 需在 window 上监听
-const handleGlobalKeydown = (e: KeyboardEvent) => {
-  if (props.visible && e.key === 'Escape') {
-    e.preventDefault()
-    handleClose()
-  }
-}
-
-onMounted(() => window.addEventListener('keydown', handleGlobalKeydown))
-onUnmounted(() => window.removeEventListener('keydown', handleGlobalKeydown))
+useEscapeHandler(
+  computed(() => props.visible),
+  handleClose
+)
 </script>
 
 <template>

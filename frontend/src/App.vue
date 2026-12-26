@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import TopBar from './components/TopBar.vue'
 import LogDrawer from './components/LogDrawer.vue'
 import PathSettingsModal from './components/PathSettingsModal.vue'
@@ -7,6 +7,7 @@ import LocalBackupView from './views/LocalBackupView.vue'
 import LanSharingView from './views/LanSharingView.vue'
 import LanWebShare from './views/LanWebShare.vue'
 import type { ActiveTab, ActiveAccountChanges, AppSettings, LogEntry, AppInfo } from './types'
+import { isHibernationBlocked } from './utils/hibernation'
 import {
   getAppInfo,
   getAppSettings,
@@ -29,6 +30,8 @@ const activeTab = ref<ActiveTab>('local')
 const logs = ref<LogEntry[]>([])
 const lanRunning = ref(false)
 const isBackgroundSuspended = ref(false)
+const lastSelectedAccountId = ref('')
+const backupSyncSeq = ref(0)
 const appInfo = ref<AppInfo>({
   name: 'CS2 Config Backup & Sync',
   version: '',
@@ -169,6 +172,7 @@ const handleQuickBackupActiveAccount = async () => {
   backingUpActiveAccount.value = true
   try {
     await backupUser(target.accountId)
+    backupSyncSeq.value++
     sniffEpoch++
     activeChanges.value = null
     dismissedFingerprint.value = ''
@@ -199,20 +203,45 @@ const clearHibernateTimer = () => {
   }
 }
 
+const canHibernateNow = () => !isHibernationBlocked.value && !showSettingsModal.value
+
+const scheduleHibernateIfEligible = () => {
+  clearHibernateTimer()
+  if (!isWindowHidden.value || isBackgroundSuspended.value || !canHibernateNow()) {
+    return
+  }
+  hibernateTimer = window.setTimeout(() => {
+    hibernateTimer = null
+    if (!isWindowHidden.value || !canHibernateNow()) {
+      return
+    }
+    isBackgroundSuspended.value = true
+    if (logs.value.length > BACKGROUND_LOG_LIMIT) {
+      logs.value = logs.value.slice(-BACKGROUND_LOG_LIMIT)
+    }
+  }, HIBERNATE_DELAY_MS)
+}
+
 const handleWindowHidden = () => {
   isWindowHidden.value = true
   sniffEpoch++
   stopLanPolling()
   stopChangeSniffing()
-  clearHibernateTimer()
-  hibernateTimer = window.setTimeout(() => {
-    isBackgroundSuspended.value = true
-    if (logs.value.length > BACKGROUND_LOG_LIMIT) {
-      logs.value = logs.value.slice(-BACKGROUND_LOG_LIMIT)
-    }
-    hibernateTimer = null
-  }, HIBERNATE_DELAY_MS)
+  if (logs.value.length > BACKGROUND_LOG_LIMIT) {
+    logs.value = logs.value.slice(-BACKGROUND_LOG_LIMIT)
+  }
+  scheduleHibernateIfEligible()
 }
+
+watch([isHibernationBlocked, showSettingsModal], () => {
+  if (isWindowHidden.value && !isBackgroundSuspended.value) {
+    if (canHibernateNow()) {
+      scheduleHibernateIfEligible()
+    } else {
+      clearHibernateTimer()
+    }
+  }
+})
 
 const handleWindowShown = async () => {
   isWindowHidden.value = false
@@ -366,20 +395,24 @@ onUnmounted(() => {
     </transition>
 
     <main class="main-content">
-      <transition v-if="!isBackgroundSuspended" name="fade" mode="out-in">
+      <template v-if="!isBackgroundSuspended">
         <LocalBackupView
           v-if="activeTab === 'local'"
           key="local"
           :saved-paths="savedPathsEvent"
+          :remembered-account-id="lastSelectedAccountId"
+          :backup-sync-seq="backupSyncSeq"
+          @select-account="(id) => (lastSelectedAccountId = id)"
           @open-settings="openSettingsModal('paths')"
           @log-action="(msg) => addLog(msg, 'info')"
         />
         <LanSharingView
           v-else-if="activeTab === 'lan'"
           key="lan"
+          @lan-status-change="(running) => (lanRunning = running)"
           @log-action="(msg) => addLog(msg, 'info')"
         />
-      </transition>
+      </template>
     </main>
 
     <transition name="fade">

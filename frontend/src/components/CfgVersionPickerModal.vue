@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import SvgIcon from './SvgIcon.vue'
+import { useEscapeHandler } from '../utils/modalStack'
 /**
  * 选择要还原的通用 CFG 版本。
  *
@@ -36,9 +37,14 @@ watch(
 )
 
 const submit = () => {
-  if (props.loading) return
+  if (props.loading || props.versions.length === 0) return
   emit('confirm', chosen.value)
 }
+
+useEscapeHandler(
+  computed(() => props.visible),
+  () => emit('close')
+)
 </script>
 
 <template>
@@ -73,7 +79,7 @@ const submit = () => {
 
         <footer class="picker-footer">
           <button class="picker-btn" :disabled="loading" @click="emit('close')">取消</button>
-          <button class="picker-btn picker-btn-primary" :disabled="loading" @click="submit">
+          <button class="picker-btn picker-btn-primary" :disabled="loading || versions.length === 0" @click="submit">
             {{ loading ? '还原中…' : '确认还原' }}
           </button>
         </footer>

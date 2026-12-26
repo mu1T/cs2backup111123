@@ -92,7 +92,7 @@ func safeEventEmitter(ctx context.Context, name string, data ...interface{}) {
 
 // NewApp creates a new App application struct
 func NewApp() *App {
-	return NewAppWithConfigDir("config")
+	return NewAppWithConfigDir(app.DefaultConfigDir())
 }
 
 // NewAppWithConfigDir creates an App struct using the specified configuration directory
@@ -463,10 +463,13 @@ func (a *App) DetectSteamPath() (string, error) {
 
 // SelectSteamDirectory opens a native directory picker dialog and configures the selected Steam path
 func (a *App) SelectSteamDirectory() (string, error) {
-	if a.ctx == nil {
+	a.ctxMu.RLock()
+	ctx := a.ctx
+	a.ctxMu.RUnlock()
+	if ctx == nil {
 		return "", fmt.Errorf("runtime context not ready")
 	}
-	dir, err := runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{
+	dir, err := runtime.OpenDirectoryDialog(ctx, runtime.OpenDialogOptions{
 		Title: "选择 Steam 安装根目录",
 	})
 	if err != nil {

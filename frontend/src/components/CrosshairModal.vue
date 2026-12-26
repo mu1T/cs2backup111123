@@ -21,6 +21,7 @@ import CrosshairScenePreview from './CrosshairScenePreview.vue'
 import { fieldsOfGroup } from '../utils/crosshairFields'
 import { useFocusTrap } from '../utils/a11y'
 import { shouldMirrorBackendLog } from '../utils/logMirror'
+import { useEscapeHandler } from '../utils/modalStack'
 import {
   getCrosshairState,
   saveCrosshair,
@@ -426,18 +427,17 @@ const close = () => {
   emit('close')
 }
 
-const handleKeydown = (e: KeyboardEvent) => {
-  if (e.key === 'Escape' && props.visible) close()
-}
+useEscapeHandler(
+  computed(() => props.visible),
+  close
+)
 
 onMounted(() => {
-  window.addEventListener('keydown', handleKeydown)
   document.addEventListener('pointerdown', onDocPointerDown, true)
   loadPresets()
 })
 
 onUnmounted(() => {
-  window.removeEventListener('keydown', handleKeydown)
   document.removeEventListener('pointerdown', onDocPointerDown, true)
   if (refreshTimer) window.clearTimeout(refreshTimer)
   cancelAnimationFrame(tipRaf)
@@ -871,8 +871,8 @@ watch(model, scheduleRefresh, { deep: true })
   max-width: 96vw;
   /* 高度跟内容走：内容不满时不留一大片空白，超了才滚动。 */
   height: auto;
-  max-height: 90vh;
-  background-color: var(--bg-surface, #262626);
+  max-height: 92vh;
+  background-color: var(--bg-card-solid, #20232a);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-lg, 8px);
   box-shadow: var(--shadow-dialog, 0 16px 32px rgba(0, 0, 0, 0.36));
@@ -1125,9 +1125,9 @@ watch(model, scheduleRefresh, { deep: true })
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 22px;
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   min-height: 0;
-  padding: 14px 18px 16px;
+  padding: 14px 18px 20px;
   overflow-y: auto;
   align-content: start;
 }

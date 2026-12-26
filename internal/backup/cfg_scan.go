@@ -113,9 +113,7 @@ func (s *Service) ListUserCFGFiles(accountID string) ([]GameCFGFile, error) {
 		return nil, fmt.Errorf("账号 ID 为空")
 	}
 
-	s.mu.RLock()
-	sp := s.steamPath
-	s.mu.RUnlock()
+	sp := s.effectiveSteamPath()
 
 	if sp == "" {
 		return nil, fmt.Errorf("steam installation path is not set")

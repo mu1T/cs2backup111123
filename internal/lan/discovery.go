@@ -44,18 +44,19 @@ type DiscoveredDevice struct {
 
 // DiscoveryService coordinates broadcasting local service availability and discovering peers.
 type DiscoveryService struct {
-	mu         sync.RWMutex
-	udpPort    int
-	httpPort   int
-	shareName  string
-	appVersion string
-	running    bool
-	allowSelf  bool
-	devices    map[string]*DiscoveredDevice
-	listener   net.PacketConn
-	ctx        context.Context
-	cancel     context.CancelFunc
-	wg         sync.WaitGroup
+	mu          sync.RWMutex
+	udpPort     int
+	httpPort    int
+	shareName   string
+	appVersion  string
+	bindAddress string
+	running     bool
+	allowSelf   bool
+	devices     map[string]*DiscoveredDevice
+	listener    net.PacketConn
+	ctx         context.Context
+	cancel      context.CancelFunc
+	wg          sync.WaitGroup
 }
 
 // NewDiscoveryService creates a new discovery service instance.
@@ -94,6 +95,59 @@ func (s *DiscoveryService) SetShareName(name string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.shareName = name
+}
+
+// SetBindAddress configures the Shared NIC IPv4 address used to compute subnet-directed
+// UDP broadcast targets per ADR-0015. Empty string reverts to global 255.255.255.255.
+func (s *DiscoveryService) SetBindAddress(addr string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.bindAddress = strings.TrimSpace(addr)
+}
+
+// ResolveBroadcastTarget computes the IPv4 broadcast destination for a Shared NIC address.
+// Empty bindAddr falls back to 255.255.255.255; a bound IPv4 address resolves to its
+// subnet's directed broadcast address (e.g. 192.168.10.42/24 -> 192.168.10.255).
+func ResolveBroadcastTarget(bindAddr string, ifaceAddrs func() ([]net.Addr, error)) string {
+	const globalBroadcast = "255.255.255.255"
+	bindAddr = strings.TrimSpace(bindAddr)
+	if bindAddr == "" {
+		return globalBroadcast
+	}
+	targetIP := net.ParseIP(bindAddr).To4()
+	if targetIP == nil {
+		return globalBroadcast
+	}
+	if ifaceAddrs == nil {
+		ifaceAddrs = net.InterfaceAddrs
+	}
+	addrs, err := ifaceAddrs()
+	if err != nil {
+		return globalBroadcast
+	}
+	for _, a := range addrs {
+		ipNet, ok := a.(*net.IPNet)
+		if !ok || ipNet == nil {
+			continue
+		}
+		ip4 := ipNet.IP.To4()
+		if ip4 == nil || !ip4.Equal(targetIP) {
+			continue
+		}
+		if len(ipNet.Mask) != net.IPv4len {
+			continue
+		}
+		ones, bits := ipNet.Mask.Size()
+		if bits != 32 || ones >= 32 {
+			return globalBroadcast
+		}
+		bcast := make(net.IP, net.IPv4len)
+		for i := 0; i < net.IPv4len; i++ {
+			bcast[i] = ip4[i] | ^ipNet.Mask[i]
+		}
+		return bcast.String()
+	}
+	return globalBroadcast
 }
 
 // SetAllowSelf controls whether packets from the local device are recorded.
@@ -302,11 +356,32 @@ func (s *DiscoveryService) broadcastLoop(ctx context.Context) {
 		Control: controlBroadcast,
 	}
 
-	bconn, err := lc.ListenPacket(ctx, "udp4", ":0")
+	openConn := func(bindAddr string) (net.PacketConn, error) {
+		addr := ":0"
+		if bindAddr != "" {
+			addr = net.JoinHostPort(bindAddr, "0")
+		}
+		conn, err := lc.ListenPacket(ctx, "udp4", addr)
+		if err != nil && bindAddr != "" {
+			// Fall back to unbound egress if the configured NIC address is temporarily unavailable.
+			return lc.ListenPacket(ctx, "udp4", ":0")
+		}
+		return conn, err
+	}
+
+	s.mu.RLock()
+	activeBind := s.bindAddress
+	s.mu.RUnlock()
+
+	bconn, err := openConn(activeBind)
 	if err != nil {
 		return
 	}
-	defer bconn.Close()
+	defer func() {
+		if bconn != nil {
+			_ = bconn.Close()
+		}
+	}()
 
 	// Initial broadcast immediately
 	s.sendBroadcast(bconn)
@@ -319,6 +394,16 @@ func (s *DiscoveryService) broadcastLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			s.mu.RLock()
+			currentBind := s.bindAddress
+			s.mu.RUnlock()
+			if currentBind != activeBind {
+				if newConn, err := openConn(currentBind); err == nil {
+					_ = bconn.Close()
+					bconn = newConn
+					activeBind = currentBind
+				}
+			}
 			s.sendBroadcast(bconn)
 		}
 	}
@@ -333,6 +418,7 @@ func (s *DiscoveryService) sendBroadcast(conn net.PacketConn) {
 		Version: s.appVersion,
 	}
 	udpPort := s.udpPort
+	bindAddr := s.bindAddress
 	s.mu.RUnlock()
 
 	data, err := json.Marshal(msg)
@@ -340,8 +426,9 @@ func (s *DiscoveryService) sendBroadcast(conn net.PacketConn) {
 		return
 	}
 
-	// 1. General broadcast to 255.255.255.255:udpPort
-	bcastAddr, err := net.ResolveUDPAddr("udp4", fmt.Sprintf("255.255.255.255:%d", udpPort))
+	// 1. Broadcast to Shared NIC subnet-directed broadcast (or 255.255.255.255 when unbound)
+	bcastIP := ResolveBroadcastTarget(bindAddr, net.InterfaceAddrs)
+	bcastAddr, err := net.ResolveUDPAddr("udp4", fmt.Sprintf("%s:%d", bcastIP, udpPort))
 	if err == nil {
 		_, _ = conn.WriteTo(data, bcastAddr)
 	}

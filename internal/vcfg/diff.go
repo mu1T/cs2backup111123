@@ -67,7 +67,12 @@ type tokenizer struct {
 }
 
 func newTokenizer(r io.Reader) *tokenizer {
-	return &tokenizer{r: bufio.NewReaderSize(r, 8192)}
+	br := bufio.NewReaderSize(r, 8192)
+	// Skip optional UTF-8 BOM (0xEF 0xBB 0xBF) so BOM-prefixed .vcfg files parse cleanly.
+	if bom, err := br.Peek(3); err == nil && len(bom) == 3 && bom[0] == 0xEF && bom[1] == 0xBB && bom[2] == 0xBF {
+		_, _ = br.Discard(3)
+	}
+	return &tokenizer{r: br}
 }
 
 func (t *tokenizer) next() (vdfTok, error) {

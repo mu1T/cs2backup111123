@@ -292,23 +292,24 @@ func TestPINAuth_EmptyPINGuardAndVerification(t *testing.T) {
 func TestBackupsListAndDownload(t *testing.T) {
 	tempDir := testutil.TempDir(t)
 
+	// Create a fake local backup folder: userdata_backup/12345/730/local/cfg/
+	localDir := filepath.Join(tempDir, "userdata_backup", "12345", "730", "local", "cfg")
+	os.MkdirAll(localDir, 0755)
+	os.WriteFile(filepath.Join(localDir, "cs2_video.txt"), []byte("video_settings"), 0644)
+
 	// Create a fake ZIP package
 	zipFile := filepath.Join(tempDir, "CS2Backup_Test_1.zip")
 	_, err := CreateLANPackage(PackageOptions{
 		AccountID:       "123456789",
 		Name:            "ZywOo_Shared",
-		IncludeUserdata: false,
+		IncludeUserdata: true,
+		UserdataDir:     filepath.Join(tempDir, "userdata_backup", "12345"),
 		IncludeCfg:      false,
 		OutputPath:      zipFile,
 	})
 	if err != nil {
 		t.Fatalf("failed creating zip package: %v", err)
 	}
-
-	// Create a fake local backup folder: userdata_backup/12345/730/local/cfg/
-	localDir := filepath.Join(tempDir, "userdata_backup", "12345", "730", "local", "cfg")
-	os.MkdirAll(localDir, 0755)
-	os.WriteFile(filepath.Join(localDir, "cs2_video.txt"), []byte("video_settings"), 0644)
 
 	s := NewServer()
 	s.SetPort(0)

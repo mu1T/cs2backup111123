@@ -147,7 +147,7 @@ const formatChangeLine = (c: LogChange): string => {
 const isCopied = ref(false)
 
 const handleCopyAllLogs = async () => {
-  const source = filteredLogs.value.length > 0 ? filteredLogs.value : props.logs
+  const source = filteredLogs.value
   if (source.length === 0) return
   const fullText = source
     .map((e) => {
@@ -265,8 +265,8 @@ watch(
 
         <button
           class="action-btn copy-btn"
-          :title="isCopied ? '已复制！' : '复制运行日志（含指令/键值明细）'"
-          :disabled="logs.length === 0"
+          :title="isCopied ? '已复制！' : '复制当前筛选日志（含指令/键值明细）'"
+          :disabled="filteredLogs.length === 0"
           @click.stop="handleCopyAllLogs"
         >
           <SvgIcon :name="isCopied ? 'check' : 'copy'" :size="13" />

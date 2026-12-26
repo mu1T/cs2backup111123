@@ -232,8 +232,10 @@ onMounted(() => {
           <h1 class="brand-title">CS2 个人配置备份工具</h1>
           <span class="host-tag">
             <span class="status-dot"></span>
-            <span class="host-version">v{{ serverInfo.app_version }}</span>
-            <span class="host-sep">·</span>
+            <template v-if="serverInfo.app_version">
+              <span class="host-version">v{{ serverInfo.app_version }}</span>
+              <span class="host-sep">·</span>
+            </template>
             <span class="host-node">共享节点 {{ serverInfo.name }}</span>
           </span>
         </div>

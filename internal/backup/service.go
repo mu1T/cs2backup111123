@@ -13,6 +13,7 @@ import (
 
 	"cs2backup/internal/logger"
 	"cs2backup/internal/steam"
+	"cs2backup/internal/store"
 )
 
 // Service provides userdata and CS2 game configuration backup and restore functionality.
@@ -20,8 +21,9 @@ type Service struct {
 	mu           sync.RWMutex
 	accountLocks sync.Map // accountID (string) -> *sync.Mutex
 	configDir    string
-	cacheMgr     *steam.CacheManager
+	cfgStore     *store.ConfigStore
 	steamPath    string
+	lastSteamSeq uint64
 	backupPath   string
 	// cs2Path 是用户手动指定的 game/csgo/cfg；空串表示交给自动探测。
 	// 一台机器装多份 CS2、或游戏不在 Steam 默认库时用它兜底。
@@ -42,39 +44,91 @@ func (s *Service) lockAccount(accountID string) func() {
 	return mu.Unlock
 }
 
+// baseDirForConfig returns the application root corresponding to configDir.
+// When configDir ends with "config" (e.g. D:\Apps\CS2Backup\config), its parent is the app root;
+// otherwise (e.g. a dedicated test TempDir), configDir itself serves as the root.
+func baseDirForConfig(configDir string) string {
+	clean := filepath.Clean(configDir)
+	if strings.EqualFold(filepath.Base(clean), "config") {
+		return filepath.Dir(clean)
+	}
+	return clean
+}
+
+// DefaultBackupPath derives the default backup repository directory from configDir.
+func DefaultBackupPath(configDir string) string {
+	if strings.TrimSpace(configDir) == "" {
+		return "backup"
+	}
+	return filepath.Join(baseDirForConfig(configDir), "backup")
+}
+
 // NewService creates a new backup Service initialized with saved configuration if available.
 func NewService(configDir string, cacheMgr *steam.CacheManager) (*Service, error) {
-	if configDir == "" {
+	var cfgStore *store.ConfigStore
+	if cacheMgr != nil {
+		cfgStore = cacheMgr.ConfigStore()
+	}
+	return NewServiceWithStore(configDir, cfgStore)
+}
+
+// NewServiceWithStore creates a new backup Service sharing a unified ConfigStore.
+func NewServiceWithStore(configDir string, cfgStore *store.ConfigStore) (*Service, error) {
+	if strings.TrimSpace(configDir) == "" {
 		configDir = "config"
 	}
+	configDir = filepath.Clean(configDir)
 
 	svc := &Service{
 		configDir:      configDir,
-		cacheMgr:       cacheMgr,
+		cfgStore:       cfgStore,
 		retentionLimit: DefaultRetentionLimit,
 	}
 
-	if cacheMgr != nil {
-		svc.steamPath = cacheMgr.GetSavedSteamPath()
-		svc.cs2Path = cacheMgr.GetSavedCS2Path()
-		if n := cacheMgr.GetBackupRetention(); n != nil {
+	defaultBackup := DefaultBackupPath(configDir)
+	if cfgStore != nil {
+		svc.steamPath = cfgStore.GetSteamPath()
+		svc.lastSteamSeq = cfgStore.SteamPathSeq()
+		svc.cs2Path = cfgStore.GetCS2Path()
+		if n := cfgStore.GetBackupRetention(); n != nil {
 			if *n < 0 {
 				svc.retentionLimit = 0
 			} else {
 				svc.retentionLimit = *n
 			}
 		}
-		savedBackup := cacheMgr.GetSavedBackupPath()
+		savedBackup := strings.TrimSpace(cfgStore.GetBackupPath())
 		if savedBackup != "" {
-			svc.backupPath = savedBackup
+			if filepath.IsAbs(savedBackup) {
+				svc.backupPath = filepath.Clean(savedBackup)
+			} else {
+				svc.backupPath = filepath.Join(baseDirForConfig(configDir), savedBackup)
+			}
 		} else {
-			svc.backupPath = "backup"
+			svc.backupPath = defaultBackup
 		}
 	} else {
-		svc.backupPath = "backup"
+		svc.backupPath = defaultBackup
 	}
 
 	return svc, nil
+}
+
+// effectiveSteamPath returns the current Steam path, observing live updates written
+// to the shared ConfigStore (e.g. Steam auto-detection) without requiring manual mirroring.
+func (s *Service) effectiveSteamPath() string {
+	s.mu.RLock()
+	sp := s.steamPath
+	cs := s.cfgStore
+	lastSeq := s.lastSteamSeq
+	s.mu.RUnlock()
+
+	if cs != nil && cs.SteamPathSeq() != lastSeq {
+		if storePath := strings.TrimSpace(cs.GetSteamPath()); storePath != "" {
+			return filepath.Clean(storePath)
+		}
+	}
+	return sp
 }
 
 // GetBackupPath returns the active backup repository path.
@@ -97,27 +151,32 @@ func (s *Service) SetBackupPath(path string) error {
 
 	s.mu.Lock()
 	s.backupPath = cleanPath
-	cacheMgr := s.cacheMgr
+	cfgStore := s.cfgStore
 	s.mu.Unlock()
 
-	if cacheMgr != nil {
-		return cacheMgr.SaveBackupPath(cleanPath)
+	if cfgStore != nil {
+		return cfgStore.SetBackupPath(cleanPath)
 	}
 	return nil
 }
 
 // GetSteamPath returns the currently configured Steam path.
 func (s *Service) GetSteamPath() string {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.steamPath
+	return s.effectiveSteamPath()
 }
 
 // SetSteamPath updates the Steam installation path used for operations.
 func (s *Service) SetSteamPath(path string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.steamPath = filepath.Clean(path)
+	if strings.TrimSpace(path) == "" {
+		s.steamPath = ""
+	} else {
+		s.steamPath = filepath.Clean(path)
+	}
+	if s.cfgStore != nil {
+		s.lastSteamSeq = s.cfgStore.SteamPathSeq()
+	}
 }
 
 // GetCS2Path returns the manually configured CS2 cfg directory, or "" when auto-detecting.
@@ -137,9 +196,10 @@ func (s *Service) SetCS2Path(raw string) error {
 	if trimmed == "" {
 		s.mu.Lock()
 		s.cs2Path = ""
+		cfgStore := s.cfgStore
 		s.mu.Unlock()
-		if s.cacheMgr != nil {
-			return s.cacheMgr.SaveCS2Path("")
+		if cfgStore != nil {
+			return cfgStore.SetCS2Path("")
 		}
 		return nil
 	}
@@ -151,10 +211,11 @@ func (s *Service) SetCS2Path(raw string) error {
 
 	s.mu.Lock()
 	s.cs2Path = normalized
+	cfgStore := s.cfgStore
 	s.mu.Unlock()
 
-	if s.cacheMgr != nil {
-		return s.cacheMgr.SaveCS2Path(normalized)
+	if cfgStore != nil {
+		return cfgStore.SetCS2Path(normalized)
 	}
 	return nil
 }
@@ -164,8 +225,8 @@ func (s *Service) SetCS2Path(raw string) error {
 // 手动指定优先；没指定时按 Steam 安装目录自动探测（会读 libraryfolders.vdf，
 // 能覆盖游戏装在非默认库的情况）。
 func (s *Service) GetCS2CFGPath() (string, error) {
+	sp := s.effectiveSteamPath()
 	s.mu.RLock()
-	sp := s.steamPath
 	manual := s.cs2Path
 	s.mu.RUnlock()
 
@@ -199,8 +260,8 @@ func (s *Service) BackupUser(accountID string) error {
 		return errors.New("account ID cannot be empty")
 	}
 
+	sp := s.effectiveSteamPath()
 	s.mu.RLock()
-	sp := s.steamPath
 	bp := s.backupPath
 	s.mu.RUnlock()
 
@@ -229,8 +290,8 @@ func (s *Service) BackupUserWithDetailedReport(accountID string) ([]string, *Sna
 	unlock := s.lockAccount(accountID)
 	defer unlock()
 
+	sp := s.effectiveSteamPath()
 	s.mu.RLock()
-	sp := s.steamPath
 	bp := s.backupPath
 	keep := s.retentionLimit
 	s.mu.RUnlock()
@@ -261,8 +322,8 @@ func (s *Service) RestoreVersionSelective(accountID, snapshotID string, categori
 	unlock := s.lockAccount(accountID)
 	defer unlock()
 
+	sp := s.effectiveSteamPath()
 	s.mu.RLock()
-	sp := s.steamPath
 	bp := s.backupPath
 	keep := s.retentionLimit
 	s.mu.RUnlock()
@@ -326,11 +387,11 @@ func (s *Service) SetRetentionLimit(n int) error {
 	}
 	s.mu.Lock()
 	s.retentionLimit = n
-	cm := s.cacheMgr
+	cfgStore := s.cfgStore
 	s.mu.Unlock()
 
-	if cm != nil {
-		return cm.SaveBackupRetention(n)
+	if cfgStore != nil {
+		return cfgStore.SetBackupRetention(n)
 	}
 	return nil
 }
@@ -365,8 +426,8 @@ func (s *Service) RestoreUserSelectiveWithReport(targetAccountID, sourceAccountI
 	unlock := s.lockAccount(targetAccountID)
 	defer unlock()
 
+	sp := s.effectiveSteamPath()
 	s.mu.RLock()
-	sp := s.steamPath
 	bp := s.backupPath
 	keep := s.retentionLimit
 	s.mu.RUnlock()
@@ -413,6 +474,13 @@ func (s *Service) RestoreUserSelectiveWithReport(targetAccountID, sourceAccountI
 		if err := CopyDirFiltered(src, dst, selected); err != nil {
 			return nil, err
 		}
+	}
+
+	// Keep userdata_backup/<target>/730 mirror in sync with the restored live state so
+	// LAN sharing and change detection do not drift against stale pre-restore data.
+	legacyDst := filepath.Join(bp, "userdata_backup", targetAccountID, "730")
+	if err := syncLegacyMirrorAtomic(dst, legacyDst); err != nil {
+		return nil, fmt.Errorf("还原成功但刷新镜像失败: %w", err)
 	}
 
 	return &RestoreResult{
@@ -662,15 +730,19 @@ func (s *Service) restoreGameCFFromWithReport(cfgDir, bp, srcDir string) (int, [
 
 		if entry.IsDir() {
 			if _, err := os.Stat(dst); err == nil {
-				_ = os.RemoveAll(dst)
+				if err := os.RemoveAll(dst); err != nil {
+					return fileCount, changes, fmt.Errorf("failed to clear target cfg dir %s: %w", dst, err)
+				}
 			}
-			if err := CopyDir(src, dst); err == nil {
-				fileCount++
+			if err := CopyDir(src, dst); err != nil {
+				return fileCount, changes, fmt.Errorf("failed to restore cfg dir %s: %w", entry.Name(), err)
 			}
+			fileCount++
 		} else {
-			if err := CopyFile(src, dst); err == nil {
-				fileCount++
+			if err := CopyFile(src, dst); err != nil {
+				return fileCount, changes, fmt.Errorf("failed to restore cfg file %s: %w", entry.Name(), err)
 			}
+			fileCount++
 		}
 	}
 
@@ -695,8 +767,8 @@ func (s *Service) RollbackUserRestore(accountID string) error {
 	unlock := s.lockAccount(accountID)
 	defer unlock()
 
+	sp := s.effectiveSteamPath()
 	s.mu.RLock()
-	sp := s.steamPath
 	bp := s.backupPath
 	s.mu.RUnlock()
 
@@ -761,15 +833,19 @@ func (s *Service) RollbackGameCFG() (int, error) {
 
 		if entry.IsDir() {
 			if _, err := os.Stat(dst); err == nil {
-				_ = os.RemoveAll(dst)
+				if err := os.RemoveAll(dst); err != nil {
+					return fileCount, fmt.Errorf("failed to clear target cfg dir %s: %w", dst, err)
+				}
 			}
-			if err := CopyDir(src, dst); err == nil {
-				fileCount++
+			if err := CopyDir(src, dst); err != nil {
+				return fileCount, fmt.Errorf("failed to rollback cfg dir %s: %w", entry.Name(), err)
 			}
+			fileCount++
 		} else {
-			if err := CopyFile(src, dst); err == nil {
-				fileCount++
+			if err := CopyFile(src, dst); err != nil {
+				return fileCount, fmt.Errorf("failed to rollback cfg file %s: %w", entry.Name(), err)
 			}
+			fileCount++
 		}
 	}
 
@@ -847,16 +923,23 @@ func (s *Service) CreateSnapshot(accountID, note string) (*SnapshotInfo, error) 
 
 // CreateSnapshotWithChanges creates an immutable snapshot and returns file-level diff against previous snapshot.
 func (s *Service) CreateSnapshotWithChanges(accountID, note string) (*SnapshotInfo, []logger.LogChange, error) {
+	snap, _, changes, err := s.CreateSnapshotWithDetailedReport(accountID, note)
+	return snap, changes, err
+}
+
+// CreateSnapshotWithDetailedReport creates an immutable snapshot using the service's configured
+// retentionLimit and returns the snapshot, any pruned version IDs, and file-level diff changes.
+func (s *Service) CreateSnapshotWithDetailedReport(accountID, note string) (*SnapshotInfo, []string, []logger.LogChange, error) {
 	unlock := s.lockAccount(accountID)
 	defer unlock()
 
+	sp := s.effectiveSteamPath()
 	s.mu.RLock()
-	sp := s.steamPath
 	bp := s.backupPath
+	keep := s.retentionLimit
 	s.mu.RUnlock()
 
-	snap, _, changes, err := CreateSnapshotWithDiff(sp, bp, accountID, note, DefaultRetentionLimit)
-	return snap, changes, err
+	return CreateSnapshotWithDiff(sp, bp, accountID, note, keep)
 }
 
 // RestoreSnapshot restores the specified snapshot into the target account userdata.
@@ -865,33 +948,10 @@ func (s *Service) RestoreSnapshot(targetAccountID, snapshotID string) error {
 	return err
 }
 
-// RestoreSnapshotWithReport restores a snapshot and returns file-level and semantic command/key-value changes.
+// RestoreSnapshotWithReport restores a snapshot using the unified RestoreVersionSelective path
+// (per-account lock, pre-restore snapshot, rollback archive, atomic mirror sync, and retention).
 func (s *Service) RestoreSnapshotWithReport(targetAccountID, snapshotID string) (*RestoreResult, error) {
-	unlock := s.lockAccount(targetAccountID)
-	defer unlock()
-
-	s.mu.RLock()
-	sp := s.steamPath
-	bp := s.backupPath
-	s.mu.RUnlock()
-
-	if sp == "" || bp == "" {
-		return nil, errors.New("steam path and backup path must be configured")
-	}
-	snapDir := filepath.Join(bp, "snapshots", targetAccountID, snapshotID)
-	liveDst := filepath.Join(sp, "userdata", targetAccountID, "730")
-	restoredFiles, changes := collectRestoreChanges(snapDir, liveDst, nil)
-
-	if err := RestoreSnapshot(sp, bp, targetAccountID, snapshotID); err != nil {
-		return nil, err
-	}
-	return &RestoreResult{
-		DroppedVersions: []string{},
-		Selective:       false,
-		Categories:      append([]string(nil), AllRestoreCategories...),
-		RestoredFiles:   restoredFiles,
-		Changes:         changes,
-	}, nil
+	return s.RestoreVersionSelective(targetAccountID, snapshotID, nil)
 }
 
 // DeleteSnapshot deletes the specified snapshot from disk and manifest.
@@ -932,8 +992,8 @@ func (s *Service) ToggleSnapshotPin(accountID, snapshotID string) (*SnapshotInfo
 
 // CompareSnapshot compares a snapshot against live Steam userdata.
 func (s *Service) CompareSnapshot(accountID, snapshotID string) ([]FileDiffItem, error) {
+	sp := s.effectiveSteamPath()
 	s.mu.RLock()
-	sp := s.steamPath
 	bp := s.backupPath
 	s.mu.RUnlock()
 

@@ -175,6 +175,67 @@ describe('PathSettingsModal 的历史快照保留上限', () => {
     expect(h.setBackupRetention).toHaveBeenCalledWith(0)
     wrapper.unmount()
   })
+
+  it('保留上限超出 0~100 范围（如 -5 或 200）时阻止保存并展示校验错误，不写入后端', async () => {
+    for (const invalidVal of ['-5', '200']) {
+      h.setBackupRetention.mockClear()
+      const wrapper = mountModal()
+      await flushPromises()
+
+      const retentionInput = wrapper.find('input[type="number"]')
+      await retentionInput.setValue(invalidVal)
+      await wrapper.find('.dialog-footer .btn-primary').trigger('click')
+      await flushPromises()
+
+      expect(h.setBackupRetention).not.toHaveBeenCalled()
+      expect(wrapper.emitted('close')).toBeFalsy()
+      expect(wrapper.text()).toContain('0 到 100')
+      wrapper.unmount()
+    }
+  })
+
+  it('部分路径保存成功但后续 CS2 路径校验失败时，更新已落盘项基线并通知父组件同步，不留脏状态', async () => {
+    h.setSteamPath.mockResolvedValueOnce(undefined)
+    h.setBackupPath.mockResolvedValueOnce(undefined)
+    h.setCS2Path.mockRejectedValueOnce(new Error('无效的 CS2 目录'))
+
+    const wrapper = mountModal()
+    await flushPromises()
+
+    const inputs = wrapper.findAll('.setting-row input[type="text"]')
+    await inputs[0].setValue('D:/SteamNew')
+    await inputs[1].setValue('Z:/BadCS2')
+    await inputs[2].setValue('E:/BackupNew')
+
+    await wrapper.find('.dialog-footer .btn-primary').trigger('click')
+    await flushPromises()
+
+    // 弹窗保持打开并提示错误
+    expect(wrapper.emitted('close')).toBeFalsy()
+    expect(wrapper.text()).toContain('无效的 CS2 目录')
+
+    // 但已落盘的 Steam/Backup 必须立刻通知父组件刷新，且下次保存不再重复提交
+    expect(wrapper.emitted('saved')?.[0]?.[0]).toMatchObject({
+      steamPath: 'D:/SteamNew',
+      backupPath: 'E:/BackupNew',
+      cs2Path: '',
+      pathsChanged: true,
+    })
+
+    h.setSteamPath.mockClear()
+    h.setBackupPath.mockClear()
+    h.setCS2Path.mockResolvedValueOnce(undefined)
+
+    await inputs[1].setValue('E:/GoodCS2')
+    await wrapper.find('.dialog-footer .btn-primary').trigger('click')
+    await flushPromises()
+
+    expect(h.setSteamPath).not.toHaveBeenCalled()
+    expect(h.setBackupPath).not.toHaveBeenCalled()
+    expect(h.setCS2Path).toHaveBeenCalledWith('E:/GoodCS2')
+    expect(wrapper.emitted('close')).toBeTruthy()
+    wrapper.unmount()
+  })
 })
 
 describe('PathSettingsModal 统一应用与后台设置', () => {

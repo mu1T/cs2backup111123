@@ -321,6 +321,9 @@ func (s *AppService) RestoreUserSelective(targetAccountID, sourceAccountID strin
 			restoreChanges,
 		)
 	}
+	if res != nil && len(res.DroppedVersions) > 0 {
+		s.LogInfo(fmt.Sprintf("历史版本超出上限，已清理最旧的 %d 个: %s", len(res.DroppedVersions), strings.Join(res.DroppedVersions, ", ")))
+	}
 	return nil
 }
 

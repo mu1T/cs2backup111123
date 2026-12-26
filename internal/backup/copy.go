@@ -35,7 +35,20 @@ func CopyFile(src, dst string) error {
 		return fmt.Errorf("failed to create destination dir for %s: %w", dst, err)
 	}
 
-	dstFile, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, srcInfo.Mode().Perm())
+	// Clear read-only attribute on an existing destination file (e.g. locked cs2_video.txt on Windows)
+	// before opening for write, otherwise OpenFile fails with "Access is denied".
+	if dstInfo, statErr := os.Stat(dst); statErr == nil && !dstInfo.IsDir() {
+		if dstInfo.Mode().Perm()&0o200 == 0 {
+			if chmodErr := os.Chmod(dst, dstInfo.Mode().Perm()|0o200); chmodErr != nil {
+				return fmt.Errorf("failed to clear read-only attribute on %s: %w", dst, chmodErr)
+			}
+		}
+	}
+
+	// Ensure destination copies are always writable (at least 0644) so read-only source bits
+	// are not propagated into backup snapshots or mirrors.
+	dstPerm := srcInfo.Mode().Perm() | 0o644
+	dstFile, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, dstPerm)
 	if err != nil {
 		return fmt.Errorf("failed to create destination file %s: %w", dst, err)
 	}

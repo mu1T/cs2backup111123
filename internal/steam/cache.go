@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"cs2backup/internal/atomicfile"
+	"cs2backup/internal/store"
 )
 
 // CachedUser represents an entry in config/user_cache.json.
@@ -35,7 +36,8 @@ type ConfigData struct {
 	Extra     map[string]interface{} `json:"-"`
 }
 
-// CacheManager manages config/user_cache.json, config/user_notes.json, and config/config.json.
+// CacheManager manages config/user_cache.json, config/user_notes.json, and delegates
+// config/config.json access to a shared ConfigStore.
 type CacheManager struct {
 	mu            sync.RWMutex
 	configDir     string
@@ -43,16 +45,28 @@ type CacheManager struct {
 	userNotes     map[string]string
 	userCachePath string
 	userNotesPath string
-	configPath    string
+	cfgStore      *store.ConfigStore
 }
 
 // NewCacheManager loads or creates cache files in the given config directory.
 func NewCacheManager(configDir string) (*CacheManager, error) {
+	return NewCacheManagerWithStore(configDir, nil)
+}
+
+// NewCacheManagerWithStore creates a CacheManager backed by a shared ConfigStore for config.json.
+func NewCacheManagerWithStore(configDir string, cfgStore *store.ConfigStore) (*CacheManager, error) {
 	if configDir == "" {
 		configDir = "config"
 	}
 	if err := os.MkdirAll(configDir, 0755); err != nil {
 		return nil, fmt.Errorf("failed to create config dir %s: %w", configDir, err)
+	}
+	if cfgStore == nil {
+		var err error
+		cfgStore, err = store.NewConfigStore(configDir)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	cm := &CacheManager{
@@ -61,13 +75,21 @@ func NewCacheManager(configDir string) (*CacheManager, error) {
 		userNotes:     make(map[string]string),
 		userCachePath: filepath.Join(configDir, "user_cache.json"),
 		userNotesPath: filepath.Join(configDir, "user_notes.json"),
-		configPath:    filepath.Join(configDir, "config.json"),
+		cfgStore:      cfgStore,
 	}
 
 	_ = cm.loadUserCache()
 	_ = cm.loadUserNotes()
 
 	return cm, nil
+}
+
+// ConfigStore returns the underlying shared ConfigStore managing config/config.json.
+func (cm *CacheManager) ConfigStore() *store.ConfigStore {
+	if cm == nil {
+		return nil
+	}
+	return cm.cfgStore
 }
 
 func (cm *CacheManager) loadUserCache() error {
@@ -228,43 +250,12 @@ func (cm *CacheManager) SetNote(accountID, note string) error {
 
 // GetSavedSteamPath reads steam_path from config/config.json.
 func (cm *CacheManager) GetSavedSteamPath() string {
-	cm.mu.RLock()
-	defer cm.mu.RUnlock()
-
-	data, err := os.ReadFile(cm.configPath)
-	if err != nil {
-		return ""
-	}
-
-	var raw map[string]interface{}
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return ""
-	}
-
-	if sp, ok := raw["steam_path"].(string); ok {
-		return sp
-	}
-	return ""
+	return cm.cfgStore.GetSteamPath()
 }
 
 // SaveSteamPath writes steam_path to config/config.json, preserving all other existing fields.
 func (cm *CacheManager) SaveSteamPath(steamPath string) error {
-	cm.mu.Lock()
-	defer cm.mu.Unlock()
-
-	raw := make(map[string]interface{})
-	if data, err := os.ReadFile(cm.configPath); err == nil {
-		_ = json.Unmarshal(data, &raw)
-	}
-
-	raw["steam_path"] = steamPath
-	data, err := json.MarshalIndent(raw, "", "  ")
-	if err != nil {
-		return err
-	}
-
-	_, werr := atomicfile.Write(cm.configPath, data, atomicfile.Options{Mode: 0o644})
-	return werr
+	return cm.cfgStore.SetSteamPath(steamPath)
 }
 
 // GetSavedCS2Path reads cs2_path from config/config.json.
@@ -272,133 +263,33 @@ func (cm *CacheManager) SaveSteamPath(steamPath string) error {
 // 这是用户手动指定的 CS2 配置目录（game/csgo/cfg）。留空表示交给自动探测，
 // 适用于一台机器上装了不止一份 CS2、或游戏装在非 Steam 默认库的情况。
 func (cm *CacheManager) GetSavedCS2Path() string {
-	cm.mu.RLock()
-	defer cm.mu.RUnlock()
-
-	data, err := os.ReadFile(cm.configPath)
-	if err != nil {
-		return ""
-	}
-
-	var raw map[string]interface{}
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return ""
-	}
-
-	if p, ok := raw["cs2_path"].(string); ok {
-		return p
-	}
-	return ""
+	return cm.cfgStore.GetCS2Path()
 }
 
 // SaveCS2Path writes cs2_path to config/config.json, preserving all other existing fields.
 // 传空串等于恢复自动探测。
 func (cm *CacheManager) SaveCS2Path(cs2Path string) error {
-	cm.mu.Lock()
-	defer cm.mu.Unlock()
-
-	raw := make(map[string]interface{})
-	if data, err := os.ReadFile(cm.configPath); err == nil {
-		_ = json.Unmarshal(data, &raw)
-	}
-
-	raw["cs2_path"] = cs2Path
-	data, err := json.MarshalIndent(raw, "", "  ")
-	if err != nil {
-		return err
-	}
-
-	_, werr := atomicfile.Write(cm.configPath, data, atomicfile.Options{Mode: 0o644})
-	return werr
+	return cm.cfgStore.SetCS2Path(cs2Path)
 }
 
 // GetSavedBackupPath reads backup_path from config/config.json.
 func (cm *CacheManager) GetSavedBackupPath() string {
-	cm.mu.RLock()
-	defer cm.mu.RUnlock()
-
-	data, err := os.ReadFile(cm.configPath)
-	if err != nil {
-		return ""
-	}
-
-	var raw map[string]interface{}
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return ""
-	}
-
-	if bp, ok := raw["backup_path"].(string); ok {
-		return bp
-	}
-	return ""
+	return cm.cfgStore.GetBackupPath()
 }
 
 // GetBackupRetention 读取「每个账号保留多少个历史版本」。
 // 未配置时返回 nil，由调用方决定默认值（备份包用 10）；
 // 显式配置为 0 时返回指向 0 的指针，以区分「从未设置」与「用户关闭自动清理」。
 func (cm *CacheManager) GetBackupRetention() *int {
-	cm.mu.RLock()
-	defer cm.mu.RUnlock()
-
-	data, err := os.ReadFile(cm.configPath)
-	if err != nil {
-		return nil
-	}
-	var raw map[string]interface{}
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return nil
-	}
-	val, exists := raw["backup_retention"]
-	if !exists || val == nil {
-		return nil
-	}
-	switch v := val.(type) {
-	case float64:
-		n := int(v)
-		return &n
-	case int:
-		n := v
-		return &n
-	}
-	return nil
+	return cm.cfgStore.GetBackupRetention()
 }
 
 // SaveBackupRetention 持久化历史版本保留上限。
 func (cm *CacheManager) SaveBackupRetention(n int) error {
-	cm.mu.Lock()
-	defer cm.mu.Unlock()
-
-	raw := make(map[string]interface{})
-	if data, err := os.ReadFile(cm.configPath); err == nil {
-		_ = json.Unmarshal(data, &raw)
-	}
-
-	raw["backup_retention"] = n
-	data, err := json.MarshalIndent(raw, "", "  ")
-	if err != nil {
-		return err
-	}
-
-	_, werr := atomicfile.Write(cm.configPath, data, atomicfile.Options{Mode: 0o644})
-	return werr
+	return cm.cfgStore.SetBackupRetention(n)
 }
 
 // SaveBackupPath writes backup_path to config/config.json, preserving all other existing fields.
 func (cm *CacheManager) SaveBackupPath(backupPath string) error {
-	cm.mu.Lock()
-	defer cm.mu.Unlock()
-
-	raw := make(map[string]interface{})
-	if data, err := os.ReadFile(cm.configPath); err == nil {
-		_ = json.Unmarshal(data, &raw)
-	}
-
-	raw["backup_path"] = backupPath
-	data, err := json.MarshalIndent(raw, "", "  ")
-	if err != nil {
-		return err
-	}
-
-	_, werr := atomicfile.Write(cm.configPath, data, atomicfile.Options{Mode: 0o644})
-	return werr
+	return cm.cfgStore.SetBackupPath(backupPath)
 }

@@ -93,4 +93,24 @@ describe('LogDrawer', () => {
     expect(copied).toContain('[替换] cl_crosshair_gap: -3 -> -1')
     expect(copied).toContain('[注释] cl_crosshairscale: 1200')
   })
+
+  it('筛选结果为 0 时禁用复制按钮且不会误复制全部未筛选日志', async () => {
+    localStorage.setItem('cs2_log_drawer_expanded', '1')
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.assign(navigator, {
+      clipboard: { writeText },
+    })
+
+    const wrapper = mount(LogDrawer, {
+      props: { logs: SAMPLE_LOGS },
+    })
+
+    await wrapper.find('.search-input').setValue('definitely_no_match_xyz')
+    expect(wrapper.findAll('.log-entry-block')).toHaveLength(0)
+
+    const copyBtn = wrapper.find('.copy-btn')
+    expect(copyBtn.attributes('disabled')).toBeDefined()
+    await copyBtn.trigger('click')
+    expect(writeText).not.toHaveBeenCalled()
+  })
 })

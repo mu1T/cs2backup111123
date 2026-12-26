@@ -79,3 +79,58 @@ func TestDetectAccountChanges(t *testing.T) {
 		t.Errorf("expected fingerprint to change after deletion")
 	}
 }
+
+func TestDetectAccountChanges_NoFalsePositiveAfterRestore(t *testing.T) {
+	steamDir, backupDir, configDir := setupTestEnvironment(t)
+	svc, err := NewService(configDir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.SetSteamPath(steamDir)
+	if err := svc.SetBackupPath(backupDir); err != nil {
+		t.Fatal(err)
+	}
+
+	const accountID = "987654"
+	cfgDir := filepath.Join(steamDir, "userdata", accountID, "730", "local", "cfg")
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	videoFile := filepath.Join(cfgDir, "cs2_video.txt")
+	if err := os.WriteFile(videoFile, []byte(`"video.cfg" { "setting.defaultres" "1920" }`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	snap1, err := svc.CreateSnapshot(accountID, "v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Modify live config and restore back to v1 (which prepends "还原前自动留底" as Snapshots[0])
+	if err := os.WriteFile(videoFile, []byte(`"video.cfg" { "setting.defaultres" "1440" }`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RestoreVersionSelective(accountID, snap1.ID, nil); err != nil {
+		t.Fatalf("RestoreVersionSelective failed: %v", err)
+	}
+
+	// Immediately after restore, live matches restored mirror -> sniffer must NOT fire false positive.
+	afterRestore, err := svc.DetectAccountChanges(accountID)
+	if err != nil {
+		t.Fatalf("DetectAccountChanges failed: %v", err)
+	}
+	if !afterRestore.HasBackup || afterRestore.HasChanges || afterRestore.ChangedCount != 0 {
+		t.Fatalf("expected zero changes immediately after restore, got %+v", afterRestore)
+	}
+
+	// A genuine subsequent edit must still be detected.
+	if err := os.WriteFile(videoFile, []byte(`"video.cfg" { "setting.defaultres" "1280" }`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	afterEdit, err := svc.DetectAccountChanges(accountID)
+	if err != nil {
+		t.Fatalf("DetectAccountChanges after edit failed: %v", err)
+	}
+	if !afterEdit.HasChanges || afterEdit.ModifiedCount != 1 {
+		t.Fatalf("expected 1 modified file after real edit, got %+v", afterEdit)
+	}
+}

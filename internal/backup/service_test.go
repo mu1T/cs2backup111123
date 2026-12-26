@@ -881,3 +881,277 @@ func TestRetentionLimit_PersistsZeroAcrossRestart(t *testing.T) {
 		}
 	})
 }
+
+func TestService_RestoreAndRollbackGameCFG_ReadOnlyAndErrors(t *testing.T) {
+	steamDir, backupDir, configDir := setupTestEnvironment(t)
+	cfgDir := filepath.Join(steamDir, "steamapps", "common", "Counter-Strike Global Offensive", "game", "csgo", "cfg")
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	svc, err := NewService(configDir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.SetSteamPath(steamDir)
+	if err := svc.SetBackupPath(backupDir); err != nil {
+		t.Fatal(err)
+	}
+
+	autoexec := filepath.Join(cfgDir, "autoexec.cfg")
+	if err := os.WriteFile(autoexec, []byte("echo backup-v1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.BackupGameCFG("all", nil); err != nil {
+		t.Fatalf("BackupGameCFG failed: %v", err)
+	}
+
+	// Modify live autoexec.cfg and lock it read-only.
+	if err := os.WriteFile(autoexec, []byte("echo live-locked\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(autoexec, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(autoexec, 0o644) }()
+
+	// RestoreGameCFG must overwrite the read-only live file instead of silently skipping it.
+	if _, err := svc.RestoreGameCFG(); err != nil {
+		t.Fatalf("RestoreGameCFG failed: %v", err)
+	}
+	got, err := os.ReadFile(autoexec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "echo backup-v1\n" {
+		t.Fatalf("autoexec after RestoreGameCFG = %q, want %q", string(got), "echo backup-v1\n")
+	}
+
+	// Re-lock autoexec and verify RollbackGameCFG overwrites it cleanly too.
+	if err := os.Chmod(autoexec, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RollbackGameCFG(); err != nil {
+		t.Fatalf("RollbackGameCFG failed: %v", err)
+	}
+	gotRollback, err := os.ReadFile(autoexec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(gotRollback) != "echo live-locked\n" {
+		t.Fatalf("autoexec after RollbackGameCFG = %q, want %q", string(gotRollback), "echo live-locked\n")
+	}
+
+	// Replace autoexec.cfg with a directory to force an unrecoverable CopyFile error;
+	// both RollbackGameCFG and RestoreGameCFG must return an error rather than swallowing it.
+	// Test RollbackGameCFG first while rollbackDir still holds the file backup.
+	_ = os.Chmod(autoexec, 0o644)
+	if err := os.Remove(autoexec); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(autoexec, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := svc.RollbackGameCFG(); err == nil {
+		t.Fatalf("expected RollbackGameCFG to return error when destination file is blocked by a directory")
+	}
+	if _, err := svc.RestoreGameCFG(); err == nil {
+		t.Fatalf("expected RestoreGameCFG to return error when destination file is blocked by a directory")
+	}
+}
+
+func TestService_CreateSnapshot_RespectsConfiguredRetentionLimit(t *testing.T) {
+	t.Run("retention 0 keeps all snapshots beyond default 10", func(t *testing.T) {
+		steamDir, backupDir, configDir := setupTestEnvironment(t)
+		svc, err := NewService(configDir, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc.SetSteamPath(steamDir)
+		if err := svc.SetBackupPath(backupDir); err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.SetRetentionLimit(0); err != nil {
+			t.Fatal(err)
+		}
+
+		const accountID = "777001"
+		cfgDir := filepath.Join(steamDir, "userdata", accountID, "730", "local", "cfg")
+		if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		videoFile := filepath.Join(cfgDir, "cs2_video.txt")
+
+		for i := 1; i <= 12; i++ {
+			if err := os.WriteFile(videoFile, []byte(fmt.Sprintf("v-%d", i)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := svc.CreateSnapshot(accountID, fmt.Sprintf("manual-%d", i)); err != nil {
+				t.Fatalf("CreateSnapshot #%d failed: %v", i, err)
+			}
+		}
+
+		snaps, err := svc.GetSnapshots(accountID)
+		if err != nil {
+			t.Fatalf("GetSnapshots failed: %v", err)
+		}
+		if len(snaps) != 12 {
+			t.Fatalf("retentionLimit=0 should keep all 12 snapshots, got %d", len(snaps))
+		}
+	})
+
+	t.Run("custom retention 3 prunes older snapshots on manual CreateSnapshot", func(t *testing.T) {
+		steamDir, backupDir, configDir := setupTestEnvironment(t)
+		svc, err := NewService(configDir, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc.SetSteamPath(steamDir)
+		if err := svc.SetBackupPath(backupDir); err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.SetRetentionLimit(3); err != nil {
+			t.Fatal(err)
+		}
+
+		const accountID = "777002"
+		cfgDir := filepath.Join(steamDir, "userdata", accountID, "730", "local", "cfg")
+		if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		videoFile := filepath.Join(cfgDir, "cs2_video.txt")
+
+		for i := 1; i <= 5; i++ {
+			if err := os.WriteFile(videoFile, []byte(fmt.Sprintf("v-%d", i)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := svc.CreateSnapshot(accountID, fmt.Sprintf("manual-%d", i)); err != nil {
+				t.Fatalf("CreateSnapshot #%d failed: %v", i, err)
+			}
+		}
+
+		snaps, err := svc.GetSnapshots(accountID)
+		if err != nil {
+			t.Fatalf("GetSnapshots failed: %v", err)
+		}
+		if len(snaps) != 3 {
+			t.Fatalf("retentionLimit=3 should keep 3 snapshots, got %d", len(snaps))
+		}
+	})
+}
+
+func TestService_RestoreSnapshot_CreatesPreRestoreSnapshotAndSyncsMirror(t *testing.T) {
+	steamDir, backupDir, configDir := setupTestEnvironment(t)
+	svc, err := NewService(configDir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.SetSteamPath(steamDir)
+	if err := svc.SetBackupPath(backupDir); err != nil {
+		t.Fatal(err)
+	}
+
+	const accountID = "777101"
+	cfgDir := filepath.Join(steamDir, "userdata", accountID, "730", "local", "cfg")
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	videoFile := filepath.Join(cfgDir, "cs2_video.txt")
+	if err := os.WriteFile(videoFile, []byte("V1_VIDEO"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	snap1, err := svc.CreateSnapshot(accountID, "v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(videoFile, []byte("V2_VIDEO"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.CreateSnapshot(accountID, "v2"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Mutate live before restoring v1 via RestoreSnapshot
+	if err := os.WriteFile(videoFile, []byte("LIVE_BEFORE_RESTORE"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RestoreSnapshot(accountID, snap1.ID); err != nil {
+		t.Fatalf("RestoreSnapshot failed: %v", err)
+	}
+
+	// 1. Live restored to V1
+	gotLive, _ := os.ReadFile(videoFile)
+	if string(gotLive) != "V1_VIDEO" {
+		t.Fatalf("live = %q, want V1_VIDEO", string(gotLive))
+	}
+
+	// 2. Pre-restore snapshot created at head of manifest
+	snaps, err := svc.GetSnapshots(accountID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snaps) < 3 || snaps[0].Note != "还原前自动留底" {
+		t.Fatalf("expected pre-restore snapshot at head, got %+v", snaps)
+	}
+
+	// 3. userdata_backup mirror synced to V1_VIDEO (not stale V2_VIDEO)
+	mirrorFile := filepath.Join(backupDir, "userdata_backup", accountID, "730", "local", "cfg", "cs2_video.txt")
+	gotMirror, err := os.ReadFile(mirrorFile)
+	if err != nil {
+		t.Fatalf("read mirror failed: %v", err)
+	}
+	if string(gotMirror) != "V1_VIDEO" {
+		t.Fatalf("mirror = %q, want V1_VIDEO", string(gotMirror))
+	}
+}
+
+func TestService_RestoreUser_SyncsTargetMirrorAndAvoidsSnifferFalsePositive(t *testing.T) {
+	steamDir, backupDir, configDir := setupTestEnvironment(t)
+	svc, err := NewService(configDir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.SetSteamPath(steamDir)
+	if err := svc.SetBackupPath(backupDir); err != nil {
+		t.Fatal(err)
+	}
+
+	const srcAcc = "777201"
+	const dstAcc = "777202"
+	for acc, content := range map[string]string{srcAcc: "SRC_A_CFG", dstAcc: "DST_B_CFG"} {
+		dir := filepath.Join(steamDir, "userdata", acc, "730", "local", "cfg")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "cs2_video.txt"), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.BackupUser(acc); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := svc.RestoreUser(dstAcc, srcAcc); err != nil {
+		t.Fatalf("RestoreUser failed: %v", err)
+	}
+
+	// Target mirror must reflect the restored config so LAN sharing and sniffer stay consistent.
+	mirrorFile := filepath.Join(backupDir, "userdata_backup", dstAcc, "730", "local", "cfg", "cs2_video.txt")
+	gotMirror, err := os.ReadFile(mirrorFile)
+	if err != nil {
+		t.Fatalf("read target mirror failed: %v", err)
+	}
+	if string(gotMirror) != "SRC_A_CFG" {
+		t.Fatalf("target mirror = %q, want SRC_A_CFG", string(gotMirror))
+	}
+
+	summary, err := svc.DetectAccountChanges(dstAcc)
+	if err != nil {
+		t.Fatalf("DetectAccountChanges failed: %v", err)
+	}
+	if summary.HasChanges {
+		t.Fatalf("expected no sniffer false positive after RestoreUser, got %+v", summary)
+	}
+}

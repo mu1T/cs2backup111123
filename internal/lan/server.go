@@ -738,6 +738,18 @@ func makeItemID(raw string) string {
 	return hex.EncodeToString(sum[:])[:8]
 }
 
+// hasTopLevelCfgDir reports whether dir contains a non-empty top-level cfg/ subdirectory
+// (global Game CFG), distinct from userdata's 730/local/cfg/.
+func hasTopLevelCfgDir(dir string) bool {
+	cfgDir := filepath.Join(dir, "cfg")
+	st, err := os.Stat(cfgDir)
+	if err != nil || !st.IsDir() {
+		return false
+	}
+	entries, err := os.ReadDir(cfgDir)
+	return err == nil && len(entries) > 0
+}
+
 func (s *Server) handleBackups(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
@@ -753,7 +765,7 @@ func (s *Server) handleBackups(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.RUnlock()
 
-	var items []SharedBackupItem
+	items := make([]SharedBackupItem, 0, len(zips)+len(locals))
 
 	// 1. Process shared ZIPs
 	for _, zp := range zips {
@@ -792,16 +804,13 @@ func (s *Server) handleBackups(w http.ResponseWriter, r *http.Request) {
 		}
 
 		var totalSize int64
-		hasCfg := false
 		_ = filepath.Walk(loc.Dir, func(path string, info os.FileInfo, err error) error {
 			if err == nil && !info.IsDir() {
 				totalSize += info.Size()
-				if strings.Contains(filepath.ToSlash(path), "/cfg/") {
-					hasCfg = true
-				}
 			}
 			return nil
 		})
+		hasCfg := hasTopLevelCfgDir(loc.Dir)
 
 		items = append(items, SharedBackupItem{
 			ID:               makeItemID("local_" + loc.AccountID),
@@ -907,10 +916,25 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 		}()
 
 		cfgDir := filepath.Join(matchedLocal.Dir, "cfg")
-		hasCfg := false
-		if st, err := os.Stat(cfgDir); err == nil && st.IsDir() {
-			hasCfg = true
+		hasCfg := hasTopLevelCfgDir(matchedLocal.Dir)
+
+		// Compute deterministic max modtime from source files so Last-Modified and ZIP bytes
+		// remain stable across Range resume retries until the backup actually changes (ADR-0015).
+		var maxModTime time.Time
+		_ = filepath.Walk(matchedLocal.Dir, func(_ string, info os.FileInfo, walkErr error) error {
+			if walkErr == nil && info != nil && !info.IsDir() && info.ModTime().After(maxModTime) {
+				maxModTime = info.ModTime()
+			}
+			return nil
+		})
+		if maxModTime.IsZero() {
+			if dirInfo, statErr := os.Stat(matchedLocal.Dir); statErr == nil {
+				maxModTime = dirInfo.ModTime()
+			} else {
+				maxModTime = time.Now()
+			}
 		}
+		maxModTime = maxModTime.UTC().Truncate(time.Second)
 
 		opts := PackageOptions{
 			AccountID:       matchedLocal.AccountID,
@@ -919,6 +943,7 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 			UserdataDir:     matchedLocal.Dir,
 			IncludeCfg:      hasCfg,
 			CfgDir:          cfgDir,
+			CreatedAt:       maxModTime,
 		}
 
 		if _, err := StreamLANPackage(tmp, opts); err != nil {
@@ -948,7 +973,7 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
 		w.Header().Set("Content-Length", fmt.Sprintf("%d", fi.Size()))
 
-		http.ServeContent(w, r, filename, fi.ModTime(), f)
+		http.ServeContent(w, r, filename, maxModTime, f)
 		return
 	}
 

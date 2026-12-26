@@ -85,3 +85,51 @@ func TestCopyDir(t *testing.T) {
 		}
 	}
 }
+
+func TestCopyFile_OverwritesReadOnlyDestinationAndWritesWritableCopy(t *testing.T) {
+	tempDir := testutil.TempDir(t)
+
+	src := filepath.Join(tempDir, "cs2_video_src.txt")
+	dst := filepath.Join(tempDir, "cs2_video_dst.txt")
+	freshDst := filepath.Join(tempDir, "backup_copy.txt")
+
+	if err := os.WriteFile(src, []byte("new-video-config"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(src, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(src, 0o644) }()
+
+	if err := os.WriteFile(dst, []byte("old-locked-video"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dst, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(dst, 0o644) }()
+
+	// Overwriting an existing read-only destination must succeed.
+	if err := CopyFile(src, dst); err != nil {
+		t.Fatalf("CopyFile onto read-only dst failed: %v", err)
+	}
+	got, err := os.ReadFile(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "new-video-config" {
+		t.Fatalf("dst content = %q, want %q", string(got), "new-video-config")
+	}
+
+	// Copying a read-only source to a fresh backup path must not propagate read-only mode.
+	if err := CopyFile(src, freshDst); err != nil {
+		t.Fatalf("CopyFile from read-only src failed: %v", err)
+	}
+	fi, err := os.Stat(freshDst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm()&0o200 == 0 {
+		t.Fatalf("expected backup copy %s to be writable, got mode %v", freshDst, fi.Mode())
+	}
+}

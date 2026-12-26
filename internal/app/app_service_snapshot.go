@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"strings"
 
 	"cs2backup/internal/backup"
 )
@@ -30,7 +31,7 @@ func (s *AppService) CreateSnapshot(accountID, note string) (*backup.SnapshotInf
 	}
 
 	s.LogInfo(fmt.Sprintf("正在为账号 [%s] 创建配置快照 (备注: %s)...", accountID, note))
-	snap, changes, err := svc.CreateSnapshotWithChanges(accountID, note)
+	snap, dropped, changes, err := svc.CreateSnapshotWithDetailedReport(accountID, note)
 	if err != nil {
 		s.LogError(fmt.Sprintf("创建快照失败 [AccountID %s]: %v", accountID, err))
 		return nil, err
@@ -41,6 +42,12 @@ func (s *AppService) CreateSnapshot(accountID, note string) (*backup.SnapshotInf
 		fmt.Sprintf("成功创建配置快照 [AccountID %s, ID %s, 文件数 %d, 变动 %d 项]", accountID, snap.ID, snap.TotalFiles, len(changes)),
 		changes,
 	)
+	if len(dropped) > 0 {
+		s.LogInfo(fmt.Sprintf(
+			"账号 [%s] 历史版本超出上限 %d，已清理最旧的 %d 个: %s",
+			accountID, svc.GetRetentionLimit(), len(dropped), strings.Join(dropped, ", "),
+		))
+	}
 	s.emitEvent("app:backup-completed", accountID)
 	return snap, nil
 }
@@ -66,6 +73,9 @@ func (s *AppService) RestoreSnapshot(accountID, snapshotID string) error {
 		fmt.Sprintf("成功恢复账号 [%s] 的快照版本 [%s]（变更明细 %d 项）", accountID, snapshotID, len(res.Changes)),
 		res.Changes,
 	)
+	if res != nil && len(res.DroppedVersions) > 0 {
+		s.LogInfo(fmt.Sprintf("历史版本超出上限，已清理最旧的 %d 个: %s", len(res.DroppedVersions), strings.Join(res.DroppedVersions, ", ")))
+	}
 	return nil
 }
 

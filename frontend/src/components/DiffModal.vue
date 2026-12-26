@@ -3,6 +3,7 @@ import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import type { FileDiffItem, DiffResult } from '../types'
 import SvgIcon from './SvgIcon.vue'
 import { useFocusTrap } from '../utils/a11y'
+import { useEscapeHandler } from '../utils/modalStack'
 
 const props = defineProps<{
   visible: boolean
@@ -74,19 +75,10 @@ const close = () => {
   emit('close')
 }
 
-const handleKeydown = (e: KeyboardEvent) => {
-  if (e.key === 'Escape' && props.visible) {
-    close()
-  }
-}
-
-onMounted(() => {
-  window.addEventListener('keydown', handleKeydown)
-})
-
-onUnmounted(() => {
-  window.removeEventListener('keydown', handleKeydown)
-})
+useEscapeHandler(
+  computed(() => props.visible),
+  close
+)
 
 const getStatusBadge = (status: string) => {
   switch (status) {
@@ -370,8 +362,8 @@ const getStatusBadge = (status: string) => {
 .diff-modal-backdrop {
   position: fixed;
   inset: 0;
-  background-color: rgba(0, 0, 0, 0.5);
-  backdrop-filter: blur(2px);
+  background-color: rgba(10, 12, 16, 0.82);
+  backdrop-filter: blur(6px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -390,7 +382,7 @@ const getStatusBadge = (status: string) => {
   max-width: 1240px;
   height: 86vh;
   max-height: 880px;
-  background-color: var(--bg-surface);
+  background-color: var(--bg-card-solid, #1e2128);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-dialog);

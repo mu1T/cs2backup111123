@@ -2,6 +2,7 @@
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import SvgIcon from './SvgIcon.vue'
 import { useFocusTrap } from '../utils/a11y'
+import { useEscapeHandler } from '../utils/modalStack'
 
 interface Props {
   visible: boolean
@@ -61,18 +62,6 @@ watch(
   }
 )
 
-// 覆盖层本身通常不持有焦点，仅靠 @keydown 无法响应 Esc，这里监听 window
-const handleGlobalKeydown = (e: KeyboardEvent) => {
-  if (!props.visible) return
-  if (e.key === 'Escape') {
-    e.preventDefault()
-    handleCancel()
-  }
-}
-
-onMounted(() => window.addEventListener('keydown', handleGlobalKeydown))
-onUnmounted(() => window.removeEventListener('keydown', handleGlobalKeydown))
-
 const handleConfirm = () => {
   emit('confirm', props.prompt ? inputVal.value : undefined)
 }
@@ -80,6 +69,12 @@ const handleConfirm = () => {
 const handleCancel = () => {
   emit('cancel')
 }
+
+// 统一注册到全局 LIFO Esc 栈，按一次 Esc 仅关闭最顶层弹窗
+useEscapeHandler(
+  computed(() => props.visible),
+  handleCancel
+)
 </script>
 
 <template>

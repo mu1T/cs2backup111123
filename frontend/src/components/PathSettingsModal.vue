@@ -2,6 +2,7 @@
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import SvgIcon from './SvgIcon.vue'
 import { useFocusTrap } from '../utils/a11y'
+import { useEscapeHandler } from '../utils/modalStack'
 import {
   getSteamPath,
   getBackupPath,
@@ -166,17 +167,11 @@ const handleOpen = async (path: string) => {
   }
 }
 
-// Esc 关闭（覆盖层不可聚焦，需在 window 上监听）
-const handleGlobalKeydown = (e: KeyboardEvent) => {
-  if (!props.visible) return
-  if (e.key === 'Escape') {
-    e.preventDefault()
-    emit('close')
-  }
-}
-
-onMounted(() => window.addEventListener('keydown', handleGlobalKeydown))
-onUnmounted(() => window.removeEventListener('keydown', handleGlobalKeydown))
+// 统一注册到全局 LIFO Esc 栈
+useEscapeHandler(
+  computed(() => props.visible),
+  () => emit('close')
+)
 
 /**
  * 读当前的历史版本上限。读不到就用默认 10，不报错打断用户。
@@ -240,13 +235,18 @@ const handleSave = async () => {
   const sp = steamInput.value.trim()
   const bp = backupInput.value.trim()
   const cp = cs2Input.value.trim()
-  const nextRetention = Math.max(0, Math.floor(retentionInput.value) || 0)
+  const rawRetention = Number(retentionInput.value)
 
   const pathsChanged =
     sp !== baselineSteamPath.value ||
     bp !== baselineBackupPath.value ||
     cp !== baselineCS2Path.value
-  const retentionChanged = nextRetention !== baselineRetention.value
+  const retentionInvalid =
+    !Number.isFinite(rawRetention) ||
+    !Number.isInteger(rawRetention) ||
+    rawRetention < 0 ||
+    rawRetention > 100
+  const retentionChanged = retentionInvalid || rawRetention !== baselineRetention.value
   const shouldValidatePaths = activeTab.value === 'paths' || pathsChanged || retentionChanged
 
   if (shouldValidatePaths) {
@@ -260,43 +260,81 @@ const handleSave = async () => {
       errorText.value = '请填写备份仓库目录'
       return
     }
+    if (retentionInvalid) {
+      activeTab.value = 'paths'
+      errorText.value = '历史快照保留上限需为 0 到 100 之间的整数（0 表示不自动清理）'
+      return
+    }
+  }
+
+  const nextRetention = rawRetention
+  const nextApp: AppSettings = {
+    auto_start: !!appSettingsInput.value.auto_start,
+    minimize_to_tray: !!appSettingsInput.value.minimize_to_tray,
+    sniff_changes: !!appSettingsInput.value.sniff_changes,
   }
 
   saving.value = true
   errorText.value = ''
+  let persistedAnyPath = false
+  let persistedAny = false
   try {
     if (pathsChanged) {
-      if (sp !== baselineSteamPath.value) await setSteamPath(sp)
-      if (bp !== baselineBackupPath.value) await setBackupPath(bp)
+      if (sp !== baselineSteamPath.value) {
+        await setSteamPath(sp)
+        baselineSteamPath.value = sp
+        persistedAnyPath = true
+        persistedAny = true
+      }
+      if (bp !== baselineBackupPath.value) {
+        await setBackupPath(bp)
+        baselineBackupPath.value = bp
+        persistedAnyPath = true
+        persistedAny = true
+      }
       // CS2 目录允许留空：留空 = 自动探测
-      if (cp !== baselineCS2Path.value) await setCS2Path(cp)
+      if (cp !== baselineCS2Path.value) {
+        await setCS2Path(cp)
+        baselineCS2Path.value = cp
+        persistedAnyPath = true
+        persistedAny = true
+      }
     }
     if (retentionChanged || activeTab.value === 'paths') {
       await setBackupRetention(nextRetention)
+      baselineRetention.value = nextRetention
+      persistedAny = true
     }
 
-    const nextApp: AppSettings = {
-      auto_start: !!appSettingsInput.value.auto_start,
-      minimize_to_tray: !!appSettingsInput.value.minimize_to_tray,
-      sniff_changes: !!appSettingsInput.value.sniff_changes,
-    }
     const appChanged =
       nextApp.auto_start !== baselineAppSettings.value.auto_start ||
       nextApp.minimize_to_tray !== baselineAppSettings.value.minimize_to_tray ||
       nextApp.sniff_changes !== baselineAppSettings.value.sniff_changes
     if (appChanged && typeof saveAppSettings === 'function') {
       await saveAppSettings(nextApp)
+      baselineAppSettings.value = { ...nextApp }
+      persistedAny = true
     }
 
     emit('saved', {
-      steamPath: sp,
-      backupPath: bp,
-      cs2Path: cp,
-      appSettings: nextApp,
-      pathsChanged,
+      steamPath: baselineSteamPath.value,
+      backupPath: baselineBackupPath.value,
+      cs2Path: baselineCS2Path.value,
+      appSettings: { ...baselineAppSettings.value },
+      pathsChanged: persistedAnyPath,
     })
     emit('close')
   } catch (err: any) {
+    if (persistedAny) {
+      // Partial save occurred: sync already-committed values back to parent workbench
+      emit('saved', {
+        steamPath: baselineSteamPath.value,
+        backupPath: baselineBackupPath.value,
+        cs2Path: baselineCS2Path.value,
+        appSettings: { ...baselineAppSettings.value },
+        pathsChanged: persistedAnyPath,
+      })
+    }
     errorText.value = `保存设置失败: ${err?.message || err}`
   } finally {
     saving.value = false

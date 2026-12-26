@@ -115,3 +115,18 @@ alias "+jumpthrow" "+jump"
 		t.Fatalf("expected exec removal, got %v", byKey)
 	}
 }
+
+func TestParseVCFG_SkipsUTF8BOM(t *testing.T) {
+	bomContent := "\xef\xbb\xbf" + `"config"
+{
+	"convars"
+	{
+		"sensitivity" "1.45"
+	}
+}
+`
+	parsed := ParseVCFG([]byte(bomContent))
+	if got := parsed.Convars["sensitivity"]; got.Value != "1.45" {
+		t.Fatalf("sensitivity = %q, want 1.45", got.Value)
+	}
+}

@@ -4,6 +4,7 @@ import type { VideoPreset } from '../types'
 import SvgIcon from './SvgIcon.vue'
 import ConfirmModal from './ConfirmModal.vue'
 import { useFocusTrap } from '../utils/a11y'
+import { useEscapeHandler } from '../utils/modalStack'
 import { shouldMirrorBackendLog } from '../utils/logMirror'
 import type { DisplayMode } from '../types'
 import {
@@ -170,12 +171,15 @@ const syncHzFromSettings = () => {
 }
 
 const onHzChange = () => {
-  if (selectedHz.value !== 'auto') {
-    const val = Number(selectedHz.value)
-    if (val > 0) {
-      settings.value['setting.refreshrate_numerator'] = String(val * 1000)
-      settings.value['setting.refreshrate_denominator'] = '1000'
-    }
+  if (selectedHz.value === 'auto') {
+    settings.value['setting.refreshrate_numerator'] = '0'
+    settings.value['setting.refreshrate_denominator'] = '0'
+    return
+  }
+  const val = Number(selectedHz.value)
+  if (val > 0) {
+    settings.value['setting.refreshrate_numerator'] = String(val * 1000)
+    settings.value['setting.refreshrate_denominator'] = '1000'
   }
 }
 
@@ -288,6 +292,7 @@ const onConfirmImportName = async (name?: string) => {
     if (p.settings) {
       settings.value = { ...p.settings }
       syncResolutionFromSettings()
+      syncHzFromSettings()
     }
     showToast(`已成功导入预设: ${p.name}`)
     if (shouldMirrorBackendLog()) {
@@ -311,6 +316,9 @@ const handleSaveCurrentAsPreset = async () => {
   }
   loading.value = true
   try {
+    // 先把弹窗里刚调好的画质参数写入账号 cs2_video.txt，再保存为预设，避免读到磁盘旧配置
+    await saveVideoSettings(props.accountId, settings.value, isReadOnly.value)
+    emit('saved')
     const p = await saveAsVideoPreset(props.accountId, name, false)
     await loadPresets()
     selectedPresetId.value = p.id
@@ -337,6 +345,7 @@ const handleSelectExistingPreset = async () => {
   if (p.settings && Object.keys(p.settings).length > 0) {
     settings.value = { ...p.settings }
     syncResolutionFromSettings()
+    syncHzFromSettings()
     showToast(`已载入预设 [${p.name}] 参数`)
   } else {
     try {
@@ -356,19 +365,10 @@ const close = () => {
   emit('close')
 }
 
-const handleKeydown = (e: KeyboardEvent) => {
-  if (e.key === 'Escape' && props.visible) {
-    close()
-  }
-}
-
-onMounted(() => {
-  window.addEventListener('keydown', handleKeydown)
-})
-
-onUnmounted(() => {
-  window.removeEventListener('keydown', handleKeydown)
-})
+useEscapeHandler(
+  computed(() => props.visible),
+  close
+)
 </script>
 
 <template>

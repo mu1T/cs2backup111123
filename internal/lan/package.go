@@ -59,6 +59,7 @@ type PackageOptions struct {
 	IncludeCfg      bool
 	CfgDir          string // Root of cfg files
 	OutputPath      string
+	CreatedAt       time.Time // Optional deterministic timestamp for resumable on-the-fly streaming
 }
 
 // PackageValidationResult reports the validation outcome of a LAN Package.
@@ -92,17 +93,34 @@ func GenerateRestoreBat(hasCfg, hasUserdata bool, targetAccountID ...string) str
 	sb.WriteString("echo  ============================================\r\n")
 	sb.WriteString("echo.\r\n\r\n")
 
+	sb.WriteString(":: ===== Check CS2 Process =====\r\n")
+	sb.WriteString("tasklist /FI \"IMAGENAME eq cs2.exe\" 2>nul | find /I \"cs2.exe\" >nul\r\n")
+	sb.WriteString("if !errorlevel! equ 0 (\r\n")
+	sb.WriteString("    echo  [WARN] cs2.exe is currently running! Please close CS2 before restoring so files are not overwritten on exit.\r\n")
+	sb.WriteString("    echo.\r\n")
+	sb.WriteString(")\r\n\r\n")
+
 	sb.WriteString(":: ===== Detect Steam =====\r\n")
-	sb.WriteString("set \"STEAM_PATH=\"\r\n\r\n")
-	sb.WriteString("for %%D in (C D E F G H) do (\r\n")
-	sb.WriteString("    for %%P in (\r\n")
-	sb.WriteString("        \"%%D:\\Steam\"\r\n")
-	sb.WriteString("        \"%%D:\\Program Files (x86)\\Steam\"\r\n")
-	sb.WriteString("        \"%%D:\\Program Files\\Steam\"\r\n")
-	sb.WriteString("    ) do (\r\n")
-	sb.WriteString("        if exist \"%%~P\\steam.exe\" (\r\n")
-	sb.WriteString("            set \"STEAM_PATH=%%~P\"\r\n")
-	sb.WriteString("            echo  [OK] Steam: %%~P\r\n")
+	sb.WriteString("set \"STEAM_PATH=\"\r\n")
+	sb.WriteString("for /f \"tokens=2,*\" %%A in ('reg query \"HKCU\\Software\\Valve\\Steam\" /v SteamPath 2^>nul ^| find /I \"SteamPath\"') do (\r\n")
+	sb.WriteString("    set \"REG_STEAM=%%B\"\r\n")
+	sb.WriteString("    set \"REG_STEAM=!REG_STEAM:/=\\!\"\r\n")
+	sb.WriteString("    if exist \"!REG_STEAM!\\steam.exe\" (\r\n")
+	sb.WriteString("        set \"STEAM_PATH=!REG_STEAM!\"\r\n")
+	sb.WriteString("        echo  [OK] Steam ^(Registry^): !STEAM_PATH!\r\n")
+	sb.WriteString("    )\r\n")
+	sb.WriteString(")\r\n\r\n")
+	sb.WriteString("if \"!STEAM_PATH!\"==\"\" (\r\n")
+	sb.WriteString("    for %%D in (C D E F G H) do (\r\n")
+	sb.WriteString("        for %%P in (\r\n")
+	sb.WriteString("            \"%%D:\\Steam\"\r\n")
+	sb.WriteString("            \"%%D:\\Program Files (x86)\\Steam\"\r\n")
+	sb.WriteString("            \"%%D:\\Program Files\\Steam\"\r\n")
+	sb.WriteString("        ) do (\r\n")
+	sb.WriteString("            if \"!STEAM_PATH!\"==\"\" if exist \"%%~P\\steam.exe\" (\r\n")
+	sb.WriteString("                set \"STEAM_PATH=%%~P\"\r\n")
+	sb.WriteString("                echo  [OK] Steam: %%~P\r\n")
+	sb.WriteString("            )\r\n")
 	sb.WriteString("        )\r\n")
 	sb.WriteString("    )\r\n")
 	sb.WriteString(")\r\n\r\n")
@@ -125,9 +143,13 @@ func GenerateRestoreBat(hasCfg, hasUserdata bool, targetAccountID ...string) str
 
 		sb.WriteString("if \"!CS2_CFG!\"==\"\" (\r\n")
 		sb.WriteString("    if exist \"!STEAM_PATH!\\steamapps\\libraryfolders.vdf\" (\r\n")
-		sb.WriteString("        for /f \"tokens=2 delims= \" %%a in ('findstr /r \"path\" \"!STEAM_PATH!\\steamapps\\libraryfolders.vdf\"') do (\r\n")
-		sb.WriteString("            if exist \"%%~a\\steamapps\\common\\Counter-Strike Global Offensive\\game\\csgo\\cfg\" (\r\n")
-		sb.WriteString("                set \"CS2_CFG=%%~a\\steamapps\\common\\Counter-Strike Global Offensive\\game\\csgo\\cfg\"\r\n")
+		sb.WriteString("        for /f \"usebackq tokens=1,* delims=\t \" %%a in (\"!STEAM_PATH!\\steamapps\\libraryfolders.vdf\") do (\r\n")
+		sb.WriteString("            if /i \"%%~a\"==\"path\" (\r\n")
+		sb.WriteString("                set \"LIB_PATH=%%~b\"\r\n")
+		sb.WriteString("                set \"LIB_PATH=!LIB_PATH:\\\\=\\!\"\r\n")
+		sb.WriteString("                if exist \"!LIB_PATH!\\steamapps\\common\\Counter-Strike Global Offensive\\game\\csgo\\cfg\" (\r\n")
+		sb.WriteString("                    set \"CS2_CFG=!LIB_PATH!\\steamapps\\common\\Counter-Strike Global Offensive\\game\\csgo\\cfg\"\r\n")
+		sb.WriteString("                )\r\n")
 		sb.WriteString("            )\r\n")
 		sb.WriteString("        )\r\n")
 		sb.WriteString("    )\r\n")
@@ -152,7 +174,7 @@ func GenerateRestoreBat(hasCfg, hasUserdata bool, targetAccountID ...string) str
 		sb.WriteString("    echo.\r\n")
 		sb.WriteString("    echo  Copying CFG files with xcopy/robocopy...\r\n")
 		sb.WriteString("    if exist \"%~dp0cfg\" (\r\n")
-		sb.WriteString("        xcopy \"%~dp0cfg\" \"!CS2_CFG!\\\" /e /i /y >nul 2>&1\r\n")
+		sb.WriteString("        xcopy \"%~dp0cfg\" \"!CS2_CFG!\\\" /e /i /y /r >nul 2>&1\r\n")
 		sb.WriteString("        if !errorlevel! neq 0 (\r\n")
 		sb.WriteString("            robocopy \"%~dp0cfg\" \"!CS2_CFG!\" /e /np /nfl /ndl >nul 2>&1\r\n")
 		sb.WriteString("        )\r\n")
@@ -193,7 +215,7 @@ func GenerateRestoreBat(hasCfg, hasUserdata bool, targetAccountID ...string) str
 		sb.WriteString("    if exist \"%~dp0userdata\\730\" set \"SRC_730=%~dp0userdata\\730\"\r\n")
 		sb.WriteString("    if \"!SRC_730!\"==\"\" if exist \"%~dp0userdata\" set \"SRC_730=%~dp0userdata\"\r\n")
 		sb.WriteString("    if not \"!SRC_730!\"==\"\" (\r\n")
-		sb.WriteString("        xcopy \"!SRC_730!\" \"!DEST_730!\\\" /e /i /y >nul 2>&1\r\n")
+		sb.WriteString("        xcopy \"!SRC_730!\" \"!DEST_730!\\\" /e /i /y /r >nul 2>&1\r\n")
 		sb.WriteString("        if !errorlevel! neq 0 (\r\n")
 		sb.WriteString("            robocopy \"!SRC_730!\" \"!DEST_730!\" /e /np /nfl /ndl >nul 2>&1\r\n")
 		sb.WriteString("        )\r\n")
@@ -239,13 +261,22 @@ func SanitizeFilename(name string) string {
 
 // StreamLANPackage builds and streams a standard LAN Package ZIP into the provided io.Writer.
 func StreamLANPackage(w io.Writer, opts PackageOptions) (*PackageMetadata, error) {
+	if !opts.IncludeUserdata && !opts.IncludeCfg {
+		return nil, fmt.Errorf("至少需要包含 Userdata 或全局游戏 CFG 中的一项")
+	}
+
 	zw := zip.NewWriter(w)
 	defer zw.Close()
+
+	createdAt := opts.CreatedAt
+	if createdAt.IsZero() {
+		createdAt = time.Now()
+	}
 
 	metadata := &PackageMetadata{
 		Name:             opts.Name,
 		AccountID:        opts.AccountID,
-		Created:          time.Now().Format(time.RFC3339),
+		Created:          createdAt.Format(time.RFC3339),
 		ContainsCfg:      false,
 		ContainsUserdata: false,
 		Files:            make([]PackageFileInfo, 0),
@@ -396,11 +427,14 @@ func CreateLANPackage(opts PackageOptions) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("failed creating zip package file: %w", err)
 	}
-	defer f.Close()
 
 	if _, err := StreamLANPackage(f, opts); err != nil {
+		_ = f.Close()
 		_ = os.Remove(outPath)
 		return "", err
+	}
+	if err := f.Close(); err != nil {
+		return "", fmt.Errorf("failed closing zip package file: %w", err)
 	}
 
 	return outPath, nil

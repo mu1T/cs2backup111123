@@ -2,6 +2,7 @@ import { computed, ref } from 'vue'
 import { getVideoPresets, getVideoSettings, saveVideoSettings, applyDefaultVideoPreset } from '../utils/wails'
 import { describeResolution, describeRefreshRate, pickDefaultPreset, isPresetApplied } from '../utils/videoSummary'
 import type { VideoPreset } from '../types'
+import { shouldMirrorBackendLog } from '../utils/logMirror'
 
 export interface UseVideoSummaryOptions {
   showMessage: (msg: string, isError?: boolean) => void
@@ -20,6 +21,9 @@ export interface UseVideoSummaryOptions {
  * 账号列表绑住了，也没法单独测。
  */
 export function useVideoSummary(opts: UseVideoSummaryOptions) {
+  const mirrorLog = (msg: string) => {
+    if (shouldMirrorBackendLog()) opts.logAction(msg)
+  }
   const resolutionText = ref('')
   const refreshRateText = ref('')
   /** 与 resolutionText 同值，供画质弹窗复用；两者历史上是分开的，先保留。 */
@@ -93,7 +97,7 @@ export function useVideoSummary(opts: UseVideoSummaryOptions) {
 
     const target = !readOnly.value
     opts.setBusy(true)
-    opts.logAction(
+    mirrorLog(
       target
         ? `正在为账号 [${accountID}] 的 cs2_video.txt 开启只读锁定...`
         : `正在为账号 [${accountID}] 的 cs2_video.txt 解除只读锁定...`,
@@ -117,12 +121,12 @@ export function useVideoSummary(opts: UseVideoSummaryOptions) {
         ? '已成功开启 cs2_video.txt 只读锁定，防止游戏重置画质！'
         : '已成功解除 cs2_video.txt 只读锁定！'
       opts.showMessage(msg)
-      opts.logAction(msg)
+      mirrorLog(msg)
       await load(accountID)
     } catch (err) {
       const detail = (err as Error)?.message || err
       opts.showMessage(`切换只读锁定失败: ${detail}`, true)
-      opts.logAction(`切换只读锁定失败: ${detail}`)
+      mirrorLog(`切换只读锁定失败: ${detail}`)
     } finally {
       opts.setBusy(false)
     }
@@ -133,18 +137,18 @@ export function useVideoSummary(opts: UseVideoSummaryOptions) {
     if (!accountID) return
 
     opts.setBusy(true)
-    opts.logAction(
+    mirrorLog(
       `正在将全局默认视频预设套用至账号 [${username}] (${accountID}) 并自动开启只读锁定...`,
     )
     try {
       await applyDefaultVideoPreset(accountID, true)
       await load(accountID)
       opts.showMessage(`成功为账号 [${username}] 套用默认视频预设 (已开启只读锁定)`)
-      opts.logAction(`账号 [${accountID}] 默认视频预设套用成功 (只读防篡改锁定已生效)`)
+      mirrorLog(`账号 [${accountID}] 默认视频预设套用成功 (只读防篡改锁定已生效)`)
     } catch (err) {
       const detail = (err as Error)?.message || err
       opts.showMessage(`套用默认视频预设失败: ${detail}`, true)
-      opts.logAction(`套用默认视频预设失败: ${detail}`)
+      mirrorLog(`套用默认视频预设失败: ${detail}`)
     } finally {
       opts.setBusy(false)
     }

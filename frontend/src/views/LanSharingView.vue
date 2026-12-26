@@ -30,10 +30,19 @@ import type {
   DownloadedBackupResult,
 } from '../types'
 import SvgIcon from '../components/SvgIcon.vue'
+import { useHibernationGuard } from '../utils/hibernation'
+import { shouldMirrorBackendLog } from '../utils/logMirror'
 
 const emit = defineEmits<{
   (e: 'log-action', message: string): void
+  (e: 'lan-status-change', running: boolean): void
 }>()
+
+const mirrorLog = (msg: string) => {
+  if (shouldMirrorBackendLog()) {
+    emit('log-action', msg)
+  }
+}
 
 // Active section tab: 'server' (local sharing) or 'discovery' (client remote sync)
 const activeTab = ref<'server' | 'discovery'>('discovery')
@@ -93,14 +102,13 @@ const handleBindAddressChange = async () => {
   try {
     await setLANBindAddress(bindAddressInput.value)
     status.value.bind_address = bindAddressInput.value
-    emit(
-      'log-action',
+    mirrorLog(
       bindAddressInput.value
         ? `局域网共享将只监听 ${bindAddressInput.value}（重启服务后生效）`
         : '局域网共享将监听全部网卡（重启服务后生效）',
     )
   } catch (err: any) {
-    emit('log-action', `设置监听地址失败: ${err?.message || err}`)
+    mirrorLog(`设置监听地址失败: ${err?.message || err}`)
   }
 }
 
@@ -111,9 +119,9 @@ const handleRateLimitChange = async () => {
   try {
     await setLANRateLimit(rateLimitInput.value)
     status.value.rate_limit = rateLimitInput.value
-    emit('log-action', `局域网共享限速已调整为: ${RATE_OPTIONS.find((o) => o.value === rateLimitInput.value)?.label || '不限速'}`)
+    mirrorLog(`局域网共享限速已调整为: ${RATE_OPTIONS.find((o) => o.value === rateLimitInput.value)?.label || '不限速'}`)
   } catch (err: any) {
-    emit('log-action', `设置限速失败: ${err?.message || err}`)
+    mirrorLog(`设置限速失败: ${err?.message || err}`)
   }
 }
 const copySuccess = ref(false)
@@ -176,6 +184,7 @@ const refreshStatus = async () => {
   try {
     const s = await getLANServerStatus()
     status.value = s
+    emit('lan-status-change', !!s.running)
     portInput.value = s.port || 8765
     nameInput.value = s.share_name || ''
     rateLimitInput.value = s.rate_limit || 0
@@ -192,14 +201,14 @@ const handleToggleServer = async () => {
     loading.value = true
     if (status.value.running) {
       await stopLANServer()
-      emit('log-action', '局域网共享服务已停止')
+      mirrorLog('局域网共享服务已停止')
     } else {
       await startLANServer(Number(portInput.value), nameInput.value)
-      emit('log-action', `局域网共享服务已启动: Port ${portInput.value}`)
+      mirrorLog(`局域网共享服务已启动: Port ${portInput.value}`)
     }
     await refreshStatus()
   } catch (err: any) {
-    emit('log-action', `操作局域网共享服务失败: ${err?.message || err}`)
+    mirrorLog(`操作局域网共享服务失败: ${err?.message || err}`)
   } finally {
     loading.value = false
   }
@@ -210,9 +219,9 @@ const handleTogglePin = async () => {
     const nextState = !status.value.pin_enabled
     await toggleLANPin(nextState)
     status.value.pin_enabled = nextState
-    emit('log-action', nextState ? `已启用局域网 PIN 码保护: ${status.value.pin}` : '已停用局域网 PIN 码保护')
+    mirrorLog(nextState ? `已启用局域网 PIN 码保护: ${status.value.pin}` : '已停用局域网 PIN 码保护')
   } catch (err: any) {
-    emit('log-action', `切换 PIN 状态失败: ${err?.message || err}`)
+    mirrorLog(`切换 PIN 状态失败: ${err?.message || err}`)
   }
 }
 
@@ -220,9 +229,9 @@ const handleRegeneratePin = async () => {
   try {
     const newPin = await regenerateLANPin()
     status.value.pin = newPin
-    emit('log-action', `已生成全新 6 位 PIN 码: ${newPin}`)
+    mirrorLog(`已生成全新 6 位 PIN 码: ${newPin}`)
   } catch (err: any) {
-    emit('log-action', `生成 PIN 码失败: ${err?.message || err}`)
+    mirrorLog(`生成 PIN 码失败: ${err?.message || err}`)
   }
 }
 
@@ -236,10 +245,10 @@ const handleToggleAccountShare = async (accountId: string) => {
 
   try {
     await setLANSharedBackups(sharedAccountIDs.value, sharedZipPaths.value)
-    emit('log-action', `已更新本地备份共享列表 (${sharedAccountIDs.value.length} 个账号)`)
+    mirrorLog(`已更新本地备份共享列表 (${sharedAccountIDs.value.length} 个账号)`)
     await refreshStatus()
   } catch (err: any) {
-    emit('log-action', `保存共享配置失败: ${err?.message || err}`)
+    mirrorLog(`保存共享配置失败: ${err?.message || err}`)
   }
 }
 
@@ -253,10 +262,10 @@ const handleToggleZipShare = async (zipPath: string) => {
 
   try {
     await setLANSharedBackups(sharedAccountIDs.value, sharedZipPaths.value)
-    emit('log-action', `已更新 ZIP 备份包共享列表 (${sharedZipPaths.value.length} 个文件)`)
+    mirrorLog(`已更新 ZIP 备份包共享列表 (${sharedZipPaths.value.length} 个文件)`)
     await refreshStatus()
   } catch (err: any) {
-    emit('log-action', `保存共享配置失败: ${err?.message || err}`)
+    mirrorLog(`保存共享配置失败: ${err?.message || err}`)
   }
 }
 
@@ -280,6 +289,7 @@ const copyPin = () => {
 
 const handleCreatePackage = async () => {
   if (!createTargetAccount.value) return
+  if (!createIncludeUserdata.value && !createIncludeCfg.value) return
   try {
     creatingPackage.value = true
     const targetUser = allUsers.value.find((u) => u.account_id === createTargetAccount.value)
@@ -293,14 +303,14 @@ const handleCreatePackage = async () => {
       createIncludeUserdata.value
     )
 
-    emit('log-action', `成功创建并共享 LAN 备份包: ${pkgName}`)
+    mirrorLog(`成功创建并共享 LAN 备份包: ${pkgName}`)
     showCreateModal.value = false
     createPkgName.value = ''
 
     packages.value = await getLANPackages()
     await refreshStatus()
   } catch (err: any) {
-    emit('log-action', `创建备份包失败: ${err?.message || err}`)
+    mirrorLog(`创建备份包失败: ${err?.message || err}`)
   } finally {
     creatingPackage.value = false
   }
@@ -342,7 +352,7 @@ const handleAddManualDevice = async () => {
 
   try {
     await addManualDevice(ip, port)
-    emit('log-action', `已手动添加局域网设备: ${ip}:${port}`)
+    mirrorLog(`已手动添加局域网设备: ${ip}:${port}`)
     manualIPInput.value = ''
     await refreshDevices()
     // Select newly added device
@@ -356,7 +366,14 @@ const handleAddManualDevice = async () => {
 }
 
 const handleSelectDevice = (dev: DiscoveredDevice) => {
+  const isDifferent =
+    !selectedDevice.value ||
+    selectedDevice.value.ip !== dev.ip ||
+    selectedDevice.value.port !== dev.port
   selectedDevice.value = dev
+  if (isDifferent) {
+    remoteBackups.value = []
+  }
   connectError.value = ''
   downloadError.value = ''
   downloadResult.value = null
@@ -373,10 +390,10 @@ const handleConnectRemote = async () => {
   try {
     const backups = await connectRemoteDevice(dev.ip, dev.port, remotePinInput.value.trim())
     remoteBackups.value = backups
-    emit('log-action', `成功连接到 [${dev.name || dev.ip}]，获取到 ${backups.length} 个可用备份`)
+    mirrorLog(`成功连接到 [${dev.name || dev.ip}]，获取到 ${backups.length} 个可用备份`)
   } catch (err: any) {
     connectError.value = err?.message || '连接失败，请确认该设备在线且 PIN 码正确'
-    emit('log-action', `连接远程设备失败 [${dev.ip}:${dev.port}]: ${connectError.value}`)
+    mirrorLog(`连接远程设备失败 [${dev.ip}:${dev.port}]: ${connectError.value}`)
   } finally {
     connectingRemote.value = false
   }
@@ -390,13 +407,13 @@ const handleDownloadBackup = async (item: RemoteBackupItem) => {
 
   const dev = selectedDevice.value
   try {
-    emit('log-action', `正在从 [${dev.name || dev.ip}] 下载备份: ${item.backup_name}...`)
+    mirrorLog(`正在从 [${dev.name || dev.ip}] 下载备份: ${item.backup_name}...`)
     const res = await downloadRemoteBackup(dev.ip, dev.port, remotePinInput.value.trim(), item.id)
     downloadResult.value = res
-    emit('log-action', `远程备份导入成功: 存档号 [${res.account_id}], 包含 ${res.total_files} 个文件`)
+    mirrorLog(`远程备份导入成功: 存档号 [${res.account_id}], 包含 ${res.total_files} 个文件`)
   } catch (err: any) {
     downloadError.value = err?.message || '下载并解压备份失败'
-    emit('log-action', `下载远程备份异常: ${downloadError.value}`)
+    mirrorLog(`下载远程备份异常: ${downloadError.value}`)
   } finally {
     downloadingBackupID.value = null
   }
@@ -439,10 +456,13 @@ onMounted(() => {
   loadData()
 })
 
+useHibernationGuard(computed(() => downloadingBackupID.value !== null || creatingPackage.value))
+
 onUnmounted(() => {
   if (devicePollTimer) {
     clearInterval(devicePollTimer)
   }
+  void stopDiscovery()
 })
 </script>
 
@@ -1148,7 +1168,7 @@ onUnmounted(() => {
             class="btn btn-primary"
             title="生成 ZIP 压缩包并立即加入共享列表"
             @click="handleCreatePackage"
-            :disabled="creatingPackage"
+            :disabled="creatingPackage || (!createIncludeUserdata && !createIncludeCfg)"
           >
             <span v-if="creatingPackage">正在打包...</span>
             <span v-else>生成并共享</span>

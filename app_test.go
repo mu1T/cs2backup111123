@@ -309,8 +309,17 @@ func TestApp_VideoBindings(t *testing.T) {
 func TestApp_LANBindings(t *testing.T) {
 	tempDir := testutil.TempDir(t)
 	configDir := filepath.Join(tempDir, "config")
+	backupDir := filepath.Join(tempDir, "backup")
 	app := NewAppWithConfigDir(configDir)
-	app.SetBackupPath(filepath.Join(tempDir, "backup"))
+	app.SetBackupPath(backupDir)
+
+	fakeCfg := filepath.Join(backupDir, "userdata_backup", "123456789", "730", "local", "cfg", "cs2_video.txt")
+	if err := os.MkdirAll(filepath.Dir(fakeCfg), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fakeCfg, []byte("video"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	// 1. StartLANServer
 	if err := app.StartLANServer(0, "TestAppServer"); err != nil {
@@ -338,8 +347,11 @@ func TestApp_LANBindings(t *testing.T) {
 		t.Fatalf("RegenerateLANPin failed: pin=%s, err=%v", pin, err)
 	}
 
-	// 5. CreateLANPackage
-	pkgPath, err := app.CreateLANPackage("123456789", "TestAppPackage", false, false)
+	// 5. CreateLANPackage (empty selection must be rejected; valid selection succeeds)
+	if _, err := app.CreateLANPackage("123456789", "EmptyPkg", false, false); err == nil {
+		t.Fatalf("expected CreateLANPackage(false, false) to return error")
+	}
+	pkgPath, err := app.CreateLANPackage("123456789", "TestAppPackage", false, true)
 	if err != nil {
 		t.Fatalf("CreateLANPackage failed: %v", err)
 	}
