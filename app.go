@@ -921,6 +921,11 @@ func (a *App) GetAccountConfigProfile(accountID string) (*vcfg.ConfigProfile, er
 	return a.appService.GetAccountConfigProfile(accountID)
 }
 
+// DiagnoseAccountConfig executes purely read-only Config Doctor static diagnostics for an account
+func (a *App) DiagnoseAccountConfig(accountID string) (*vcfg.DoctorReport, error) {
+	return a.appService.DiagnoseAccountConfig(accountID)
+}
+
 // SetAssets sets embedded frontend SPA assets on the LAN server
 func (a *App) SetAssets(assets fs.FS) {
 	a.appService.SetAssets(assets)

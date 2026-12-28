@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
 import SvgIcon from './SvgIcon.vue'
-import type { BindingEntry, ConfigProfile, ConvarEntry } from '../types'
-import { getAccountConfigProfile } from '../utils/wails'
+import ConfigDoctorPanel from './ConfigDoctorPanel.vue'
+import type { BindingEntry, ConfigProfile, ConvarEntry, DoctorReport } from '../types'
+import { diagnoseAccountConfig, getAccountConfigProfile } from '../utils/wails'
 import { findCommand } from '../utils/cfgCommands'
 import { useEscapeHandler } from '../utils/modalStack'
 import { useFocusTrap } from '../utils/a11y'
@@ -36,6 +37,8 @@ const props = withDefaults(
     username?: string
     /** 可选的外部预加载配置；打开弹窗时仍支持刷新。 */
     initialProfile?: ConfigProfile | null
+    /** 可选的外部预加载配置体检报告；打开弹窗时仍支持刷新。 */
+    initialDoctorReport?: DoctorReport | null
     /** 供账号卡健康状态徽标或后续 Tab 直接跳转（Ticket 04 / 05）。 */
     initialTab?: ConfigOverviewTab
     /** 来自主工作台准星摘要的可选展示文案。 */
@@ -44,6 +47,7 @@ const props = withDefaults(
   {
     username: '',
     initialProfile: null,
+    initialDoctorReport: null,
     initialTab: 'overview',
     crosshairSummaryText: '',
   },
@@ -53,6 +57,8 @@ const emit = defineEmits<{
   (e: 'close'): void
   (e: 'open-viewmodel'): void
   (e: 'open-crosshair'): void
+  (e: 'open-cfg-file', filename: string): void
+  (e: 'focus-launch-options'): void
 }>()
 
 const modalContainerRef = ref<HTMLElement | null>(null)
@@ -66,6 +72,10 @@ const activeTab = ref<ConfigOverviewTab>(props.initialTab)
 const loading = ref(false)
 const loadError = ref('')
 const profile = ref<ConfigProfile | null>(props.initialProfile ?? null)
+
+const doctorLoading = ref(false)
+const doctorError = ref('')
+const doctorReport = ref<DoctorReport | null>(props.initialDoctorReport ?? null)
 
 // 鼠标 DPI（仅存 localStorage，不写任何 CS2/后端文件）
 const mouseDpi = ref<number>(readSavedMouseDpi())
@@ -119,6 +129,26 @@ async function fetchProfile() {
   }
 }
 
+async function fetchDoctorReport() {
+  if (!props.accountId || props.accountId === 'game_cfg') {
+    doctorReport.value = null
+    return
+  }
+  doctorLoading.value = true
+  doctorError.value = ''
+  try {
+    doctorReport.value = await diagnoseAccountConfig(props.accountId)
+  } catch (err) {
+    doctorError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    doctorLoading.value = false
+  }
+}
+
+async function refreshAll() {
+  await Promise.all([fetchProfile(), fetchDoctorReport()])
+}
+
 watch(
   () => [props.visible, props.accountId] as const,
   ([vis]) => {
@@ -127,7 +157,10 @@ watch(
       if (props.initialProfile) {
         profile.value = props.initialProfile
       }
-      void fetchProfile()
+      if (props.initialDoctorReport) {
+        doctorReport.value = props.initialDoctorReport
+      }
+      void refreshAll()
     }
   },
   { immediate: true },
@@ -138,6 +171,15 @@ watch(
   (next) => {
     if (next && !loading.value) {
       profile.value = next
+    }
+  },
+)
+
+watch(
+  () => props.initialDoctorReport,
+  (next) => {
+    if (next && !doctorLoading.value) {
+      doctorReport.value = next
     }
   },
 )
@@ -377,9 +419,9 @@ const filteredAllConvars = computed(() => {
         <div class="overview-header-right">
           <button
             class="btn-winui-subtle"
-            :disabled="loading"
-            title="重新读取四层配置"
-            @click="fetchProfile"
+            :disabled="loading || doctorLoading"
+            title="重新读取四层配置与配置体检"
+            @click="refreshAll"
           >
             <SvgIcon name="refresh" size="13" />
             <span>刷新</span>
@@ -397,21 +439,50 @@ const filteredAllConvars = computed(() => {
           :aria-selected="activeTab === 'overview'"
           class="overview-tab-btn"
           :class="{ active: activeTab === 'overview' }"
+          data-testid="tab-btn-overview"
           @click="activeTab = 'overview'"
         >
           <SvgIcon name="list" size="13" />
           <span>总览</span>
         </button>
         <slot name="extra-tabs" :active-tab="activeTab" :set-tab="(t: ConfigOverviewTab) => (activeTab = t)" />
+        <button
+          role="tab"
+          :aria-selected="activeTab === 'doctor'"
+          class="overview-tab-btn"
+          :class="{ active: activeTab === 'doctor' }"
+          data-testid="tab-btn-doctor"
+          @click="activeTab = 'doctor'"
+        >
+          <SvgIcon name="shield" size="13" />
+          <span>配置体检</span>
+          <span
+            v-if="doctorReport && doctorReport.warning_count > 0"
+            class="tab-doctor-badge warning"
+          >
+            {{ doctorReport.warning_count }}
+          </span>
+          <span
+            v-else-if="doctorReport && doctorReport.suggestion_count > 0"
+            class="tab-doctor-badge suggestion"
+          >
+            {{ doctorReport.suggestion_count }}
+          </span>
+          <span
+            v-else-if="doctorReport && doctorReport.healthy"
+            class="tab-doctor-dot healthy"
+            title="配置健康"
+          ></span>
+        </button>
       </nav>
 
       <!-- Body -->
       <div class="overview-body">
-        <div v-if="loading && !profile" class="overview-state-box">
+        <div v-if="activeTab === 'overview' && loading && !profile" class="overview-state-box">
           <span class="state-text">正在聚合读取四层配置（默认 &lt; 本机 &lt; 账号 &lt; autoexec / 启动项）…</span>
         </div>
 
-        <div v-else-if="loadError" class="overview-state-box error">
+        <div v-else-if="activeTab === 'overview' && loadError" class="overview-state-box error">
           <SvgIcon name="alert-triangle" size="16" />
           <span>读取配置总览失败：{{ loadError }}</span>
         </div>
@@ -964,7 +1035,19 @@ const filteredAllConvars = computed(() => {
           name="tab-doctor"
           :profile="profile"
           :account-id="accountId"
-        />
+          :report="doctorReport"
+          :loading="doctorLoading"
+        >
+          <ConfigDoctorPanel
+            :account-id="accountId"
+            :report="doctorReport"
+            :loading="doctorLoading"
+            :error="doctorError"
+            @refresh="fetchDoctorReport"
+            @open-cfg-file="(file) => emit('open-cfg-file', file)"
+            @focus-launch-options="emit('focus-launch-options')"
+          />
+        </slot>
       </div>
     </div>
   </div>
@@ -1125,6 +1208,38 @@ const filteredAllConvars = computed(() => {
 .overview-tab-btn.active {
   color: var(--accent-light);
   border-bottom-color: var(--accent-light);
+}
+
+.tab-doctor-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.tab-doctor-badge.warning {
+  background: rgba(245, 158, 11, 0.2);
+  color: #ffd35c;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+}
+
+.tab-doctor-badge.suggestion {
+  background: rgba(56, 189, 248, 0.2);
+  color: var(--accent-light);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+}
+
+.tab-doctor-dot.healthy {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #34d399;
 }
 
 .overview-body {

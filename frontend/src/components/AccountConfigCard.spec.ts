@@ -176,6 +176,72 @@ describe('AccountConfigCard 事件', () => {
     await strip.find('.overview-summary-actions .btn-chip-action').trigger('click')
     expect(wrapper.emitted('open-overview')).toHaveLength(1)
   })
+
+  it('配置体检健康状态徽标展示健康 / 警告 / 建议，点击抛出 open-doctor', async () => {
+    const healthyCard = mountCard(
+      {},
+      {
+        overview: {
+          sensitivityText: '1.6',
+          radarScaleText: '0.45',
+          boundKeyCount: 28,
+          autoexecMissingLaunch: false,
+          loading: false,
+          doctorLoaded: true,
+          doctorHealthy: true,
+          doctorWarningCount: 0,
+          doctorSuggestionCount: 0,
+        },
+      },
+    )
+    const healthyPill = healthyCard.find('[data-testid="overview-health-pill"]')
+    expect(healthyPill.exists()).toBe(true)
+    expect(healthyPill.text()).toContain('配置健康')
+    await healthyPill.trigger('click')
+    expect(healthyCard.emitted('open-doctor')).toHaveLength(1)
+
+    const warningCard = mountCard(
+      {},
+      {
+        overview: {
+          sensitivityText: '1.6',
+          radarScaleText: '0.45',
+          boundKeyCount: 28,
+          autoexecMissingLaunch: false,
+          loading: false,
+          doctorLoaded: true,
+          doctorHealthy: false,
+          doctorWarningCount: 2,
+          doctorSuggestionCount: 1,
+        },
+      },
+    )
+    const warningPill = warningCard.find('[data-testid="overview-health-pill"]')
+    expect(warningPill.text()).toContain('2')
+    expect(warningPill.text()).toContain('警告')
+    await warningPill.trigger('click')
+    expect(warningCard.emitted('open-doctor')).toHaveLength(1)
+
+    const suggestionCard = mountCard(
+      {},
+      {
+        overview: {
+          sensitivityText: '1.6',
+          radarScaleText: '0.45',
+          boundKeyCount: 28,
+          autoexecMissingLaunch: false,
+          loading: false,
+          doctorLoaded: true,
+          doctorHealthy: false,
+          doctorWarningCount: 0,
+          doctorSuggestionCount: 2,
+        },
+      },
+    )
+    const sugPill = suggestionCard.find('[data-testid="overview-health-pill"]')
+    expect(sugPill.text()).toContain('2')
+    expect(sugPill.text()).toContain('建议')
+  })
 })
 
 describe('AccountConfigCard 头像兜底', () => {

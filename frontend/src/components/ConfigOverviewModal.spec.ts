@@ -1,14 +1,16 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import ConfigOverviewModal from './ConfigOverviewModal.vue'
-import type { ConfigProfile } from '../types'
+import type { ConfigProfile, DoctorReport } from '../types'
 import { MOUSE_DPI_STORAGE_KEY } from '../utils/configOverview'
 import { resetEscapeStackForTesting } from '../utils/modalStack'
 
 const mockGetAccountConfigProfile = vi.fn()
+const mockDiagnoseAccountConfig = vi.fn()
 
 vi.mock('../utils/wails', () => ({
   getAccountConfigProfile: (...args: unknown[]) => mockGetAccountConfigProfile(...args),
+  diagnoseAccountConfig: (...args: unknown[]) => mockDiagnoseAccountConfig(...args),
 }))
 
 function createFixtureProfile(overrides: Partial<ConfigProfile> = {}): ConfigProfile {
@@ -137,6 +139,13 @@ describe('ConfigOverviewModal', () => {
     localStorage.removeItem(MOUSE_DPI_STORAGE_KEY)
     mockGetAccountConfigProfile.mockReset()
     mockGetAccountConfigProfile.mockResolvedValue(createFixtureProfile())
+    mockDiagnoseAccountConfig.mockReset()
+    mockDiagnoseAccountConfig.mockResolvedValue({
+      warning_count: 0,
+      suggestion_count: 0,
+      healthy: true,
+      findings: [],
+    } satisfies DoctorReport)
     writeTextMock.mockClear()
     Object.defineProperty(navigator, 'clipboard', {
       value: { writeText: writeTextMock },
@@ -263,5 +272,65 @@ describe('ConfigOverviewModal', () => {
     await wrapper.find('[data-testid="dpi-custom-input"]').setValue('1000')
     expect(wrapper.find('[data-testid="edpi-value"]').text()).toBe('2000')
     expect(localStorage.getItem(MOUSE_DPI_STORAGE_KEY)).toBe('1000')
+  })
+
+  it('opens Config Doctor tab via initialTab="doctor", displays grouped findings, and forwards read-only navigation emits', async () => {
+    const doctorFixture: DoctorReport = {
+      warning_count: 1,
+      suggestion_count: 1,
+      healthy: false,
+      findings: [
+        {
+          id: 'utf8_bom:autoexec.cfg',
+          severity: 'warning',
+          title: '配置文件包含 UTF-8 BOM 头：autoexec.cfg',
+          detail: '建议另存为无 BOM UTF-8。',
+          action_kind: 'open_cfg',
+          action_target: 'autoexec.cfg',
+        },
+        {
+          id: 'deprecated_launch_flags',
+          severity: 'suggestion',
+          title: '启动项包含过时参数（-high）',
+          detail: '建议清理旧参数。',
+          action_kind: 'launch_options',
+          action_target: '',
+        },
+      ],
+    }
+    mockDiagnoseAccountConfig.mockResolvedValue(doctorFixture)
+
+    const wrapper = mount(ConfigOverviewModal, {
+      props: {
+        visible: true,
+        accountId: '123456789',
+        username: 'ZywOo_CS2',
+        initialTab: 'doctor',
+      },
+    })
+    await flushPromises()
+
+    expect(mockDiagnoseAccountConfig).toHaveBeenCalledWith('123456789')
+    expect(wrapper.find('[data-testid="tab-btn-doctor"]').attributes('aria-selected')).toBe('true')
+    expect(wrapper.find('[data-testid="config-doctor-panel"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="doctor-warnings-group"]').text()).toContain('UTF-8 BOM')
+    expect(wrapper.find('[data-testid="doctor-suggestions-group"]').text()).toContain('-high')
+
+    await wrapper.find('[data-testid="doctor-action-utf8_bom:autoexec.cfg"]').trigger('click')
+    expect(wrapper.emitted('open-cfg-file')?.[0]).toEqual(['autoexec.cfg'])
+
+    await wrapper.find('[data-testid="doctor-action-deprecated_launch_flags"]').trigger('click')
+    expect(wrapper.emitted('focus-launch-options')).toHaveLength(1)
+  })
+
+  it('switches from overview tab to Config Doctor tab and renders healthy state when clean', async () => {
+    const wrapper = mount(ConfigOverviewModal, {
+      props: { visible: true, accountId: '123456789', username: 'ZywOo_CS2' },
+    })
+    await flushPromises()
+
+    await wrapper.find('[data-testid="tab-btn-doctor"]').trigger('click')
+    expect(wrapper.find('[data-testid="doctor-healthy"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('配置健康')
   })
 })

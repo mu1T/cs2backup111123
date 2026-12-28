@@ -90,6 +90,10 @@ export function DetectSteamPath() {
   return window['go']['main']['App']['DetectSteamPath']();
 }
 
+export function DiagnoseAccountConfig(arg1) {
+  return window['go']['main']['App']['DiagnoseAccountConfig'](arg1);
+}
+
 export function DownloadRemoteBackup(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['DownloadRemoteBackup'](arg1, arg2, arg3, arg4);
 }

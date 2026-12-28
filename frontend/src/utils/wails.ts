@@ -1,4 +1,4 @@
-import type { AppInfo, AppSettings, ActiveAccountChanges, LogEntry, LogLevel, UserCardInfo, SnapshotInfo, RestoreResult, FileDiffItem, DiffResult, VideoConfigData, VideoPreset, LANServerStatus, LANPackageInfo, DiscoveredDevice, RemoteBackupItem, DownloadedBackupResult, GameCFGFile, DisplayMode, Crosshair, CrosshairState, CrosshairSaveResult, CrosshairPreset, CrosshairConvar, CrosshairCommandPreview, ViewmodelConfig, ViewmodelLoadResult, ViewmodelWriteReport, ViewmodelPreset, ConfigProfile } from '../types'
+import type { AppInfo, AppSettings, ActiveAccountChanges, LogEntry, LogLevel, UserCardInfo, SnapshotInfo, RestoreResult, FileDiffItem, DiffResult, VideoConfigData, VideoPreset, LANServerStatus, LANPackageInfo, DiscoveredDevice, RemoteBackupItem, DownloadedBackupResult, GameCFGFile, DisplayMode, Crosshair, CrosshairState, CrosshairSaveResult, CrosshairPreset, CrosshairConvar, CrosshairCommandPreview, ViewmodelConfig, ViewmodelLoadResult, ViewmodelWriteReport, ViewmodelPreset, ConfigProfile, DoctorReport } from '../types'
 import { mockUsers, createMockGameCFGFiles, createMockUserCFGFiles, createMockSnapshots } from '../mocks/data'
 // 生成的绑定层：每个函数就是 App.X 的薄封装。
 // 用它而不是直接写 App.X，是为了让调用签名由 Go 侧决定——
@@ -2144,6 +2144,18 @@ export const getAccountConfigProfile = async (accountID: string): Promise<Config
     extra_slot_files: [],
     ignored_files: [],
     unbind_all_seen: false,
+  }
+}
+
+export const diagnoseAccountConfig = async (accountID: string): Promise<DoctorReport> => {
+  if (window.go?.main?.App?.DiagnoseAccountConfig) {
+    return wire<DoctorReport>(await App.DiagnoseAccountConfig(accountID))
+  }
+  return {
+    warning_count: 0,
+    suggestion_count: 0,
+    healthy: true,
+    findings: [],
   }
 }
 

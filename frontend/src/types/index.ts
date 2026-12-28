@@ -506,3 +506,23 @@ export interface ConfigProfile {
   ignored_files: string[]
   unbind_all_seen: boolean
 }
+
+export type DoctorSeverity = 'warning' | 'suggestion'
+
+export type DoctorActionKind = '' | 'open_cfg' | 'launch_options'
+
+export interface DoctorFinding {
+  id: string
+  severity: DoctorSeverity | string
+  title: string
+  detail: string
+  action_kind: DoctorActionKind | string
+  action_target: string
+}
+
+export interface DoctorReport {
+  warning_count: number
+  suggestion_count: number
+  healthy: boolean
+  findings: DoctorFinding[]
+}

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"cs2backup/internal/steam"
 	"cs2backup/internal/testutil"
 	"cs2backup/internal/vcfg"
 )
@@ -224,6 +225,93 @@ func TestAppService_GetAccountConfigProfile_MissingAutoexecLaunchAndNoLocalConfi
 func TestAppService_GetAccountConfigProfile_RejectsEmptyAccountID(t *testing.T) {
 	svc, _, _, _ := setupInspectorAppService(t, "123456789")
 	if _, err := svc.GetAccountConfigProfile("   "); err == nil {
+		t.Fatalf("expected error for empty accountID")
+	}
+}
+
+func TestAppService_DiagnoseAccountConfig_DetectsWarningsSuggestionsAndIsReadOnly(t *testing.T) {
+	const accountID = "123456789"
+	svc, steamDir, cs2CfgDir, userCfgDir := setupInspectorAppService(t, accountID)
+
+	restoreCS2 := steam.SetCS2RunningCheckerForTesting(func() (bool, error) {
+		return true, nil
+	})
+	defer restoreCS2()
+
+	machineVCFG := `"config" { "convars" { "sound_device_override" "{0.0.0.00000000}.{aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee}" } }`
+	autoexecBytes := append([]byte{0xEF, 0xBB, 0xBF}, []byte("net_graph 1\nalias +jt \"+jump; -attack\"\nbind \"v\" \"+jt\"\n")...)
+	doubleExtBytes := []byte("sensitivity 1.5\n")
+
+	machinePath := filepath.Join(userCfgDir, vcfg.MachineConvarsFileName)
+	autoexecPath := filepath.Join(cs2CfgDir, "autoexec.cfg")
+	doubleExtPath := filepath.Join(cs2CfgDir, "autoexec.cfg.txt")
+
+	if err := os.WriteFile(machinePath, []byte(machineVCFG), 0644); err != nil {
+		t.Fatalf("write machine vcfg: %v", err)
+	}
+	if err := os.WriteFile(autoexecPath, autoexecBytes, 0644); err != nil {
+		t.Fatalf("write autoexec.cfg: %v", err)
+	}
+	if err := os.WriteFile(doubleExtPath, doubleExtBytes, 0644); err != nil {
+		t.Fatalf("write autoexec.cfg.txt: %v", err)
+	}
+	writeAccountLaunchOptionsVDF(t, steamDir, accountID, "-tickrate 128 -high")
+
+	report, err := svc.DiagnoseAccountConfig(accountID)
+	if err != nil {
+		t.Fatalf("DiagnoseAccountConfig failed: %v", err)
+	}
+	if report.Healthy {
+		t.Fatalf("expected unhealthy report, got %+v", report)
+	}
+	// Warnings: double_ext_cfg, utf8_bom, missing_autoexec_launch, restricted_multi_input, cs2_running_stale_vcfg
+	if report.WarningCount != 5 {
+		t.Fatalf("expected 5 warnings, got %d (%+v)", report.WarningCount, report.Findings)
+	}
+	// Suggestions: deprecated_launch_flags, removed_csgo_convars, hardware_sound_device_override
+	if report.SuggestionCount != 3 {
+		t.Fatalf("expected 3 suggestions, got %d (%+v)", report.SuggestionCount, report.Findings)
+	}
+
+	// Strictly read-only invariant
+	for p, want := range map[string][]byte{
+		machinePath:   []byte(machineVCFG),
+		autoexecPath:  autoexecBytes,
+		doubleExtPath: doubleExtBytes,
+	} {
+		got, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatalf("read back %s: %v", p, err)
+		}
+		if string(got) != string(want) {
+			t.Fatalf("read-only invariant violated on %s", p)
+		}
+	}
+}
+
+func TestAppService_DiagnoseAccountConfig_HealthyAndEmptyAccountGuard(t *testing.T) {
+	const accountID = "123456789"
+	svc, steamDir, cs2CfgDir, _ := setupInspectorAppService(t, accountID)
+
+	restoreCS2 := steam.SetCS2RunningCheckerForTesting(func() (bool, error) {
+		return false, nil
+	})
+	defer restoreCS2()
+
+	if err := os.WriteFile(filepath.Join(cs2CfgDir, "autoexec.cfg"), []byte("sensitivity 1.5\n"), 0644); err != nil {
+		t.Fatalf("write autoexec.cfg: %v", err)
+	}
+	writeAccountLaunchOptionsVDF(t, steamDir, accountID, "-freq 240 +exec autoexec.cfg")
+
+	report, err := svc.DiagnoseAccountConfig(accountID)
+	if err != nil {
+		t.Fatalf("DiagnoseAccountConfig failed: %v", err)
+	}
+	if !report.Healthy || report.WarningCount != 0 || report.SuggestionCount != 0 || len(report.Findings) != 0 {
+		t.Fatalf("expected clean healthy report, got %+v", report)
+	}
+
+	if _, err := svc.DiagnoseAccountConfig("   "); err == nil {
 		t.Fatalf("expected error for empty accountID")
 	}
 }
