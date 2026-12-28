@@ -59,6 +59,7 @@ echo ========================================================
 
 :: 1. Build frontend bundle
 echo [1/3] Building production frontend bundle via Vite...
+set "PNPM_UPDATE_NOTIFIER=false"
 cd frontend
 call !PKG_MGR! run build
 if errorlevel 1 (

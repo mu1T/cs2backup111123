@@ -3,7 +3,6 @@ package backup
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -1024,32 +1023,23 @@ func (s *Service) DeleteRemoteBackup(remoteID string) error {
 	}
 
 	baseDir := filepath.Join(bp, "userdata_backup")
-	absBase, err := filepath.Abs(baseDir)
-	if err != nil {
-		return fmt.Errorf("failed to resolve backup userdata directory: %w", err)
-	}
-	targetDir := filepath.Join(absBase, remoteID)
-	absTarget, err := filepath.Abs(targetDir)
-	if err != nil {
-		return fmt.Errorf("failed to resolve remote backup path: %w", err)
-	}
-	rel, err := filepath.Rel(absBase, absTarget)
-	if err != nil || rel != remoteID || strings.HasPrefix(rel, "..") {
+	absTarget, rel, err := atomicfile.ResolveSingleChild(baseDir, remoteID)
+	if err != nil || rel != remoteID {
 		return fmt.Errorf("非法的远程备份路径: %s", remoteID)
 	}
 
 	unlock := s.lockAccount(remoteID)
 	defer unlock()
 
-	fi, err := os.Lstat(absTarget)
+	fi, err := atomicfile.LstatNoSymlink(absTarget)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return fmt.Errorf("远程备份不存在: %s", remoteID)
 		}
+		if errors.Is(err, atomicfile.ErrSymlinkRejected) {
+			return fmt.Errorf("拒绝删除符号链接远程备份: %s", remoteID)
+		}
 		return err
-	}
-	if fi.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("拒绝删除符号链接远程备份: %s", remoteID)
 	}
 	if !fi.IsDir() {
 		return fmt.Errorf("远程备份路径不是目录: %s", remoteID)
@@ -1057,13 +1047,7 @@ func (s *Service) DeleteRemoteBackup(remoteID string) error {
 
 	// Best-effort clear read-only attributes inside the archive so Windows RemoveAll succeeds
 	// even if the remote backup contains locked files such as cs2_video.txt.
-	_ = filepath.WalkDir(absTarget, func(p string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil || d.Type()&os.ModeSymlink != 0 {
-			return nil
-		}
-		_ = atomicfile.SetReadOnly(p, false)
-		return nil
-	})
+	atomicfile.ClearReadOnlyTree(absTarget)
 
 	if err := os.RemoveAll(absTarget); err != nil {
 		return fmt.Errorf("删除远程备份 [%s] 失败: %w", remoteID, err)

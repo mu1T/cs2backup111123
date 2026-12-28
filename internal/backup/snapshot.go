@@ -524,9 +524,23 @@ func DeleteSnapshot(backupPath, accountID, snapshotID string) error {
 		return fmt.Errorf("快照 %s 不存在", snapshotID)
 	}
 
-	// Remove snapshot folder
-	snapDir := filepath.Join(backupPath, "snapshots", accountID, snapshotID)
-	_ = os.RemoveAll(snapDir)
+	// Remove snapshot folder (guard single-segment containment & symlinks)
+	snapRoot := filepath.Join(backupPath, "snapshots", accountID)
+	absSnapDir, _, err := atomicfile.ResolveSingleChild(snapRoot, snapshotID)
+	if err != nil {
+		return fmt.Errorf("非法的快照路径: %s", snapshotID)
+	}
+	if _, lstatErr := atomicfile.LstatNoSymlink(absSnapDir); lstatErr != nil {
+		if errors.Is(lstatErr, atomicfile.ErrSymlinkRejected) {
+			return fmt.Errorf("拒绝删除符号链接快照目录: %s", snapshotID)
+		}
+		if !os.IsNotExist(lstatErr) {
+			return lstatErr
+		}
+	} else {
+		atomicfile.ClearReadOnlyTree(absSnapDir)
+		_ = os.RemoveAll(absSnapDir)
+	}
 
 	// Remove from manifest
 	m.Snapshots = append(m.Snapshots[:foundIdx], m.Snapshots[foundIdx+1:]...)

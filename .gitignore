@@ -30,6 +30,7 @@ config/crosshair_presets.json
 
 # 项目内部文档与工作区（不随仓库发布）
 /AGENTS.md
+/CODING_STANDARDS.md
 /GLOSSARY.md
 /.scratch/
 /docs/

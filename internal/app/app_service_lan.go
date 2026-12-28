@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -447,31 +448,25 @@ func (s *AppService) DeleteLANPackage(zipPath string) error {
 	}
 
 	pkgDir := filepath.Join(backupSvc.GetBackupPath(), "lan_packages")
-	absPkgDir, err := filepath.Abs(pkgDir)
+	absTarget, rel, err := atomicfile.ResolveSingleChild(pkgDir, trimmed)
 	if err != nil {
-		return fmt.Errorf("解析 lan_packages 目录失败: %w", err)
-	}
-	absTarget, err := filepath.Abs(trimmed)
-	if err != nil {
-		return fmt.Errorf("解析压缩包路径失败: %w", err)
-	}
-
-	rel, err := filepath.Rel(absPkgDir, absTarget)
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, "..") || filepath.Base(rel) != rel || strings.ContainsAny(rel, `/\`) {
 		return fmt.Errorf("仅允许删除 lan_packages 目录下的压缩包: %s", zipPath)
 	}
 	if !strings.HasSuffix(strings.ToLower(rel), ".zip") {
 		return fmt.Errorf("仅允许删除 .zip 压缩包: %s", rel)
 	}
 
-	fi, err := os.Lstat(absTarget)
+	fi, err := atomicfile.LstatNoSymlink(absTarget)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return fmt.Errorf("压缩包不存在: %s", rel)
 		}
+		if errors.Is(err, atomicfile.ErrSymlinkRejected) {
+			return fmt.Errorf("目标不是有效的压缩包文件: %s", rel)
+		}
 		return err
 	}
-	if fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 {
+	if fi.IsDir() {
 		return fmt.Errorf("目标不是有效的压缩包文件: %s", rel)
 	}
 
