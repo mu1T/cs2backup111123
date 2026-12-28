@@ -45,6 +45,10 @@ function state(overrides: Record<string, unknown> = {}) {
     path: 'C:/cs2/game/csgo/cfg/autoexec.cfg',
     exists: true,
     share_code: 'CS-ABCD',
+    source: 'autoexec',
+    sources: { cl_crosshairstyle: 'autoexec' },
+    from_autoexec: true,
+    autoexec_found_keys: ['cl_crosshairstyle'],
     parsed: {
       crosshair: CROSSHAIR,
       found_keys: [],
@@ -186,5 +190,48 @@ describe('useCrosshair', () => {
     } as unknown as CrosshairSaveResult)
 
     expect(showMessage).toHaveBeenCalledWith('准星设置已生效：已写入 autoexec.cfg。重启 CS2 后加载。')
+  })
+
+  it('load(accountId) 透传 accountId 并记录来源标签（autoexec / .vcfg / default）', async () => {
+    const { api } = setup()
+
+    h.getCrosshairState.mockResolvedValueOnce(
+      state({ exists: false, source: 'user_convars', from_autoexec: false, sources: { cl_crosshairstyle: 'user_convars' } }),
+    )
+    await api.load('123456789')
+    expect(h.getCrosshairState).toHaveBeenLastCalledWith('123456789')
+    expect(api.sourceLabel.value).toBe('来自游戏内 .vcfg')
+    expect(api.fromAutoexec.value).toBe(false)
+
+    h.getCrosshairState.mockResolvedValueOnce(
+      state({ exists: true, source: 'autoexec', from_autoexec: true, sources: { cl_crosshairstyle: 'autoexec' } }),
+    )
+    await api.load('123456789')
+    expect(api.sourceLabel.value).toBe('来自 autoexec.cfg')
+    expect(api.fromAutoexec.value).toBe(true)
+
+    h.getCrosshairState.mockResolvedValueOnce(
+      state({ exists: false, source: 'default', from_autoexec: false, sources: {} }),
+    )
+    await api.load('')
+    expect(h.getCrosshairState).toHaveBeenLastCalledWith('')
+    expect(api.sourceLabel.value).toBe('引擎默认')
+  })
+
+  it('handleSaved 按传入或当前 accountId 重载准星摘要', async () => {
+    h.getCrosshairState.mockResolvedValue(state())
+    const { api } = setup()
+
+    await api.load('987654321')
+    h.getCrosshairState.mockClear()
+
+    await api.handleSaved({
+      path: 'p',
+      created: false,
+      share_code: 'CS-ABCD',
+      report: { replaced_keys: [], appended_keys: [], commented_keys: [] },
+    } as unknown as CrosshairSaveResult)
+
+    expect(h.getCrosshairState).toHaveBeenCalledWith('987654321')
   })
 })

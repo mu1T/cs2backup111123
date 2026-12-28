@@ -16,11 +16,9 @@ import {
   subscribeToUserUpdates,
   onWailsEvent,
   openPathInExplorer,
-  getCrosshairState,
   getBackupRetention,
   listGameCFGVersions,
 } from '../utils/wails'
-import { describeCrosshair } from '../utils/crosshairGeometry'
 import { describeCrosshairToggle, type AccountSummary } from '../utils/accountSummary'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
@@ -74,11 +72,14 @@ const {
   load: loadCrosshairSummary,
   open: openCrosshairModal,
   close: closeCrosshairModal,
-  handleSaved: handleCrosshairSaved,
+  handleSaved: handleCrosshairSavedRaw,
 } = useCrosshair({
   showMessage,
   logAction: (msg) => emit('log-action', msg),
 })
+
+const handleCrosshairSaved = (result: CrosshairSaveResult) =>
+  handleCrosshairSavedRaw(result, selectedAccountId.value)
 
 // 持枪视角工坊弹窗采用异步懒加载，确保 Three.js 拆入独立 chunk 不影响首屏。
 const ViewmodelModal = defineAsyncComponent(() => import('../components/ViewmodelModal.vue'))
@@ -123,7 +124,7 @@ const {
     await loadCS2CFGPath()
     await loadBackedUpAccounts()
     await loadCfgFiles()
-    await loadCrosshairSummary()
+    await loadCrosshairSummary(selectedAccountId.value)
     if (selectedAccountId.value && selectedAccountId.value !== 'game_cfg') {
       await loadViewmodelSummary(selectedAccountId.value)
     }
@@ -330,6 +331,7 @@ const backupHook = useBackup({
   reloadAccountDetail: async (aid) => {
     await loadAccountVideoSummary(aid)
     await loadLaunchOptions(aid)
+    await loadCrosshairSummary(aid)
     await loadViewmodelSummary(aid)
   },
 })
@@ -386,6 +388,7 @@ const snaps = useSnapshots({
     await checkRollbackStatus()
     await loadAccountVideoSummary(aid)
     await loadLaunchOptions(aid)
+    await loadCrosshairSummary(aid)
     await loadViewmodelSummary(aid)
   },
 })
@@ -486,7 +489,10 @@ const accounts = useAccounts({
       await loadSnapshots(aid)
       await loadLaunchOptions(aid)
       await loadAccountVideoSummary(aid)
+      await loadCrosshairSummary(aid)
       await loadViewmodelSummary(aid)
+    } else {
+      await loadCrosshairSummary('')
     }
   },
 })
@@ -583,6 +589,7 @@ const selectUser = async (u: UserCardInfo) => {
   await loadSnapshots(u.account_id)
   await loadLaunchOptions(u.account_id)
   await loadAccountVideoSummary(u.account_id)
+  await loadCrosshairSummary(u.account_id)
   await loadViewmodelSummary(u.account_id)
   await checkRollbackStatus()
 }
@@ -728,7 +735,7 @@ onMounted(async () => {
   }
   await checkSteamStatus()
   await loadCfgFiles()
-  await loadCrosshairSummary()
+  await loadCrosshairSummary(selectedAccountId.value)
   await loadCS2PathOverride()
 })
 

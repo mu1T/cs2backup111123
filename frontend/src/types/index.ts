@@ -256,11 +256,18 @@ export interface CrosshairParsedCFG {
   display_toggle_present: boolean
 }
 
+/** 准星生效来源层级（与后端 internal/crosshair、internal/vcfg 保持一致）。 */
+export type CrosshairSource = 'default' | 'machine_convars' | 'user_convars' | 'autoexec'
+
 export interface CrosshairState {
   path: string
   exists: boolean
   parsed: CrosshairParsedCFG
   share_code: string
+  source: CrosshairSource
+  sources: Record<string, string>
+  from_autoexec: boolean
+  autoexec_found_keys: string[]
 }
 
 export interface CrosshairWriteReport {

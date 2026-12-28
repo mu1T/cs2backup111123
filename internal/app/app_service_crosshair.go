@@ -25,16 +25,29 @@ func (s *AppService) crosshairService() (*crosshair.Service, error) {
 	return crosshair.NewService(cfgDir), nil
 }
 
-// GetCrosshairState 读取 autoexec.cfg 里的准星现状。
-func (s *AppService) GetCrosshairState() (*crosshair.State, error) {
-	svc, err := s.crosshairService()
+// GetCrosshairState 按四层只读优先级读取准星现状（default < machine_convars < user_convars < autoexec.cfg）。
+//
+// 当 accountID 为空或为 "game_cfg" 时，仅读取 autoexec.cfg，保持原有兼容行为。
+func (s *AppService) GetCrosshairState(accountID string) (*crosshair.State, error) {
+	accountID = strings.TrimSpace(accountID)
+	cfgDir, err := s.GetCS2CFGPath()
 	if err != nil {
-		return nil, err
+		cfgDir = ""
 	}
-	state, err := svc.Load()
-	if err != nil {
-		s.LogError(fmt.Sprintf("读取准星设置失败: %v", err))
-		return nil, err
+	steamPath := strings.TrimSpace(s.GetSteamPath())
+	hasAccount := steamPath != "" && accountID != "" && accountID != "game_cfg"
+	if cfgDir == "" && !hasAccount {
+		if err != nil {
+			return nil, err
+		}
+		return nil, crosshair.ErrCFGDirUnset
+	}
+
+	svc := crosshair.NewService(cfgDir)
+	state, loadErr := svc.LoadEffective(steamPath, accountID)
+	if loadErr != nil {
+		s.LogError(fmt.Sprintf("读取准星设置失败: %v", loadErr))
+		return nil, loadErr
 	}
 	return state, nil
 }

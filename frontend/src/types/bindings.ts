@@ -123,7 +123,7 @@ export interface AppBindings {
   RollbackUserRestore: (accountID: string) => Promise<void>
   HasGameCFGRollback: () => Promise<boolean>
   RollbackGameCFG: () => Promise<number>
-  GetCrosshairState: () => Promise<CrosshairState>
+  GetCrosshairState: (accountID: string) => Promise<CrosshairState>
   SaveCrosshair: (crosshair: Crosshair) => Promise<CrosshairSaveResult>
   DecodeCrosshairCode: (accountID: string, code: string) => Promise<Crosshair>
   EncodeCrosshairCode: (crosshair: Crosshair) => Promise<string>

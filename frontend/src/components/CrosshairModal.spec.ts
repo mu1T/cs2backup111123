@@ -44,23 +44,40 @@ const h = vi.hoisted(() => {
     },
   ]
 
-  return { baseCrosshair, proPresets, hidden: [], userPresets: [], saveCrosshair: vi.fn(), nullArrays: false }
+  return {
+    baseCrosshair,
+    proPresets,
+    hidden: [],
+    userPresets: [],
+    saveCrosshair: vi.fn(),
+    getCrosshairStateCalls: [] as string[],
+    stateOverride: {} as Record<string, unknown>,
+    nullArrays: false,
+  }
 })
 
 vi.mock('../utils/wails', () => ({
-  getCrosshairState: async () => ({
-    path: 'C:/Steam/game/csgo/cfg/autoexec.cfg',
-    exists: true,
-    parsed: {
-      crosshair: h.baseCrosshair(),
-      // nullArrays 用来复现「Go 的 nil 切片变成 JSON null」这个历史 bug
-      found_keys: h.nullArrays ? null : ['cl_crosshairstyle'],
-      missing_keys: h.nullArrays ? null : ['cl_crosshair_gap'],
-      display_toggle: '1',
-      display_toggle_present: true,
-    },
-    share_code: 'CStest',
-  }),
+  getCrosshairState: async (accountID = '') => {
+    h.getCrosshairStateCalls.push(accountID)
+    return {
+      path: 'C:/Steam/game/csgo/cfg/autoexec.cfg',
+      exists: true,
+      source: 'autoexec',
+      sources: { cl_crosshairstyle: 'autoexec' },
+      from_autoexec: true,
+      autoexec_found_keys: ['cl_crosshairstyle'],
+      parsed: {
+        crosshair: h.baseCrosshair(),
+        // nullArrays 用来复现「Go 的 nil 切片变成 JSON null」这个历史 bug
+        found_keys: h.nullArrays ? null : ['cl_crosshairstyle'],
+        missing_keys: h.nullArrays ? null : ['cl_crosshair_gap'],
+        display_toggle: '1',
+        display_toggle_present: true,
+      },
+      share_code: 'CStest',
+      ...h.stateOverride,
+    }
+  },
   saveCrosshair: () => h.saveCrosshair(),
   decodeCrosshairCode: async (_accountID: string, _code: string) => h.baseCrosshair(),
   encodeCrosshairCode: async () => 'CStest',
@@ -331,6 +348,65 @@ describe('CrosshairModal 场景名', () => {
     expect(labels).toContain('Nuke')
     expect(labels.join('')).not.toContain('沙城')
     expect(labels.join('')).not.toContain('核子')
+    wrapper.unmount()
+  })
+})
+
+describe('CrosshairModal 实时 .vcfg 读取与来源徽标', () => {
+  beforeEach(() => {
+    h.getCrosshairStateCalls.length = 0
+    h.stateOverride = {}
+    h.nullArrays = false
+  })
+
+  it('打开及切换账号时向后端传入当前 accountId', async () => {
+    const wrapper = mountModal()
+    await flushPromises()
+    expect(h.getCrosshairStateCalls).toEqual(['123456789'])
+
+    await wrapper.setProps({ accountId: '987654321' })
+    await flushPromises()
+    expect(h.getCrosshairStateCalls).toEqual(['123456789', '987654321'])
+    wrapper.unmount()
+  })
+
+  it('来自 autoexec.cfg 时展示 autoexec 来源徽标', async () => {
+    h.stateOverride = { exists: true, source: 'autoexec', from_autoexec: true }
+    const wrapper = mountModal()
+    await flushPromises()
+    expect(wrapper.find('.source-badge').text()).toBe('来自 autoexec.cfg')
+    wrapper.unmount()
+  })
+
+  it('仅来自游戏内 .vcfg（无 autoexec.cfg）时展示 .vcfg 来源徽标且不误报待创建警告', async () => {
+    h.stateOverride = {
+      exists: false,
+      source: 'user_convars',
+      sources: { cl_crosshairstyle: 'user_convars' },
+      from_autoexec: false,
+      autoexec_found_keys: [],
+    }
+    const wrapper = mountModal()
+    await flushPromises()
+    expect(wrapper.find('.source-badge').text()).toBe('来自游戏内 .vcfg')
+    expect(wrapper.find('.status-chip').classes()).not.toContain('warning')
+    expect(wrapper.find('.status-chip').text()).toContain('已读取 1/2 项')
+    wrapper.unmount()
+  })
+
+  it('回落到引擎默认且无 autoexec.cfg 时展示默认来源徽标与待创建提示', async () => {
+    h.stateOverride = {
+      exists: false,
+      source: 'default',
+      sources: {},
+      from_autoexec: false,
+      autoexec_found_keys: [],
+    }
+    const wrapper = mountModal()
+    await flushPromises()
+    expect(wrapper.find('.source-badge').text()).toBe('引擎默认')
+    expect(wrapper.find('.status-chip').classes()).toContain('warning')
+    expect(wrapper.find('.status-chip').text()).toContain('autoexec.cfg 待创建')
     wrapper.unmount()
   })
 })

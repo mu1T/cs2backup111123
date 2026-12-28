@@ -89,7 +89,7 @@ export function GetCrosshairConsole(arg1:crosshair.Crosshair):Promise<string>;
 
 export function GetCrosshairPresets():Promise<Array<crosshair.Preset>>;
 
-export function GetCrosshairState():Promise<crosshair.State>;
+export function GetCrosshairState(arg1:string):Promise<crosshair.State>;
 
 export function GetDiscoveredDevices():Promise<Array<lan.DiscoveredDevice>>;
 

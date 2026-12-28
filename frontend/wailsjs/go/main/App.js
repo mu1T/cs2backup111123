@@ -158,8 +158,8 @@ export function GetCrosshairPresets() {
   return window['go']['main']['App']['GetCrosshairPresets']();
 }
 
-export function GetCrosshairState() {
-  return window['go']['main']['App']['GetCrosshairState']();
+export function GetCrosshairState(arg1) {
+  return window['go']['main']['App']['GetCrosshairState'](arg1);
 }
 
 export function GetDiscoveredDevices() {
