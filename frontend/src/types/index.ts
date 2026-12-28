@@ -394,3 +394,115 @@ export interface ViewmodelPreset {
   viewmodel: ViewmodelConfig
   note: string
 }
+
+/** 四层 Config Profile 的来源层标识。 */
+export type ConfigSource =
+  | 'default'
+  | 'machine_convars'
+  | 'user_convars'
+  | 'user_keys'
+  | 'autoexec'
+  | 'launch_exec'
+  | 'launch_cvar'
+
+export interface ConvarEntry {
+  name: string
+  value: string
+  raw_key?: string
+  version: number
+  source: ConfigSource | string
+  source_file?: string
+  overridden_value?: string
+  overridden_source?: string
+  overridden_by_cfg: boolean
+  vcfg_value?: string
+  vcfg_source?: string
+}
+
+export interface BindingEntry {
+  key: string
+  raw_key: string
+  action: string
+  is_unbound: boolean
+  source: ConfigSource | string
+  source_file?: string
+  overridden_action?: string
+  overridden_source?: string
+  overridden_by_cfg: boolean
+  vcfg_action?: string
+  vcfg_source?: string
+}
+
+export interface AnalogBindingEntry {
+  key: string
+  raw_key: string
+  action: string
+  source: ConfigSource | string
+  source_file?: string
+}
+
+export interface AliasEntry {
+  name: string
+  body: string
+  source: ConfigSource | string
+  source_file?: string
+  line: number
+}
+
+export interface ScannedCFGFile {
+  path: string
+  has_bom: boolean
+  depth: number
+  via: string
+  line_count: number
+}
+
+export interface ExecIssue {
+  kind: string
+  target: string
+  source_file: string
+  line?: number
+  message: string
+}
+
+export interface LaunchFlag {
+  name: string
+  raw: string
+  value: string
+}
+
+export interface LaunchExec {
+  target: string
+  optional?: boolean
+}
+
+export interface LaunchConvar {
+  name: string
+  value: string
+}
+
+export interface ParsedLaunchOptions {
+  raw: string
+  flags: LaunchFlag[]
+  execs: LaunchExec[]
+  convars: LaunchConvar[]
+  has_autoexec: boolean
+}
+
+export interface ConfigProfile {
+  convars: Record<string, ConvarEntry>
+  bindings: Record<string, BindingEntry>
+  analog_bindings: Record<string, AnalogBindingEntry>
+  aliases: Record<string, AliasEntry>
+  launch_options: ParsedLaunchOptions
+  files_loaded: string[]
+  scanned_cfg_files: ScannedCFGFile[]
+  exec_issues: ExecIssue[]
+  autoexec_exists: boolean
+  autoexec_in_launch_options: boolean
+  autoexec_missing_launch: boolean
+  autoexec_has_bom: boolean
+  extra_slot_files: string[]
+  ignored_files: string[]
+  unbind_all_seen: boolean
+}

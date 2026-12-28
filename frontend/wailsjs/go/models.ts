@@ -848,6 +848,323 @@ export namespace steam {
 
 }
 
+export namespace vcfg {
+	
+	export class AliasEntry {
+	    name: string;
+	    body: string;
+	    source: string;
+	    source_file?: string;
+	    line: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new AliasEntry(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.body = source["body"];
+	        this.source = source["source"];
+	        this.source_file = source["source_file"];
+	        this.line = source["line"];
+	    }
+	}
+	export class AnalogBindingEntry {
+	    key: string;
+	    raw_key: string;
+	    action: string;
+	    source: string;
+	    source_file?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new AnalogBindingEntry(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.raw_key = source["raw_key"];
+	        this.action = source["action"];
+	        this.source = source["source"];
+	        this.source_file = source["source_file"];
+	    }
+	}
+	export class BindingEntry {
+	    key: string;
+	    raw_key: string;
+	    action: string;
+	    is_unbound: boolean;
+	    source: string;
+	    source_file?: string;
+	    overridden_action?: string;
+	    overridden_source?: string;
+	    overridden_by_cfg: boolean;
+	    vcfg_action?: string;
+	    vcfg_source?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new BindingEntry(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.raw_key = source["raw_key"];
+	        this.action = source["action"];
+	        this.is_unbound = source["is_unbound"];
+	        this.source = source["source"];
+	        this.source_file = source["source_file"];
+	        this.overridden_action = source["overridden_action"];
+	        this.overridden_source = source["overridden_source"];
+	        this.overridden_by_cfg = source["overridden_by_cfg"];
+	        this.vcfg_action = source["vcfg_action"];
+	        this.vcfg_source = source["vcfg_source"];
+	    }
+	}
+	export class CFGStatement {
+	    kind: string;
+	    command: string;
+	    args: string[];
+	    raw: string;
+	    line: number;
+	    source_file?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new CFGStatement(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.kind = source["kind"];
+	        this.command = source["command"];
+	        this.args = source["args"];
+	        this.raw = source["raw"];
+	        this.line = source["line"];
+	        this.source_file = source["source_file"];
+	    }
+	}
+	export class ExecIssue {
+	    kind: string;
+	    target: string;
+	    source_file: string;
+	    line?: number;
+	    message: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ExecIssue(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.kind = source["kind"];
+	        this.target = source["target"];
+	        this.source_file = source["source_file"];
+	        this.line = source["line"];
+	        this.message = source["message"];
+	    }
+	}
+	export class ScannedCFGFile {
+	    path: string;
+	    has_bom: boolean;
+	    depth: number;
+	    via: string;
+	    line_count: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new ScannedCFGFile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	        this.has_bom = source["has_bom"];
+	        this.depth = source["depth"];
+	        this.via = source["via"];
+	        this.line_count = source["line_count"];
+	    }
+	}
+	export class LaunchConvar {
+	    name: string;
+	    value: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new LaunchConvar(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.value = source["value"];
+	    }
+	}
+	export class LaunchExec {
+	    target: string;
+	    optional?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new LaunchExec(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.target = source["target"];
+	        this.optional = source["optional"];
+	    }
+	}
+	export class LaunchFlag {
+	    name: string;
+	    raw: string;
+	    value: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new LaunchFlag(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.raw = source["raw"];
+	        this.value = source["value"];
+	    }
+	}
+	export class ParsedLaunchOptions {
+	    raw: string;
+	    flags: LaunchFlag[];
+	    execs: LaunchExec[];
+	    convars: LaunchConvar[];
+	    has_autoexec: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new ParsedLaunchOptions(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.raw = source["raw"];
+	        this.flags = this.convertValues(source["flags"], LaunchFlag);
+	        this.execs = this.convertValues(source["execs"], LaunchExec);
+	        this.convars = this.convertValues(source["convars"], LaunchConvar);
+	        this.has_autoexec = source["has_autoexec"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ConvarEntry {
+	    name: string;
+	    value: string;
+	    raw_key?: string;
+	    version: number;
+	    source: string;
+	    source_file?: string;
+	    overridden_value?: string;
+	    overridden_source?: string;
+	    overridden_by_cfg: boolean;
+	    vcfg_value?: string;
+	    vcfg_source?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ConvarEntry(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.value = source["value"];
+	        this.raw_key = source["raw_key"];
+	        this.version = source["version"];
+	        this.source = source["source"];
+	        this.source_file = source["source_file"];
+	        this.overridden_value = source["overridden_value"];
+	        this.overridden_source = source["overridden_source"];
+	        this.overridden_by_cfg = source["overridden_by_cfg"];
+	        this.vcfg_value = source["vcfg_value"];
+	        this.vcfg_source = source["vcfg_source"];
+	    }
+	}
+	export class ConfigProfile {
+	    convars: Record<string, ConvarEntry>;
+	    bindings: Record<string, BindingEntry>;
+	    analog_bindings: Record<string, AnalogBindingEntry>;
+	    aliases: Record<string, AliasEntry>;
+	    launch_options: ParsedLaunchOptions;
+	    files_loaded: string[];
+	    scanned_cfg_files: ScannedCFGFile[];
+	    exec_issues: ExecIssue[];
+	    autoexec_exists: boolean;
+	    autoexec_in_launch_options: boolean;
+	    autoexec_missing_launch: boolean;
+	    autoexec_has_bom: boolean;
+	    extra_slot_files: string[];
+	    ignored_files: string[];
+	    unbind_all_seen: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new ConfigProfile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.convars = this.convertValues(source["convars"], ConvarEntry, true);
+	        this.bindings = this.convertValues(source["bindings"], BindingEntry, true);
+	        this.analog_bindings = this.convertValues(source["analog_bindings"], AnalogBindingEntry, true);
+	        this.aliases = this.convertValues(source["aliases"], AliasEntry, true);
+	        this.launch_options = this.convertValues(source["launch_options"], ParsedLaunchOptions);
+	        this.files_loaded = source["files_loaded"];
+	        this.scanned_cfg_files = this.convertValues(source["scanned_cfg_files"], ScannedCFGFile);
+	        this.exec_issues = this.convertValues(source["exec_issues"], ExecIssue);
+	        this.autoexec_exists = source["autoexec_exists"];
+	        this.autoexec_in_launch_options = source["autoexec_in_launch_options"];
+	        this.autoexec_missing_launch = source["autoexec_missing_launch"];
+	        this.autoexec_has_bom = source["autoexec_has_bom"];
+	        this.extra_slot_files = source["extra_slot_files"];
+	        this.ignored_files = source["ignored_files"];
+	        this.unbind_all_seen = source["unbind_all_seen"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	
+	
+	
+	
+	
+
+}
+
 export namespace video {
 	
 	export class DisplayMode {

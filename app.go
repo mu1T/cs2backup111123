@@ -19,6 +19,7 @@ import (
 	"cs2backup/internal/settings"
 	"cs2backup/internal/steam"
 	"cs2backup/internal/tray"
+	"cs2backup/internal/vcfg"
 	"cs2backup/internal/video"
 	"cs2backup/internal/viewmodel"
 )
@@ -911,6 +912,13 @@ func (a *App) RestoreBuiltinViewmodelPresets() error {
 // ListHiddenBuiltinViewmodelPresets returns currently hidden built-in viewmodel presets
 func (a *App) ListHiddenBuiltinViewmodelPresets() ([]viewmodel.Preset, error) {
 	return a.appService.ListHiddenBuiltinViewmodelPresets()
+}
+
+// Config Profile / Inspector bindings
+
+// GetAccountConfigProfile resolves the read-only four-layer effective Config Profile for an account
+func (a *App) GetAccountConfigProfile(accountID string) (*vcfg.ConfigProfile, error) {
+	return a.appService.GetAccountConfigProfile(accountID)
 }
 
 // SetAssets sets embedded frontend SPA assets on the LAN server

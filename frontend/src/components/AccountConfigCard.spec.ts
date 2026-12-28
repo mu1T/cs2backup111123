@@ -24,6 +24,7 @@ const mountCard = (props: Record<string, unknown> = {}, summary: Partial<Account
         video: { ...base.video, ...summary.video },
         crosshair: { ...base.crosshair, ...summary.crosshair },
         viewmodel: { ...base.viewmodel, ...summary.viewmodel },
+        overview: { ...base.overview!, ...summary.overview },
       },
       ...props,
     },
@@ -150,6 +151,30 @@ describe('AccountConfigCard 事件', () => {
 
     await wrapper.find('.viewmodel-summary-actions .btn-chip-action').trigger('click')
     expect(wrapper.emitted('open-viewmodel')).toHaveLength(1)
+  })
+
+  it('配置总览摘要条展示灵敏度、雷达缩放、按键数与启动项提醒，点击按钮抛出 open-overview', async () => {
+    const wrapper = mountCard(
+      {},
+      {
+        overview: {
+          sensitivityText: '1.6',
+          radarScaleText: '0.45',
+          boundKeyCount: 28,
+          autoexecMissingLaunch: true,
+          loading: false,
+        },
+      },
+    )
+    const strip = wrapper.find('.overview-summary-strip')
+    expect(strip.exists()).toBe(true)
+    expect(strip.text()).toContain('灵敏度 1.6')
+    expect(strip.text()).toContain('雷达 0.45')
+    expect(strip.text()).toContain('28 键')
+    expect(strip.text()).toContain('未配置 +exec autoexec')
+
+    await strip.find('.overview-summary-actions .btn-chip-action').trigger('click')
+    expect(wrapper.emitted('open-overview')).toHaveLength(1)
   })
 })
 
