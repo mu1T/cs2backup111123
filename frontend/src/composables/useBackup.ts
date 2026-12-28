@@ -15,21 +15,15 @@ import {
   hasGameCFGRollback,
 } from '../utils/wails'
 import { ALL_RESTORE_CATEGORIES, type UserCardInfo } from '../types'
+import type { ConfirmOptions } from './useConfirm'
+import { confirmIfCS2Running } from '../utils/cs2Guard'
 
 export interface UseBackupOptions {
   showMessage: (msg: string, isError?: boolean) => void
   logAction: (msg: string) => void
   setBusy: (busy: boolean) => void
   /** 弹确认框。撤销还原是危险操作，必须先问。 */
-  confirm: (opts: {
-    title: string
-    message: string
-    detail?: string
-    icon?: 'info' | 'warning' | 'danger' | 'restore' | 'switch'
-    confirmText?: string
-    isDanger?: boolean
-    onConfirm: () => Promise<void> | void
-  }) => void
+  confirm: (opts: ConfirmOptions) => void
   /** 备份成功后要重读该账号的快照列表。 */
   reloadSnapshots: (accountID: string) => Promise<void>
   /** 还原 / 回滚之后要重读该账号的画质与启动项摘要。 */
@@ -163,6 +157,12 @@ export function useBackup(opts: UseBackupOptions) {
   async function confirmRestore(accountID: string, payload: RestoreSourcePayload) {
     restoreSourceModalVisible.value = false
 
+    const ok = await confirmIfCS2Running({
+      confirm: opts.confirm,
+      actionLabel: '还原账号配置',
+    })
+    if (!ok) return
+
     const categories = payload.categories ?? []
     const selective = isSelectiveSelection(categories)
     const scopeLabel = selective ? formatCategoryLabels(categories) : ''
@@ -282,6 +282,12 @@ export function useBackup(opts: UseBackupOptions) {
       confirmText: '确认撤销',
       isDanger: true,
       onConfirm: async () => {
+        const ok = await confirmIfCS2Running({
+          confirm: opts.confirm,
+          actionLabel: '撤销还原',
+        })
+        if (!ok) return
+
         opts.setBusy(true)
         try {
           if (shouldMirrorBackendLog()) {

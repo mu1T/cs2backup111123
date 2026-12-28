@@ -13,6 +13,15 @@ const sampleSnapshots: SnapshotInfo[] = [
     total_bytes: 12345,
     file_hashes: {},
   },
+  {
+    id: '20261202_183000',
+    account_id: '10001',
+    created_at: '2026-12-02T18:30:00Z',
+    note: '练枪配置',
+    total_files: 5,
+    total_bytes: 9876,
+    file_hashes: {},
+  },
 ]
 
 const sampleUsers: UserCardInfo[] = [
@@ -171,6 +180,83 @@ describe('RestoreSourceModal 选择性还原', () => {
         categories: ['keys', 'convars'],
       },
     ])
+    wrapper.unmount()
+  })
+
+  it('传入 initialType="snapshot" 与 initialSnapshotId 时预选指定快照并支持选择性还原', async () => {
+    const wrapper = mountModal({
+      visible: true,
+      initialType: 'snapshot',
+      initialSnapshotId: '20261202_183000',
+    })
+
+    const snapRadio = wrapper.find('input[type="radio"][value="snapshot"]')
+    expect((snapRadio.element as HTMLInputElement).checked).toBe(true)
+
+    const snapSelect = wrapper.find('select.subcontrol-select')
+    expect((snapSelect.element as HTMLSelectElement).value).toBe('20261202_183000')
+
+    await wrapper.find('[data-testid="category-video"]').setValue(false)
+    await wrapper.find('.modal-footer .btn-primary').trigger('click')
+
+    expect(wrapper.emitted('confirm')?.[0]).toEqual([
+      {
+        type: 'snapshot',
+        sourceId: '20261202_183000',
+        categories: ['keys', 'convars', 'machine', 'other'],
+      },
+    ])
+    wrapper.unmount()
+  })
+
+  it('不传 initialType/initialSnapshotId 重新打开时重置为默认来源与首个快照', async () => {
+    const wrapper = mountModal({
+      visible: true,
+      initialType: 'snapshot',
+      initialSnapshotId: '20261202_183000',
+    })
+
+    expect((wrapper.find('input[type="radio"][value="snapshot"]').element as HTMLInputElement).checked).toBe(true)
+
+    await wrapper.setProps({ visible: false })
+    await wrapper.setProps({
+      visible: true,
+      initialType: undefined,
+      initialSnapshotId: undefined,
+    })
+
+    expect((wrapper.find('input[type="radio"][value="self"]').element as HTMLInputElement).checked).toBe(true)
+
+    await wrapper.find('input[type="radio"][value="snapshot"]').setValue(true)
+    const snapSelect = wrapper.find('select.subcontrol-select')
+    expect((snapSelect.element as HTMLSelectElement).value).toBe('20261201_120000')
+    wrapper.unmount()
+  })
+
+  it('initialSnapshotId 不在快照列表内时回退到首个快照', async () => {
+    const wrapper = mountModal({ visible: false })
+    await wrapper.setProps({
+      visible: true,
+      initialType: 'snapshot',
+      initialSnapshotId: 'non_existent_snap',
+    })
+
+    expect((wrapper.find('input[type="radio"][value="snapshot"]').element as HTMLInputElement).checked).toBe(true)
+    const snapSelect = wrapper.find('select.subcontrol-select')
+    expect((snapSelect.element as HTMLSelectElement).value).toBe('20261201_120000')
+    wrapper.unmount()
+  })
+
+  it('跨号来源中的带碰撞后缀 remote_* 备份兜底渲染为可读时间标签', async () => {
+    const wrapper = mountModal({
+      visible: true,
+      backedUpAccounts: ['10001', 'remote_20261224_183000_2'],
+      remoteBackups: [],
+      initialType: 'other',
+    })
+
+    const optionText = wrapper.find('select.subcontrol-select option').text()
+    expect(optionText).toContain('远程备份 2026/12/24 18:30 #2')
     wrapper.unmount()
   })
 })

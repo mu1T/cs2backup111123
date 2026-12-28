@@ -234,3 +234,87 @@ func TestClient_DownloadRemoteBackup_ZipSlipDefense(t *testing.T) {
 		t.Errorf("evil.txt was written! Zip-Slip defense failed")
 	}
 }
+
+func TestClient_DownloadRemoteBackup_RejectsTamperedSHA256AndMissingMetadata(t *testing.T) {
+	tmpDir := testutil.TempDir(t)
+
+	// Build a valid package, then tamper with a payload file
+	udDir := filepath.Join(tmpDir, "src", "730", "local", "cfg")
+	if err := os.MkdirAll(udDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(udDir, "cs2_video.txt"), []byte("clean"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	origZip := filepath.Join(tmpDir, "orig.zip")
+	if _, err := CreateLANPackage(PackageOptions{
+		AccountID:       "12345",
+		Name:            "IntegrityTest",
+		IncludeUserdata: true,
+		UserdataDir:     filepath.Join(tmpDir, "src", "730"),
+		OutputPath:      origZip,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	zr, err := zip.OpenReader(origZip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tamperedBuf bytes.Buffer
+	zw := zip.NewWriter(&tamperedBuf)
+	for _, f := range zr.File {
+		w, _ := zw.Create(f.Name)
+		if strings.HasSuffix(f.Name, "cs2_video.txt") {
+			_, _ = w.Write([]byte("corrupted-by-mitm"))
+		} else {
+			rc, _ := f.Open()
+			data := make([]byte, f.UncompressedSize64)
+			_, _ = rc.Read(data)
+			rc.Close()
+			_, _ = w.Write(data)
+		}
+	}
+	zw.Close()
+	zr.Close()
+
+	// Also build a zip missing metadata.json
+	var noMetaBuf bytes.Buffer
+	zw2 := zip.NewWriter(&noMetaBuf)
+	w2, _ := zw2.Create("730/local/cfg/cs2_video.txt")
+	_, _ = w2.Write([]byte("no-metadata"))
+	zw2.Close()
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/zip")
+		if strings.HasSuffix(r.URL.Path, "tampered") {
+			_, _ = w.Write(tamperedBuf.Bytes())
+			return
+		}
+		_, _ = w.Write(noMetaBuf.Bytes())
+	}))
+	defer ts.Close()
+
+	parts := strings.Split(strings.TrimPrefix(ts.URL, "http://"), ":")
+	ip := parts[0]
+	var port int
+	fmt.Sscanf(parts[1], "%d", &port)
+
+	client := NewClient()
+
+	repo1 := filepath.Join(tmpDir, "repo_tampered")
+	if _, err := client.DownloadRemoteBackup(ip, port, "", "tampered", repo1); err == nil {
+		t.Fatalf("expected DownloadRemoteBackup to reject tampered SHA-256 ZIP")
+	}
+	if matches, _ := filepath.Glob(filepath.Join(repo1, "userdata_backup", "remote_*")); len(matches) != 0 {
+		t.Fatalf("expected no remote_* dir created on SHA-256 failure, got %v", matches)
+	}
+
+	repo2 := filepath.Join(tmpDir, "repo_nometa")
+	if _, err := client.DownloadRemoteBackup(ip, port, "", "nometa", repo2); err == nil {
+		t.Fatalf("expected DownloadRemoteBackup to reject ZIP without metadata.json")
+	}
+	if matches, _ := filepath.Glob(filepath.Join(repo2, "userdata_backup", "remote_*")); len(matches) != 0 {
+		t.Fatalf("expected no remote_* dir created on missing metadata.json, got %v", matches)
+	}
+}

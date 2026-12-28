@@ -68,6 +68,66 @@ func TestDiscovery_ManualDevice(t *testing.T) {
 	}
 }
 
+func TestDiscovery_RemoveManualDevice(t *testing.T) {
+	disc := NewDiscoveryService(8765, "Local-PC", "2.0.0")
+
+	disc.AddManualDevice("192.168.1.100", 8765, "Friend-PC")
+	disc.AddManualDevice("10.0.0.5", 8766, "Tunnel-PC")
+
+	// Seed an auto-discovered device
+	disc.mu.Lock()
+	disc.devices["192.168.1.50:8765"] = &DiscoveredDevice{
+		IP:       "192.168.1.50",
+		Port:     8765,
+		Name:     "Auto-PC",
+		Version:  "2.0.0",
+		LastSeen: time.Now(),
+		IsManual: false,
+	}
+	disc.mu.Unlock()
+
+	// Must NOT remove auto-discovered devices
+	if removed := disc.RemoveManualDevice("192.168.1.50", 8765); removed {
+		t.Fatalf("RemoveManualDevice should not remove auto-discovered device")
+	}
+
+	// Non-existent or invalid inputs return false
+	if disc.RemoveManualDevice("192.168.1.99", 8765) {
+		t.Fatalf("RemoveManualDevice should return false for unknown device")
+	}
+	if disc.RemoveManualDevice("", 8765) || disc.RemoveManualDevice("192.168.1.100", 0) {
+		t.Fatalf("RemoveManualDevice should return false for empty IP or invalid port")
+	}
+
+	// Removes matching manual device (with whitespace trimming)
+	if !disc.RemoveManualDevice(" 192.168.1.100 ", 8765) {
+		t.Fatalf("RemoveManualDevice should return true when removing existing manual device")
+	}
+	// Second removal returns false
+	if disc.RemoveManualDevice("192.168.1.100", 8765) {
+		t.Fatalf("second RemoveManualDevice on same device should return false")
+	}
+
+	// Remaining devices: 10.0.0.5 (manual) and 192.168.1.50 (auto)
+	devices := disc.GetDevices()
+	if len(devices) != 2 {
+		t.Fatalf("expected 2 remaining devices, got %d: %+v", len(devices), devices)
+	}
+	foundManual := false
+	foundAuto := false
+	for _, d := range devices {
+		if d.IP == "10.0.0.5" && d.Port == 8766 && d.IsManual {
+			foundManual = true
+		}
+		if d.IP == "192.168.1.50" && d.Port == 8765 && !d.IsManual {
+			foundAuto = true
+		}
+	}
+	if !foundManual || !foundAuto {
+		t.Fatalf("unexpected remaining devices: %+v", devices)
+	}
+}
+
 func TestDiscovery_TimeoutEviction(t *testing.T) {
 	disc := NewDiscoveryService(8765, "Local-PC", "2.0.0")
 

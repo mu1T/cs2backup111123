@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
   updateSnapshotNote: vi.fn(),
   toggleSnapshotPin: vi.fn(),
   compareSnapshots: vi.fn(),
+  isCS2Running: vi.fn(),
 }))
 
 vi.mock('../utils/wails', () => h)
@@ -165,6 +166,34 @@ describe('useSnapshots', () => {
       await confirm.mock.calls[0][0].onConfirm()
 
       expect(showMessage).toHaveBeenCalledWith('恢复快照失败: corrupt', true)
+    })
+
+    it('CS2 正在运行时弹出二次警告确认，取消则中止，确认则还原', async () => {
+      h.isCS2Running.mockResolvedValue(true)
+      h.restoreVersion.mockResolvedValue(undefined)
+      const { api, confirm } = setup()
+
+      api.restore('123', SNAP)
+      confirm.mockImplementationOnce((opts) => opts.onCancel?.())
+      await confirm.mock.calls[0][0].onConfirm()
+      expect(confirm).toHaveBeenCalledTimes(2)
+      expect(h.restoreVersion).not.toHaveBeenCalled()
+
+      api.restore('123', SNAP)
+      confirm.mockImplementationOnce((opts) => opts.onConfirm?.())
+      await confirm.mock.calls[2][0].onConfirm()
+      expect(h.restoreVersion).toHaveBeenCalledWith('123', 'snap_1')
+    })
+
+    it('isCS2Running 抛错时按 fail-open 继续还原', async () => {
+      h.isCS2Running.mockRejectedValue(new Error('probe err'))
+      h.restoreVersion.mockResolvedValue(undefined)
+      const { api, confirm } = setup()
+
+      api.restore('123', SNAP)
+      await confirm.mock.calls[0][0].onConfirm()
+      expect(confirm).toHaveBeenCalledTimes(1)
+      expect(h.restoreVersion).toHaveBeenCalledWith('123', 'snap_1')
     })
   })
 

@@ -971,7 +971,7 @@ func TestAppService_ReadAndSaveConfigFile(t *testing.T) {
 
 	// 1. User config write and read
 	userContent := "bind \"mouse1\" \"+attack\"\n"
-	if err := appSvc.SaveConfigFileText("123456", "binds.cfg", userContent); err != nil {
+	if err := appSvc.SaveConfigFileText("123456", "binds.cfg", userContent, false); err != nil {
 		t.Fatalf("SaveConfigFileText user failed: %v", err)
 	}
 
@@ -985,7 +985,7 @@ func TestAppService_ReadAndSaveConfigFile(t *testing.T) {
 
 	// 2. Game cfg write and read
 	gameContent := "echo \"Autoexec Executed\"\n"
-	if err := appSvc.SaveConfigFileText("game_cfg", "autoexec.cfg", gameContent); err != nil {
+	if err := appSvc.SaveConfigFileText("game_cfg", "autoexec.cfg", gameContent, false); err != nil {
 		t.Fatalf("SaveConfigFileText game_cfg failed: %v", err)
 	}
 

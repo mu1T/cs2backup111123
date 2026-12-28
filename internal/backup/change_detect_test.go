@@ -134,3 +134,82 @@ func TestDetectAccountChanges_NoFalsePositiveAfterRestore(t *testing.T) {
 		t.Fatalf("expected 1 modified file after real edit, got %+v", afterEdit)
 	}
 }
+
+func TestDetectAccountChanges_IgnoresCloudSyncFilesInLiveAndManifest(t *testing.T) {
+	tempDir := testutil.TempDir(t)
+	steamDir := filepath.Join(tempDir, "steam")
+	backupDir := filepath.Join(tempDir, "backups")
+	accountID := "777888"
+
+	root730 := filepath.Join(steamDir, "userdata", accountID, "730")
+	cfgDir := filepath.Join(root730, "local", "cfg")
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	videoFile := filepath.Join(cfgDir, "cs2_video.txt")
+	if err := os.WriteFile(videoFile, []byte("res 1920"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Seed cloud-sync noise files before snapshot so they are captured inside the snapshot manifest.
+	remoteCache := filepath.Join(root730, "remotecache.vdf")
+	lastClouded := filepath.Join(cfgDir, "cs2_user_keys_0_slot0.vcfg_lastclouded")
+	upperClouded := filepath.Join(cfgDir, "CS2_MACHINE_CONVARS.VCFG_LASTCLOUDED")
+	if err := os.WriteFile(remoteCache, []byte("cloud-v1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(lastClouded, []byte("lastclouded-v1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(upperClouded, []byte("upper-v1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := CreateSnapshot(steamDir, backupDir, accountID, "baseline"); err != nil {
+		t.Fatalf("CreateSnapshot failed: %v", err)
+	}
+
+	// Mutating / deleting / adding cloud-sync noise files must NOT produce any diff (including Deleted diffs
+	// even though the snapshot manifest itself recorded those files).
+	if err := os.WriteFile(remoteCache, []byte("cloud-v2-changed"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(lastClouded); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(upperClouded); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfgDir, "RemoteCache.VDF"), []byte("nested-case"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfgDir, "new_file.vcfg_lastclouded"), []byte("new-cloud"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	summary, err := DetectAccountChanges(steamDir, backupDir, accountID)
+	if err != nil {
+		t.Fatalf("DetectAccountChanges failed: %v", err)
+	}
+	if summary.HasChanges || summary.ChangedCount != 0 || summary.AddedCount != 0 || summary.ModifiedCount != 0 || summary.DeletedCount != 0 {
+		t.Fatalf("expected cloud-sync files to be ignored in live & manifest, got %+v", summary)
+	}
+
+	// Also verify before-any-backup case ignores only-cloud files.
+	accountOnlyCloud := "777889"
+	onlyCloudDir := filepath.Join(steamDir, "userdata", accountOnlyCloud, "730", "local", "cfg")
+	if err := os.MkdirAll(onlyCloudDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(steamDir, "userdata", accountOnlyCloud, "730", "remotecache.vdf"), []byte("x"), 0o644)
+	_ = os.WriteFile(filepath.Join(onlyCloudDir, "keys.vcfg_lastclouded"), []byte("y"), 0o644)
+
+	noBackupSummary, err := DetectAccountChanges(steamDir, backupDir, accountOnlyCloud)
+	if err != nil {
+		t.Fatalf("DetectAccountChanges (only cloud) failed: %v", err)
+	}
+	if noBackupSummary.HasChanges || noBackupSummary.ChangedCount != 0 {
+		t.Fatalf("expected no changes when only cloud-sync files exist, got %+v", noBackupSummary)
+	}
+}
+

@@ -43,6 +43,10 @@ export function DecodeCrosshairCode(arg1:string,arg2:string):Promise<crosshair.C
 
 export function DeleteCrosshairPreset(arg1:string):Promise<void>;
 
+export function DeleteLANPackage(arg1:string):Promise<void>;
+
+export function DeleteRemoteBackup(arg1:string):Promise<void>;
+
 export function DeleteSnapshot(arg1:string,arg2:string):Promise<void>;
 
 export function DeleteVideoPreset(arg1:string):Promise<void>;
@@ -59,6 +63,8 @@ export function EncodeCrosshairCode(arg1:crosshair.Crosshair):Promise<string>;
 
 export function ExportCrosshairCFG(arg1:crosshair.Crosshair):Promise<string>;
 
+export function ExportPortablePackage(arg1:string,arg2:string,arg3:boolean,arg4:boolean):Promise<string>;
+
 export function ExportViewmodelCFG(arg1:viewmodel.Viewmodel,arg2:string):Promise<string>;
 
 export function GetAppInfo():Promise<app.AppInfo>;
@@ -74,6 +80,8 @@ export function GetBackupRetention():Promise<number>;
 export function GetCS2CFGPath():Promise<string>;
 
 export function GetCS2Path():Promise<string>;
+
+export function GetConfigFileReadOnly(arg1:string,arg2:string):Promise<boolean>;
 
 export function GetCrosshairCommands(arg1:crosshair.Crosshair):Promise<crosshair.CommandPreview>;
 
@@ -117,6 +125,8 @@ export function HasUserRollback(arg1:string):Promise<boolean>;
 
 export function HideBuiltinViewmodelPreset(arg1:string):Promise<void>;
 
+export function ImportPortablePackage():Promise<lan.DownloadedBackupResult>;
+
 export function ImportVideoPreset(arg1:string,arg2:string,arg3:boolean):Promise<video.VideoPreset>;
 
 export function IsCS2Running():Promise<boolean>;
@@ -142,6 +152,8 @@ export function PreviewBackupPrune(arg1:string):Promise<Array<string>>;
 export function ReadConfigFile(arg1:string,arg2:string):Promise<string>;
 
 export function RegenerateLANPin():Promise<string>;
+
+export function RemoveManualDevice(arg1:string,arg2:number):Promise<void>;
 
 export function ResolveUserName(arg1:string):Promise<string>;
 
@@ -169,7 +181,7 @@ export function SaveAppSettings(arg1:settings.AppSettings):Promise<void>;
 
 export function SaveAsVideoPreset(arg1:string,arg2:string,arg3:boolean):Promise<video.VideoPreset>;
 
-export function SaveConfigFileText(arg1:string,arg2:string,arg3:string):Promise<void>;
+export function SaveConfigFileText(arg1:string,arg2:string,arg3:string,arg4:boolean):Promise<void>;
 
 export function SaveCrosshair(arg1:crosshair.Crosshair):Promise<crosshair.SaveResult>;
 

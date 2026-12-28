@@ -5,6 +5,8 @@ import SvgIcon from './SvgIcon.vue'
 import { useFocusTrap } from '../utils/a11y'
 import { useEscapeHandler } from '../utils/modalStack'
 
+export type RestoreSourceType = 'self' | 'other' | 'snapshot'
+
 interface Props {
   visible: boolean
   targetAccountId: string
@@ -13,6 +15,8 @@ interface Props {
   snapshots?: SnapshotInfo[]
   users?: UserCardInfo[]
   remoteBackups?: UserCardInfo[]
+  initialType?: RestoreSourceType
+  initialSnapshotId?: string
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -20,14 +24,14 @@ const props = withDefaults(defineProps<Props>(), {
   snapshots: () => [],
   users: () => [],
   remoteBackups: () => [],
+  initialType: undefined,
+  initialSnapshotId: undefined,
 })
 
 const emit = defineEmits<{
   (e: 'confirm', payload: { type: 'self' | 'other' | 'snapshot'; sourceId: string; categories: RestoreCategory[] }): void
   (e: 'close'): void
 }>()
-
-export type RestoreSourceType = 'self' | 'other' | 'snapshot'
 
 interface RestoreCategoryOption {
   id: RestoreCategory
@@ -77,31 +81,48 @@ const otherAccounts = computed(() => {
   return props.backedUpAccounts.filter((id) => id !== props.targetAccountId)
 })
 
+const applyInitialSelection = () => {
+  selectedCategories.value = [...ALL_RESTORE_CATEGORIES]
+  selectedOtherAccount.value = otherAccounts.value[0] ?? ''
+  selectedSnapshotId.value = props.snapshots[0]?.id ?? ''
+
+  if (props.initialType === 'snapshot' && props.snapshots.length > 0) {
+    selectedType.value = 'snapshot'
+    if (props.initialSnapshotId && props.snapshots.some((s) => s.id === props.initialSnapshotId)) {
+      selectedSnapshotId.value = props.initialSnapshotId
+    }
+    return
+  }
+
+  if (props.initialType === 'other' && otherAccounts.value.length > 0) {
+    selectedType.value = 'other'
+    return
+  }
+
+  if (props.initialType === 'self' && hasSelfBackup.value) {
+    selectedType.value = 'self'
+    return
+  }
+
+  if (hasSelfBackup.value) {
+    selectedType.value = 'self'
+  } else if (props.snapshots.length > 0) {
+    selectedType.value = 'snapshot'
+  } else if (otherAccounts.value.length > 0) {
+    selectedType.value = 'other'
+  } else {
+    selectedType.value = 'self'
+  }
+}
+
 watch(
   () => props.visible,
   (val) => {
     if (val) {
-      selectedCategories.value = [...ALL_RESTORE_CATEGORIES]
-      if (hasSelfBackup.value) {
-        selectedType.value = 'self'
-      } else if (props.snapshots.length > 0) {
-        selectedType.value = 'snapshot'
-        selectedSnapshotId.value = props.snapshots[0].id
-      } else if (otherAccounts.value.length > 0) {
-        selectedType.value = 'other'
-        selectedOtherAccount.value = otherAccounts.value[0]
-      } else {
-        selectedType.value = 'self'
-      }
-
-      if (otherAccounts.value.length > 0 && !selectedOtherAccount.value) {
-        selectedOtherAccount.value = otherAccounts.value[0]
-      }
-      if (props.snapshots.length > 0 && !selectedSnapshotId.value) {
-        selectedSnapshotId.value = props.snapshots[0].id
-      }
+      applyInitialSelection()
     }
-  }
+  },
+  { immediate: true }
 )
 
 // 账号 ID → 昵称，避免下拉里只有一串数字
@@ -113,12 +134,13 @@ const displayName = (accountId: string): string => {
   const remote = props.remoteBackups.find((x) => x.account_id === accountId)
   if (remote) return remote.username || '远程备份'
 
-  // 兜底：remote_YYYYMMDD_HHMMSS
-  const m = /^remote_(\d{8})_(\d{6})$/.exec(accountId)
+  // 兜底：remote_YYYYMMDD_HHMMSS 或带碰撞序号的 remote_YYYYMMDD_HHMMSS_N
+  const m = /^remote_(\d{8})_(\d{6})(?:_(\d+))?$/.exec(accountId)
   if (m) {
     const d = m[1]
     const t = m[2]
-    return `远程备份 ${d.slice(0, 4)}/${d.slice(4, 6)}/${d.slice(6, 8)} ${t.slice(0, 2)}:${t.slice(2, 4)}`
+    const base = `远程备份 ${d.slice(0, 4)}/${d.slice(4, 6)}/${d.slice(6, 8)} ${t.slice(0, 2)}:${t.slice(2, 4)}`
+    return m[3] ? `${base} #${m[3]}` : base
   }
   return accountId
 }

@@ -9,7 +9,16 @@ import ConfirmModal from './ConfirmModal.vue'
 const CfgCodeEditor = defineAsyncComponent(() => import('./CfgCodeEditor.vue'))
 import { useFocusTrap } from '../utils/a11y'
 import { useEscapeHandler } from '../utils/modalStack'
-import { readConfigFile, saveConfigFileText, createConfigFile, getGameCFGFiles, getUserCFGFiles } from '../utils/wails'
+import { useConfirm } from '../composables/useConfirm'
+import { confirmIfCS2Running } from '../utils/cs2Guard'
+import {
+  readConfigFile,
+  getConfigFileReadOnly,
+  saveConfigFileText,
+  createConfigFile,
+  getGameCFGFiles,
+  getUserCFGFiles,
+} from '../utils/wails'
 import { cfgNameHint, finalCfgName } from '../utils/cfgName'
 
 const props = withDefaults(
@@ -55,8 +64,19 @@ useFocusTrap(
 
 const fileContent = ref('')
 const originalContent = ref('')
+const currentFileReadOnly = ref(false)
+const restoreReadOnly = ref(true)
 const loading = ref(false)
 const saving = ref(false)
+let loadSeq = 0
+let saveConfirmPending = false
+
+const {
+  confirmState,
+  showConfirm,
+  onConfirmModalConfirm,
+  onConfirmModalCancel,
+} = useConfirm()
 
 // Toast message
 const toastMessage = ref('')
@@ -126,41 +146,84 @@ const loadFile = async (showSuccessNotice = false) => {
     return
   }
 
+  const reqId = ++loadSeq
+  const accountId = effectiveAccountId.value
   loading.value = true
   try {
-    const content = await readConfigFile(effectiveAccountId.value, targetPath)
+    const fileEntry = availableFiles.value.find((f) => f.name === targetPath)
+    const [content, detectedReadOnly] = await Promise.all([
+      readConfigFile(accountId, targetPath),
+      getConfigFileReadOnly(accountId, targetPath).catch(() => Boolean(fileEntry?.read_only)),
+    ])
+    if (reqId !== loadSeq) return
+
     fileContent.value = content
     originalContent.value = content
+    currentFileReadOnly.value = Boolean(detectedReadOnly)
+    restoreReadOnly.value = currentFileReadOnly.value
+    if (fileEntry) {
+      fileEntry.read_only = currentFileReadOnly.value
+    }
     if (showSuccessNotice) {
       showToast(`已重新载入文件: ${targetPath}`)
     }
   } catch (err: any) {
+    if (reqId !== loadSeq) return
     const errMsg = err?.message || String(err)
     showToast(`读取文件失败: ${errMsg}`, 'error')
     fileContent.value = ''
     originalContent.value = ''
+    currentFileReadOnly.value = false
+    restoreReadOnly.value = false
   } finally {
-    loading.value = false
+    if (reqId === loadSeq) {
+      loading.value = false
+    }
   }
 }
 
 // Save file modifications to backend
 const handleSave = async () => {
+  if (saving.value || saveConfirmPending) return
   const targetPath = currentRelPath.value
   if (!targetPath) {
     showToast('请输入有效的配置文件相对路径', 'error')
     return
   }
 
+  saveConfirmPending = true
+  let allowed = false
+  try {
+    allowed = await confirmIfCS2Running({
+      confirm: showConfirm,
+      actionLabel: `保存配置文件 [${targetPath}]`,
+    })
+  } finally {
+    saveConfirmPending = false
+  }
+  if (!allowed) return
+
   saving.value = true
   try {
     const fileEntry = availableFiles.value.find((f) => f.name === targetPath)
-    const wasReadOnly = !!fileEntry?.read_only
-    await saveConfigFileText(effectiveAccountId.value, targetPath, fileContent.value)
+    const wasReadOnly = currentFileReadOnly.value
+    const shouldRestoreReadOnly = wasReadOnly && restoreReadOnly.value
+    await saveConfigFileText(
+      effectiveAccountId.value,
+      targetPath,
+      fileContent.value,
+      shouldRestoreReadOnly
+    )
     originalContent.value = fileContent.value
-    if (fileEntry && wasReadOnly) {
-      fileEntry.read_only = false
-      showToast(`文件 [${targetPath}] 保存成功（已自动解除只读锁定）`, 'success')
+    currentFileReadOnly.value = shouldRestoreReadOnly
+    restoreReadOnly.value = shouldRestoreReadOnly
+    if (fileEntry) {
+      fileEntry.read_only = shouldRestoreReadOnly
+    }
+    if (wasReadOnly && shouldRestoreReadOnly) {
+      showToast(`文件 [${targetPath}] 保存成功（已恢复只读锁定）`, 'success')
+    } else if (wasReadOnly) {
+      showToast(`文件 [${targetPath}] 保存成功（已解除只读锁定）`, 'success')
     } else {
       showToast(`文件 [${targetPath}] 保存成功！`, 'success')
     }
@@ -174,32 +237,21 @@ const handleSave = async () => {
 }
 
 // Unsaved changes confirmation dialog
-const confirmUnsavedVisible = ref(false)
-const confirmUnsavedMessage = ref('')
-let pendingAction: (() => void) | null = null
-
 const askConfirmDiscard = (message: string, action: () => void) => {
   if (!isDirty.value) {
     action()
     return
   }
-  confirmUnsavedMessage.value = message
-  pendingAction = action
-  confirmUnsavedVisible.value = true
-}
-
-const onConfirmDiscard = () => {
-  confirmUnsavedVisible.value = false
-  if (pendingAction) {
-    const act = pendingAction
-    pendingAction = null
-    act()
-  }
-}
-
-const onCancelDiscard = () => {
-  confirmUnsavedVisible.value = false
-  pendingAction = null
+  showConfirm({
+    title: '未保存的修改',
+    message,
+    detail: '放弃后，当前文件所做的编辑修改将丢失，不会写入本地磁盘。',
+    icon: 'warning',
+    confirmText: '放弃修改',
+    cancelText: '继续编辑',
+    isDanger: true,
+    onConfirm: () => action(),
+  })
 }
 
 // Scope switching
@@ -249,6 +301,8 @@ const switchScope = async (scope: 'user' | 'game') => {
       selectedPresetPath.value = ''
       fileContent.value = ''
       originalContent.value = ''
+      currentFileReadOnly.value = false
+      restoreReadOnly.value = false
     }
   })
 }
@@ -409,6 +463,9 @@ watch(
     if (val) {
       initialize()
     } else {
+      if (confirmState.value.visible) {
+        onConfirmModalCancel()
+      }
       toastMessage.value = ''
     }
   },
@@ -440,7 +497,7 @@ const handleKeydown = (e: KeyboardEvent) => {
   // Ctrl+S or Cmd+S shortcut to save
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && props.visible) {
     e.preventDefault()
-    if (!saving.value && !loading.value) {
+    if (!saving.value && !loading.value && !confirmState.value.visible && !saveConfirmPending) {
       handleSave()
     }
   }
@@ -467,7 +524,16 @@ onUnmounted(() => {
           </div>
           <div class="header-title-box">
             <div class="title-row">
-              <h3 class="modal-title">配置文件编辑器</h3>
+              <h3 id="editor-dialog-title" class="modal-title">配置文件编辑器</h3>
+              <span
+                v-if="currentFileReadOnly"
+                class="readonly-badge"
+                data-testid="readonly-badge"
+                title="当前文件具有系统只读属性"
+              >
+                <SvgIcon name="lock" :size="11" />
+                <span>只读</span>
+              </span>
               <span v-if="isDirty" class="dirty-badge" title="当前内容与磁盘文件不一致">
                 * 未保存修改
               </span>
@@ -539,7 +605,7 @@ onUnmounted(() => {
               {{ filesLoading ? '正在扫描...' : '未扫描到配置文件' }}
             </option>
             <option v-for="f in availableFiles" :key="f.name" :value="f.name">
-              {{ f.name }}{{ f.size ? `  ·  ${formatSize(f.size)}` : '' }}
+              {{ f.name }}{{ f.size ? `  ·  ${formatSize(f.size)}` : '' }}{{ f.read_only ? '  [只读]' : '' }}
             </option>
           </select>
           <button
@@ -636,6 +702,22 @@ onUnmounted(() => {
         </div>
 
         <div class="footer-actions">
+          <label
+            v-if="currentFileReadOnly"
+            class="readonly-restore-toggle"
+            data-testid="readonly-restore-toggle"
+            title="勾选后，保存修改完成将自动重新加上系统只读属性，防止 CS2 覆盖该文件"
+          >
+            <input
+              v-model="restoreReadOnly"
+              type="checkbox"
+              class="readonly-restore-checkbox"
+              data-testid="readonly-restore-checkbox"
+            />
+            <SvgIcon :name="restoreReadOnly ? 'lock' : 'unlock'" :size="12" />
+            <span>保存后恢复只读锁定</span>
+          </label>
+
           <button
             class="btn btn-secondary"
             :disabled="loading || saving || !isDirty"
@@ -666,18 +748,19 @@ onUnmounted(() => {
         </div>
       </div>
     </div>
-    <!-- WinUI 3 Unsaved Changes Confirmation Modal -->
+    <!-- WinUI 3 Confirmation Modal (unsaved changes & CS2 running save guard) -->
     <ConfirmModal
-      :visible="confirmUnsavedVisible"
-      title="未保存的修改"
-      :message="confirmUnsavedMessage"
-      detail="放弃后，当前文件所做的编辑修改将丢失，不会写入本地磁盘。"
-      icon="warning"
-      confirm-text="放弃修改"
-      cancel-text="继续编辑"
-      :is-danger="true"
-      @confirm="onConfirmDiscard"
-      @cancel="onCancelDiscard"
+      :visible="confirmState.visible"
+      :title="confirmState.title"
+      :message="confirmState.message"
+      :detail="confirmState.detail"
+      :icon="confirmState.icon"
+      :confirm-text="confirmState.confirmText"
+      :cancel-text="confirmState.cancelText"
+      :is-danger="confirmState.isDanger"
+      :show-cancel="confirmState.showCancel"
+      @confirm="onConfirmModalConfirm"
+      @cancel="onConfirmModalCancel"
     />
   </div>
 </template>
@@ -754,6 +837,19 @@ onUnmounted(() => {
   gap: 8px;
 }
 
+
+.readonly-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--accent-subtle);
+  border: 1px solid var(--tone-accent-mid);
+  padding: 1px 7px;
+  border-radius: var(--radius-sm);
+}
 
 .dirty-badge {
   font-size: 12px;
@@ -1067,7 +1163,8 @@ onUnmounted(() => {
   padding: 10px 16px;
   background-color: var(--bg-surface-alt);
   border-top: 1px solid var(--border-color);
-  gap: 16px;
+  gap: 12px 16px;
+  flex-wrap: wrap;
 }
 
 .footer-status-bar {
@@ -1102,6 +1199,36 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 10px;
+  flex-wrap: wrap;
+}
+
+.readonly-restore-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  font-size: 12px;
+  color: var(--color-text);
+  background: var(--bg-control);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.readonly-restore-toggle:hover {
+  background: var(--bg-control-hover);
+  border-color: var(--tone-accent-mid);
+}
+
+.readonly-restore-checkbox {
+  margin: 0;
+  width: 14px;
+  height: 14px;
+  accent-color: var(--accent);
+  cursor: pointer;
 }
 
 .spinner-small {

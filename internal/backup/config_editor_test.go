@@ -372,3 +372,78 @@ func TestCreateConfigFile_CaseInsensitiveCollision(t *testing.T) {
 		t.Errorf("原文件被改动了！got %q", string(after))
 	}
 }
+
+func TestConfigEditor_GetReadOnlyAndSaveWithOptions(t *testing.T) {
+	svc, userCfgDir, _ := setupTestBackupService(t)
+
+	target := filepath.Join(userCfgDir, "cs2_video.txt")
+	if err := os.WriteFile(target, []byte("old-video"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Initially writable
+	ro, err := svc.GetConfigFileReadOnly("123456", "cs2_video.txt")
+	if err != nil {
+		t.Fatalf("GetConfigFileReadOnly failed: %v", err)
+	}
+	if ro {
+		t.Fatalf("expected writable initially")
+	}
+
+	// Save with restoreReadOnly=true locks the file after atomic write
+	if err := svc.SaveConfigFileTextWithOptions("123456", "cs2_video.txt", "locked-v1", true); err != nil {
+		t.Fatalf("SaveConfigFileTextWithOptions(restoreReadOnly=true) failed: %v", err)
+	}
+	ro, err = svc.GetConfigFileReadOnly("123456", "cs2_video.txt")
+	if err != nil {
+		t.Fatalf("GetConfigFileReadOnly after lock failed: %v", err)
+	}
+	if !ro {
+		t.Fatalf("expected file to be read-only when restoreReadOnly=true")
+	}
+	got, _ := os.ReadFile(target)
+	if string(got) != "locked-v1" {
+		t.Fatalf("expected locked-v1, got %q", string(got))
+	}
+
+	// Save over read-only file with restoreReadOnly=true keeps read-only attribute restored
+	if err := svc.SaveConfigFileTextWithOptions("123456", "cs2_video.txt", "locked-v2", true); err != nil {
+		t.Fatalf("second SaveConfigFileTextWithOptions(restoreReadOnly=true) failed: %v", err)
+	}
+	ro, err = svc.GetConfigFileReadOnly("123456", "cs2_video.txt")
+	if err != nil {
+		t.Fatalf("GetConfigFileReadOnly after second lock failed: %v", err)
+	}
+	if !ro {
+		t.Fatalf("expected read-only to remain set after re-saving with restoreReadOnly=true")
+	}
+	got, _ = os.ReadFile(target)
+	if string(got) != "locked-v2" {
+		t.Fatalf("expected locked-v2, got %q", string(got))
+	}
+
+	// Save with restoreReadOnly=false (and default SaveConfigFileText) leaves file writable
+	if err := svc.SaveConfigFileTextWithOptions("123456", "cs2_video.txt", "unlocked-v3", false); err != nil {
+		t.Fatalf("SaveConfigFileTextWithOptions(restoreReadOnly=false) failed: %v", err)
+	}
+	ro, err = svc.GetConfigFileReadOnly("123456", "cs2_video.txt")
+	if err != nil {
+		t.Fatalf("GetConfigFileReadOnly after unlock failed: %v", err)
+	}
+	if ro {
+		t.Fatalf("expected writable when restoreReadOnly=false")
+	}
+	got, _ = os.ReadFile(target)
+	if string(got) != "unlocked-v3" {
+		t.Fatalf("expected unlocked-v3, got %q", string(got))
+	}
+
+	// Traversal guard on GetConfigFileReadOnly
+	if _, err := svc.GetConfigFileReadOnly("123456", "../escape.txt"); err == nil {
+		t.Fatal("expected traversal error on GetConfigFileReadOnly")
+	}
+	if _, err := svc.GetConfigFileReadOnly("123456", "missing.cfg"); err == nil {
+		t.Fatal("expected error for missing file on GetConfigFileReadOnly")
+	}
+}
+

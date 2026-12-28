@@ -504,8 +504,20 @@ func (s *AppService) CreateConfigFile(accountID, name string) (string, error) {
 	return created, nil
 }
 
-// SaveConfigFileText securely saves text content to a CS2 config file.
-func (s *AppService) SaveConfigFileText(accountID, relPath, content string) error {
+// GetConfigFileReadOnly reports whether a CS2 config file has the read-only attribute set.
+func (s *AppService) GetConfigFileReadOnly(accountID, relPath string) (bool, error) {
+	s.mu.RLock()
+	svc := s.backupService
+	s.mu.RUnlock()
+	if svc == nil {
+		return false, fmt.Errorf("backup service not initialized")
+	}
+
+	return svc.GetConfigFileReadOnly(accountID, relPath)
+}
+
+// SaveConfigFileText securely saves text content to a CS2 config file and optionally restores read-only locking.
+func (s *AppService) SaveConfigFileText(accountID, relPath, content string, restoreReadOnly bool) error {
 	s.mu.RLock()
 	svc := s.backupService
 	s.mu.RUnlock()
@@ -514,15 +526,19 @@ func (s *AppService) SaveConfigFileText(accountID, relPath, content string) erro
 	}
 
 	s.LogInfo(fmt.Sprintf("正在保存配置文件 [%s/%s]...", accountID, relPath))
-	changes, err := svc.SaveConfigFileTextWithReport(accountID, relPath, content)
+	changes, err := svc.SaveConfigFileTextWithReportAndOptions(accountID, relPath, content, restoreReadOnly)
 	if err != nil {
 		s.LogError(fmt.Sprintf("保存配置文件失败 [%s/%s]: %v", accountID, relPath, err))
 		return err
 	}
+	msg := fmt.Sprintf("成功保存配置文件 [%s/%s]（变更 %d 项）", accountID, relPath, len(changes))
+	if restoreReadOnly {
+		msg = fmt.Sprintf("成功保存配置文件 [%s/%s]（变更 %d 项，已恢复只读锁定）", accountID, relPath, len(changes))
+	}
 	s.LogSuccessDetail(
 		"config_editor",
 		fmt.Sprintf("%s/%s", accountID, relPath),
-		fmt.Sprintf("成功保存配置文件 [%s/%s]（变更 %d 项）", accountID, relPath, len(changes)),
+		msg,
 		changes,
 	)
 	return nil

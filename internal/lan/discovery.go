@@ -188,6 +188,26 @@ func (s *DiscoveryService) AddManualDevice(ip string, port int, name string) {
 	}
 }
 
+// RemoveManualDevice removes a manually added device matching ip and port.
+// Auto-discovered devices are preserved; returns true only if a manual device was removed.
+func (s *DiscoveryService) RemoveManualDevice(ip string, port int) bool {
+	ip = strings.TrimSpace(ip)
+	if ip == "" || port <= 0 {
+		return false
+	}
+
+	key := fmt.Sprintf("%s:%d", ip, port)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	dev, exists := s.devices[key]
+	if !exists || !dev.IsManual {
+		return false
+	}
+	delete(s.devices, key)
+	return true
+}
+
 // GetDevices returns a snapshot of all discovered active and manual devices.
 // Devices not seen for more than 10 seconds (excluding manual devices) are pruned.
 func (s *DiscoveryService) GetDevices() []DiscoveredDevice {

@@ -13,6 +13,7 @@ const h = vi.hoisted(() => ({
   rollbackUserRestore: vi.fn(),
   hasUserRollback: vi.fn(),
   hasGameCFGRollback: vi.fn(),
+  isCS2Running: vi.fn(),
 }))
 
 vi.mock('../utils/wails', () => h)
@@ -237,6 +238,45 @@ describe('useBackup', () => {
       expect(showMessage).toHaveBeenCalledWith('还原配置失败: archive corrupt', true)
       expect(api.restoreSourceModalVisible.value).toBe(false)
     })
+
+    it('CS2 正在运行时 confirmRestore 弹出警告确认，取消则中止还原', async () => {
+      h.isCS2Running.mockResolvedValue(true)
+      const { api, confirm } = setup()
+      confirm.mockImplementation((opts) => opts.onCancel?.())
+
+      await api.confirmRestore('123', { type: 'snapshot', sourceId: 'snap1' })
+
+      expect(confirm).toHaveBeenCalledTimes(1)
+      expect(confirm.mock.calls[0][0].icon).toBe('warning')
+      expect(h.restoreSnapshot).not.toHaveBeenCalled()
+    })
+
+    it('CS2 正在运行时 confirmRestore 确认后继续执行还原', async () => {
+      h.isCS2Running.mockResolvedValue(true)
+      h.restoreSnapshot.mockResolvedValue(undefined)
+      h.hasUserRollback.mockResolvedValue(true)
+      h.hasGameCFGRollback.mockResolvedValue(false)
+      const { api, confirm } = setup()
+      confirm.mockImplementation((opts) => opts.onConfirm?.())
+
+      await api.confirmRestore('123', { type: 'snapshot', sourceId: 'snap1' })
+
+      expect(confirm).toHaveBeenCalledTimes(1)
+      expect(h.restoreSnapshot).toHaveBeenCalledWith('123', 'snap1')
+    })
+
+    it('isCS2Running 抛错时 confirmRestore 按 fail-open 继续执行', async () => {
+      h.isCS2Running.mockRejectedValue(new Error('probe failed'))
+      h.restoreSnapshot.mockResolvedValue(undefined)
+      h.hasUserRollback.mockResolvedValue(false)
+      h.hasGameCFGRollback.mockResolvedValue(false)
+      const { api, confirm } = setup()
+
+      await api.confirmRestore('123', { type: 'snapshot', sourceId: 'snap1' })
+
+      expect(confirm).not.toHaveBeenCalled()
+      expect(h.restoreSnapshot).toHaveBeenCalledWith('123', 'snap1')
+    })
   })
 
   describe('撤销还原', () => {
@@ -262,6 +302,27 @@ describe('useBackup', () => {
       expect(reloadAccountDetail).toHaveBeenCalledWith('123')
       expect(showMessage).toHaveBeenCalledWith('账号 [123] 已成功回退至还原前的原始配置！')
       expect(api.canRollbackUser.value).toBe(false)
+    })
+
+    it('CS2 正在运行时 rollbackUser 二次确认取消则中止回退，确认则执行', async () => {
+      h.isCS2Running.mockResolvedValue(true)
+      h.rollbackUserRestore.mockResolvedValue(undefined)
+      h.hasUserRollback.mockResolvedValue(false)
+      h.hasGameCFGRollback.mockResolvedValue(false)
+      const { api, confirm } = setup()
+
+      // 第一次：用户取消 CS2 警告
+      api.rollbackUser('123')
+      confirm.mockImplementationOnce((opts) => opts.onCancel?.())
+      await confirm.mock.calls[0][0].onConfirm()
+      expect(confirm).toHaveBeenCalledTimes(2)
+      expect(h.rollbackUserRestore).not.toHaveBeenCalled()
+
+      // 第二次：用户确认继续
+      api.rollbackUser('123')
+      confirm.mockImplementationOnce((opts) => opts.onConfirm?.())
+      await confirm.mock.calls[2][0].onConfirm()
+      expect(h.rollbackUserRestore).toHaveBeenCalledWith('123')
     })
 
     it('撤销失败时报错', async () => {

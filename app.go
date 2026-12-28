@@ -212,6 +212,19 @@ func (a *App) startup(ctx context.Context) {
 		})
 	})
 
+	a.appService.SetSaveFilePicker(func(title, defaultFilename, filterDisplay, filterPattern string) (string, error) {
+		return runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+			Title:           title,
+			DefaultFilename: defaultFilename,
+			Filters: []runtime.FileFilter{
+				{
+					DisplayName: filterDisplay,
+					Pattern:     filterPattern,
+				},
+			},
+		})
+	})
+
 	info := a.appService.GetAppInfo()
 	a.appService.LogSuccess(fmt.Sprintf("%s v%s 启动成功 (平台: %s/%s)", info.Name, info.Version, info.OS, info.Arch))
 
@@ -498,6 +511,11 @@ func (a *App) GetRemoteBackups() []steam.UserCardInfo {
 	return a.appService.GetRemoteBackups()
 }
 
+// DeleteRemoteBackup deletes a downloaded or imported remote_* backup directory
+func (a *App) DeleteRemoteBackup(remoteID string) error {
+	return a.appService.DeleteRemoteBackup(remoteID)
+}
+
 // ResolveUserName returns the username for an account ID
 func (a *App) ResolveUserName(accountID string) (string, error) {
 	return a.appService.ResolveUserName(accountID)
@@ -626,9 +644,14 @@ func (a *App) CreateConfigFile(accountID, name string) (string, error) {
 	return a.appService.CreateConfigFile(accountID, name)
 }
 
+// GetConfigFileReadOnly reports whether a configuration file is read-only
+func (a *App) GetConfigFileReadOnly(accountID, relPath string) (bool, error) {
+	return a.appService.GetConfigFileReadOnly(accountID, relPath)
+}
+
 // SaveConfigFileText securely saves configuration file text for an account or game_cfg
-func (a *App) SaveConfigFileText(accountID, relPath, content string) error {
-	return a.appService.SaveConfigFileText(accountID, relPath, content)
+func (a *App) SaveConfigFileText(accountID, relPath, content string, restoreReadOnly bool) error {
+	return a.appService.SaveConfigFileText(accountID, relPath, content, restoreReadOnly)
 }
 
 // Snapshot API bindings
@@ -980,6 +1003,21 @@ func (a *App) CreateLANPackage(accountID, name string, includeCfg, includeUserda
 	return a.appService.CreateLANPackage(accountID, name, includeCfg, includeUserdata)
 }
 
+// ExportPortablePackage prompts for a target path and exports a validated offline portable ZIP package
+func (a *App) ExportPortablePackage(accountID, name string, includeCfg, includeUserdata bool) (string, error) {
+	return a.appService.ExportPortablePackage(accountID, name, includeCfg, includeUserdata)
+}
+
+// ImportPortablePackage prompts for a portable ZIP package, validates and unpacks it into remote_<ts>
+func (a *App) ImportPortablePackage() (*lan.DownloadedBackupResult, error) {
+	return a.appService.ImportPortablePackage()
+}
+
+// DeleteLANPackage deletes a ZIP package inside <backupPath>/lan_packages/*.zip
+func (a *App) DeleteLANPackage(zipPath string) error {
+	return a.appService.DeleteLANPackage(zipPath)
+}
+
 // GetLANPackages lists all ZIP backup packages in the backup repository
 func (a *App) GetLANPackages() ([]lan.PackageInfo, error) {
 	return a.appService.GetLANPackages()
@@ -1003,6 +1041,11 @@ func (a *App) GetDiscoveredDevices() ([]lan.DiscoveredDevice, error) {
 // AddManualDevice adds a target device by IP and port manually
 func (a *App) AddManualDevice(ip string, port int) error {
 	return a.appService.AddManualDevice(ip, port)
+}
+
+// RemoveManualDevice removes a manually added device by IP and port
+func (a *App) RemoveManualDevice(ip string, port int) error {
+	return a.appService.RemoveManualDevice(ip, port)
 }
 
 // ConnectRemoteDevice connects to a remote device and retrieves its shared backups

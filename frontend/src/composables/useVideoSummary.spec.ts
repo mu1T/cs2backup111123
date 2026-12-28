@@ -6,6 +6,7 @@ const h = vi.hoisted(() => ({
   getVideoSettings: vi.fn(),
   saveVideoSettings: vi.fn(),
   applyDefaultVideoPreset: vi.fn(),
+  isCS2Running: vi.fn(),
 }))
 
 vi.mock('../utils/wails', () => h)
@@ -24,12 +25,17 @@ function preset(over: Partial<VideoPreset> = {}): VideoPreset {
   } as VideoPreset
 }
 
-function setup() {
+function setup(withConfirm = false) {
   const showMessage = vi.fn()
   const logAction = vi.fn()
   const setBusy = vi.fn()
-  const api = useVideoSummary({ showMessage, logAction, setBusy })
-  return { api, showMessage, logAction, setBusy }
+  const confirm = vi.fn()
+  const api = useVideoSummary(
+    withConfirm
+      ? { showMessage, logAction, setBusy, confirm }
+      : { showMessage, logAction, setBusy },
+  )
+  return { api, showMessage, logAction, setBusy, confirm }
 }
 
 const SETTINGS = {
@@ -213,6 +219,54 @@ describe('useVideoSummary', () => {
       const { api } = setup()
       await api.applyDefaultPresetTo('', 'x')
       expect(h.applyDefaultVideoPreset).not.toHaveBeenCalled()
+    })
+
+    it('CS2 正在运行时 toggleReadOnly 弹确认，取消则中止，确认则保存', async () => {
+      h.isCS2Running.mockResolvedValue(true)
+      h.getVideoSettings.mockResolvedValue(SETTINGS)
+      h.saveVideoSettings.mockResolvedValue(undefined)
+      const { api, confirm } = setup(true)
+
+      confirm.mockImplementationOnce((opts) => opts.onCancel?.())
+      await api.toggleReadOnly('123')
+      expect(confirm).toHaveBeenCalledTimes(1)
+      expect(h.saveVideoSettings).not.toHaveBeenCalled()
+
+      confirm.mockImplementationOnce((opts) => opts.onConfirm?.())
+      await api.toggleReadOnly('123')
+      expect(confirm).toHaveBeenCalledTimes(2)
+      expect(h.saveVideoSettings).toHaveBeenCalledTimes(1)
+    })
+
+    it('CS2 正在运行时 applyDefaultPresetTo 弹确认，取消则中止，确认则套用', async () => {
+      h.isCS2Running.mockResolvedValue(true)
+      h.applyDefaultVideoPreset.mockResolvedValue(undefined)
+      h.getVideoPresets.mockResolvedValue([preset()])
+      h.getVideoSettings.mockResolvedValue(SETTINGS)
+      const { api, confirm } = setup(true)
+
+      confirm.mockImplementationOnce((opts) => opts.onCancel?.())
+      await api.applyDefaultPresetTo('123', 'ZywOo_CS2')
+      expect(confirm).toHaveBeenCalledTimes(1)
+      expect(h.applyDefaultVideoPreset).not.toHaveBeenCalled()
+
+      confirm.mockImplementationOnce((opts) => opts.onConfirm?.())
+      await api.applyDefaultPresetTo('123', 'ZywOo_CS2')
+      expect(confirm).toHaveBeenCalledTimes(2)
+      expect(h.applyDefaultVideoPreset).toHaveBeenCalledWith('123', true)
+    })
+
+    it('isCS2Running 抛错时 applyDefaultPresetTo 按 fail-open 直接执行', async () => {
+      h.isCS2Running.mockRejectedValue(new Error('probe err'))
+      h.applyDefaultVideoPreset.mockResolvedValue(undefined)
+      h.getVideoPresets.mockResolvedValue([preset()])
+      h.getVideoSettings.mockResolvedValue(SETTINGS)
+      const { api, confirm } = setup(true)
+
+      await api.applyDefaultPresetTo('123', 'ZywOo_CS2')
+
+      expect(confirm).not.toHaveBeenCalled()
+      expect(h.applyDefaultVideoPreset).toHaveBeenCalledWith('123', true)
     })
   })
 })

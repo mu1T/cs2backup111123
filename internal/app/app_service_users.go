@@ -31,8 +31,9 @@ func (s *AppService) GetUsers() ([]steam.UserCardInfo, error) {
 	return users, nil
 }
 
-// GetRemoteBackups returns display labels for downloaded remote backup archives.
-// 它们不是 Steam 账号，只作为「还原来源」出现。
+// GetRemoteBackups returns display labels for downloaded/imported remote backup archives
+// (including cfg-only remote backups without 730/).
+// 它们不是 Steam 账号，只作为「还原来源」与清理列表出现。
 func (s *AppService) GetRemoteBackups() []steam.UserCardInfo {
 	s.mu.RLock()
 	bkSvc := s.backupService
@@ -40,18 +41,36 @@ func (s *AppService) GetRemoteBackups() []steam.UserCardInfo {
 	if bkSvc == nil {
 		return []steam.UserCardInfo{}
 	}
-	backedUp, err := bkSvc.GetBackedUpAccounts()
+	remoteDirs, err := bkSvc.ListRemoteBackupDirs()
 	if err != nil {
 		return []steam.UserCardInfo{}
 	}
 	bp := bkSvc.GetBackupPath()
-	cards := make([]steam.UserCardInfo, 0)
-	for _, acc := range backedUp {
+	cards := make([]steam.UserCardInfo, 0, len(remoteDirs))
+	for _, acc := range remoteDirs {
 		if strings.HasPrefix(acc, "remote_") {
 			cards = append(cards, s.buildRemoteUserCard(bp, acc))
 		}
 	}
 	return cards
+}
+
+// DeleteRemoteBackup deletes a downloaded or imported remote_* backup directory and emits backup:updated.
+func (s *AppService) DeleteRemoteBackup(remoteID string) error {
+	s.mu.RLock()
+	bkSvc := s.backupService
+	s.mu.RUnlock()
+	if bkSvc == nil {
+		return fmt.Errorf("backup service not initialized")
+	}
+
+	if err := bkSvc.DeleteRemoteBackup(remoteID); err != nil {
+		s.LogError(fmt.Sprintf("删除远程备份 [%s] 失败: %v", remoteID, err))
+		return err
+	}
+	s.LogSuccess(fmt.Sprintf("已删除远程备份: %s", remoteID))
+	s.emitEvent("backup:updated", remoteID)
+	return nil
 }
 
 func (s *AppService) buildRemoteUserCard(backupPath, accountID string) steam.UserCardInfo {

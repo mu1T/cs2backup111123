@@ -107,15 +107,44 @@ func (s *Service) ReadConfigFile(accountID, relPath string) (string, error) {
 	return string(data), nil
 }
 
+// GetConfigFileReadOnly reports whether the target configuration file has the read-only attribute set.
+func (s *Service) GetConfigFileReadOnly(accountID, relPath string) (bool, error) {
+	targetPath, err := s.resolveConfigFilePath(accountID, relPath)
+	if err != nil {
+		return false, err
+	}
+
+	fi, err := os.Stat(targetPath)
+	if err != nil {
+		return false, fmt.Errorf("failed to stat config file %s: %w", relPath, err)
+	}
+	if fi.IsDir() {
+		return false, fmt.Errorf("target path is a directory: %s", relPath)
+	}
+
+	return atomicfile.IsReadOnly(targetPath)
+}
+
 // SaveConfigFileText safely writes content with 0644 permissions to either
 // userdata/<accountID>/730/local/cfg/<relPath> or game/csgo/cfg/<relPath> (when accountID == "game_cfg").
 func (s *Service) SaveConfigFileText(accountID, relPath, content string) error {
-	_, err := s.SaveConfigFileTextWithReport(accountID, relPath, content)
+	return s.SaveConfigFileTextWithOptions(accountID, relPath, content, false)
+}
+
+// SaveConfigFileTextWithOptions safely writes content and optionally restores the read-only attribute afterward.
+func (s *Service) SaveConfigFileTextWithOptions(accountID, relPath, content string, restoreReadOnly bool) error {
+	_, err := s.SaveConfigFileTextWithReportAndOptions(accountID, relPath, content, restoreReadOnly)
 	return err
 }
 
 // SaveConfigFileTextWithReport saves config text and returns exact command/key-value/line changes.
 func (s *Service) SaveConfigFileTextWithReport(accountID, relPath, content string) ([]logger.LogChange, error) {
+	return s.SaveConfigFileTextWithReportAndOptions(accountID, relPath, content, false)
+}
+
+// SaveConfigFileTextWithReportAndOptions saves config text, optionally restores read-only locking,
+// and returns exact command/key-value/line changes.
+func (s *Service) SaveConfigFileTextWithReportAndOptions(accountID, relPath, content string, restoreReadOnly bool) ([]logger.LogChange, error) {
 	targetPath, err := s.resolveConfigFilePath(accountID, relPath)
 	if err != nil {
 		return nil, err
@@ -133,6 +162,12 @@ func (s *Service) SaveConfigFileTextWithReport(accountID, relPath, content strin
 	// 所以优先原子写；目标被占用时它会自动退回原地覆盖。
 	if _, err := atomicfile.Write(targetPath, []byte(content), atomicfile.Options{}); err != nil {
 		return nil, fmt.Errorf("failed to write config file %s: %w", relPath, err)
+	}
+
+	if restoreReadOnly {
+		if err := atomicfile.SetReadOnly(targetPath, true); err != nil {
+			return nil, fmt.Errorf("failed to restore read-only attribute for %s: %w", relPath, err)
+		}
 	}
 
 	return diffConfigFileSave(relPath, oldBytes, []byte(content)), nil

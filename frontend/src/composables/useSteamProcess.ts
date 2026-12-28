@@ -1,14 +1,14 @@
 import { ref } from 'vue'
-import { isSteamRunning, isCS2Running, startSteam, shutdownSteam, switchSteamAccount } from '../utils/wails'
+import { isSteamRunning, startSteam, shutdownSteam, switchSteamAccount } from '../utils/wails'
 import type { UserCardInfo } from '../types'
 import { shouldMirrorBackendLog } from '../utils/logMirror'
+import {
+  CS2_RUNNING_STEAM_SHUTDOWN_BLOCK_MSG,
+  ensureCS2NotRunningForSteamShutdown,
+  isCS2RunningError,
+} from '../utils/cs2Guard'
 
 const CS2_RUNNING_SWITCH_BLOCK_MSG = '检测到 CS2 正在运行，请先退出游戏后再切换账号'
-
-function isCS2RunningError(err: unknown): boolean {
-  const msg = String((err as Error)?.message || err || '')
-  return /cs2 is (currently )?running/i.test(msg) || msg.includes('检测到 CS2 正在运行')
-}
 
 export interface UseSteamProcessOptions {
   showMessage: (msg: string, isError?: boolean) => void
@@ -48,6 +48,12 @@ export function useSteamProcess(opts: UseSteamProcessOptions) {
   }
 
   async function shutdown() {
+    const allowed = await ensureCS2NotRunningForSteamShutdown({
+      showMessage: opts.showMessage,
+      logAction: opts.logAction,
+    })
+    if (!allowed) return
+
     steamActionLoading.value = true
     mirrorLog('正在退出 Steam 客户端...')
     try {
@@ -56,9 +62,14 @@ export function useSteamProcess(opts: UseSteamProcessOptions) {
       opts.showMessage('Steam 客户端已安全退出')
       mirrorLog('Steam 客户端已成功退出')
     } catch (err) {
-      const msg = (err as Error)?.message || err
-      opts.showMessage(`退出 Steam 失败: ${msg}`, true)
-      mirrorLog(`退出 Steam 失败: ${msg}`)
+      if (isCS2RunningError(err)) {
+        opts.showMessage(CS2_RUNNING_STEAM_SHUTDOWN_BLOCK_MSG, true)
+        mirrorLog(CS2_RUNNING_STEAM_SHUTDOWN_BLOCK_MSG)
+      } else {
+        const msg = (err as Error)?.message || err
+        opts.showMessage(`退出 Steam 失败: ${msg}`, true)
+        mirrorLog(`退出 Steam 失败: ${msg}`)
+      }
     } finally {
       steamActionLoading.value = false
     }
@@ -89,18 +100,12 @@ export function useSteamProcess(opts: UseSteamProcessOptions) {
 
   /** 点账号卡上的「切换账号」：先检查 CS2 是否在运行，未运行才开确认框。 */
   async function requestSwitch(u: UserCardInfo) {
-    try {
-      if (await isCS2Running()) {
-        opts.showMessage(CS2_RUNNING_SWITCH_BLOCK_MSG, true)
-        mirrorLog(CS2_RUNNING_SWITCH_BLOCK_MSG)
-        return
-      }
-    } catch (err) {
-      const msg = (err as Error)?.message || String(err)
-      opts.showMessage(`检测 CS2 运行状态失败: ${msg}`, true)
-      mirrorLog(`检测 CS2 运行状态失败: ${msg}`)
-      return
-    }
+    const allowed = await ensureCS2NotRunningForSteamShutdown({
+      showMessage: opts.showMessage,
+      logAction: opts.logAction,
+      blockMessage: CS2_RUNNING_SWITCH_BLOCK_MSG,
+    })
+    if (!allowed) return
     switchTargetUser.value = u
     switchModalVisible.value = true
   }

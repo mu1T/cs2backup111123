@@ -89,6 +89,39 @@ describe('useSteamProcess', () => {
       expect(api.steamActionLoading.value).toBe(false)
     })
 
+    it('shutdown 检测到 CS2 正在运行时硬阻断，不调用 shutdownSteam', async () => {
+      h.isCS2Running.mockResolvedValue(true)
+      const { api, showMessage } = setup()
+
+      await api.shutdown()
+
+      expect(h.shutdownSteam).not.toHaveBeenCalled()
+      expect(showMessage).toHaveBeenCalledWith(expect.stringContaining('CS2 正在运行'), true)
+      expect(api.steamActionLoading.value).toBe(false)
+    })
+
+    it('shutdown 检测 CS2 运行状态失败时按 fail-closed 阻断', async () => {
+      h.isCS2Running.mockRejectedValue(new Error('wmi error'))
+      const { api, showMessage } = setup()
+
+      await api.shutdown()
+
+      expect(h.shutdownSteam).not.toHaveBeenCalled()
+      expect(showMessage).toHaveBeenCalledWith('检测 CS2 运行状态失败: wmi error', true)
+      expect(api.steamActionLoading.value).toBe(false)
+    })
+
+    it('shutdown 后端返回 CS2 运行中错误时展示友好中文阻断提示', async () => {
+      h.isCS2Running.mockResolvedValue(false)
+      h.shutdownSteam.mockRejectedValue(new Error('cs2 is currently running'))
+      const { api, showMessage } = setup()
+
+      await api.shutdown()
+
+      expect(showMessage).toHaveBeenCalledWith(expect.stringContaining('CS2 正在运行'), true)
+      expect(api.steamActionLoading.value).toBe(false)
+    })
+
     it('start(true) 连 CS2 一起拉起，文案说「拉起 CS2」', async () => {
       h.startSteam.mockResolvedValue(undefined)
       const { api, showMessage } = setup()

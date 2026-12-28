@@ -3,6 +3,9 @@ package lan
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -17,18 +20,46 @@ import (
 
 var pkgModTime = time.Date(2026, 11, 6, 18, 0, 0, 0, time.UTC)
 
-// buildZip 造一个内容确定的 ZIP，用于验证「续传拼出来的包还是好包」。
+// buildZip 造一个内容确定的 ZIP，带合法 metadata.json SHA-256 校验，用于验证「续传拼出来的包还是好包」。
 func buildZip(t *testing.T) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
+
+	payload := bytes.Repeat([]byte("x"), 4096)
 	f, err := zw.Create("userdata/readme.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.Write(bytes.Repeat([]byte("x"), 4096)); err != nil {
+	if _, err := f.Write(payload); err != nil {
 		t.Fatal(err)
 	}
+
+	sum := sha256.Sum256(payload)
+	meta := PackageMetadata{
+		Name:    "ResumeTestPkg",
+		Created: pkgModTime.Format(time.RFC3339),
+		Files: []PackageFileInfo{
+			{
+				Path:   "userdata/readme.txt",
+				Size:   int64(len(payload)),
+				SHA256: hex.EncodeToString(sum[:]),
+			},
+		},
+		Type: "lan_package",
+	}
+	metaBytes, err := json.MarshalIndent(meta, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mf, err := zw.Create("metadata.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mf.Write(metaBytes); err != nil {
+		t.Fatal(err)
+	}
+
 	if err := zw.Close(); err != nil {
 		t.Fatal(err)
 	}

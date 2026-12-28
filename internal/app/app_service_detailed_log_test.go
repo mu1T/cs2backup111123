@@ -180,7 +180,7 @@ func TestAppService_DetailedLogs_VideoLaunchEditorAndSelectiveRestore(t *testing
 	}
 
 	// 4. Built-in editor saves cs2_user_convars_0_slot0.vcfg -> logs sensitivity change
-	err = svc.SaveConfigFileText(accountID, "cs2_user_convars_0_slot0.vcfg", "\"config\"\n{\n\t\"convars\"\n\t{\n\t\t\"sensitivity\"\t\t\"1.85\"\n\t}\n}\n")
+	err = svc.SaveConfigFileText(accountID, "cs2_user_convars_0_slot0.vcfg", "\"config\"\n{\n\t\"convars\"\n\t{\n\t\t\"sensitivity\"\t\t\"1.85\"\n\t}\n}\n", false)
 	if err != nil {
 		t.Fatalf("SaveConfigFileText failed: %v", err)
 	}

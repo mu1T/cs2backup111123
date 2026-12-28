@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import type { UserCardInfo } from '../types'
 import SvgIcon from './SvgIcon.vue'
 import { useEscapeHandler } from '../utils/modalStack'
 /**
@@ -12,12 +13,17 @@ import { useEscapeHandler } from '../utils/modalStack'
 const props = withDefaults(
   defineProps<{
     visible: boolean
-    /** 历史版本 ID，最新的在前。 */
+    /** 历史版本 ID，最新的在前（可含局域网/便携包导入的 remote_* 版本）。 */
     versions: string[]
+    /** 远程备份元数据，用于把 remote_* ID 渲染为可读来源/设备/时间。 */
+    remoteBackups?: UserCardInfo[]
     /** 正在执行还原。 */
     loading?: boolean
   }>(),
-  { loading: false },
+  {
+    remoteBackups: () => [],
+    loading: false,
+  },
 )
 
 const emit = defineEmits<{
@@ -26,18 +32,78 @@ const emit = defineEmits<{
   (e: 'confirm', version: string): void
 }>()
 
-/** 空串代表「最新一次备份」这个特殊选项。 */
-const chosen = ref('')
+const isRemoteVersion = (version: string): boolean => version.startsWith('remote_')
+
+const parseRemoteTimestamp = (version: string): string => {
+  const m = /^remote_(\d{8})_(\d{6})(?:_(\d+))?$/.exec(version)
+  if (!m) return ''
+  const d = m[1]
+  const t = m[2]
+  const formatted = `${d.slice(0, 4)}/${d.slice(4, 6)}/${d.slice(6, 8)} ${t.slice(0, 2)}:${t.slice(2, 4)}`
+  return m[3] ? `${formatted} #${m[3]}` : formatted
+}
+
+const findRemoteBackup = (version: string): UserCardInfo | undefined =>
+  props.remoteBackups.find((x) => x.account_id === version)
+
+const formatVersionLabel = (version: string): string => {
+  if (!isRemoteVersion(version)) return version
+  const remote = findRemoteBackup(version)
+  if (remote?.username) return remote.username
+  const ts = parseRemoteTimestamp(version)
+  return ts ? `远程备份 ${ts}` : '远程备份'
+}
+
+const formatVersionNote = (version: string): string => {
+  if (!isRemoteVersion(version)) return ''
+  const remote = findRemoteBackup(version)
+  if (remote?.notes) return remote.notes
+  if (remote?.username) {
+    return parseRemoteTimestamp(version)
+  }
+  return ''
+}
+
+const hasLocalVersions = computed(() => props.versions.some((v) => !isRemoteVersion(v)))
+
+const defaultChosen = (): string => {
+  if (hasLocalVersions.value) return ''
+  return props.versions[0] ?? ''
+}
+
+/** 空串代表「最新一次备份」（仅在存在本地版本时有效）。 */
+const chosen = ref(defaultChosen())
 
 watch(
   () => props.visible,
   (val) => {
-    if (val) chosen.value = ''
+    if (val) chosen.value = defaultChosen()
+  },
+  { immediate: true },
+)
+
+watch(
+  () => props.versions,
+  () => {
+    if (!props.visible) return
+    if (chosen.value === '' && !hasLocalVersions.value) {
+      chosen.value = defaultChosen()
+    } else if (chosen.value !== '' && !props.versions.includes(chosen.value)) {
+      chosen.value = defaultChosen()
+    }
   },
 )
 
+const canSubmit = computed(() => {
+  if (props.loading || props.versions.length === 0) return false
+  if (!hasLocalVersions.value) {
+    return Boolean(chosen.value)
+  }
+  return true
+})
+
 const submit = () => {
-  if (props.loading || props.versions.length === 0) return
+  if (!canSubmit.value) return
   emit('confirm', chosen.value)
 }
 
@@ -61,15 +127,30 @@ useEscapeHandler(
         <div class="picker-body">
           <p class="picker-hint">选择要还原到哪一版。还原前系统会自动把当前配置留一份，随时可以撤销。</p>
 
-          <label class="picker-option">
+          <label v-if="hasLocalVersions" class="picker-option">
             <input v-model="chosen" type="radio" value="" />
             <span class="option-label">最新一次备份</span>
             <span class="option-note">（推荐）</span>
           </label>
 
-          <label v-for="v in versions" :key="v" class="picker-option">
+          <label
+            v-for="v in versions"
+            :key="v"
+            class="picker-option"
+            :class="{ 'picker-option-remote': isRemoteVersion(v) }"
+          >
             <input v-model="chosen" type="radio" :value="v" />
-            <span class="option-label mono-font">{{ v }}</span>
+            <span class="option-content">
+              <span class="option-main-row">
+                <span class="option-label" :class="{ 'mono-font': !isRemoteVersion(v) }">
+                  {{ formatVersionLabel(v) }}
+                </span>
+                <span v-if="isRemoteVersion(v)" class="option-badge">远程</span>
+              </span>
+              <span v-if="formatVersionNote(v)" class="option-sub-note">
+                {{ formatVersionNote(v) }}
+              </span>
+            </span>
           </label>
 
           <p v-if="versions.length === 0" class="picker-empty">
@@ -79,7 +160,7 @@ useEscapeHandler(
 
         <footer class="picker-footer">
           <button class="picker-btn" :disabled="loading" @click="emit('close')">取消</button>
-          <button class="picker-btn picker-btn-primary" :disabled="loading || versions.length === 0" @click="submit">
+          <button class="picker-btn picker-btn-primary" :disabled="!canSubmit" @click="submit">
             {{ loading ? '还原中…' : '确认还原' }}
           </button>
         </footer>
@@ -173,13 +254,56 @@ useEscapeHandler(
   cursor: pointer;
 }
 
+.picker-option-remote {
+  align-items: flex-start;
+}
+
+.picker-option-remote input {
+  margin-top: 3px;
+}
+
+.option-content {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.option-main-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .option-label {
   color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.option-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 4px;
+  color: var(--accent-light, #60cdff);
+  background: rgba(0, 120, 212, 0.16);
+  border: 1px solid rgba(96, 205, 255, 0.28);
+  flex-shrink: 0;
 }
 
 .option-note {
   font-size: 11px;
   color: var(--color-text-muted);
+}
+
+.option-sub-note {
+  font-size: 11px;
+  color: var(--color-text-muted);
+  line-height: 1.4;
+  word-break: break-word;
 }
 
 .picker-empty {

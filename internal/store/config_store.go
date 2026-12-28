@@ -170,3 +170,55 @@ func (s *ConfigStore) SetBackupRetention(n int) error {
 		return nil
 	})
 }
+
+// ManualDeviceConfig represents a persisted manually-added LAN sharing peer.
+type ManualDeviceConfig struct {
+	IP   string `json:"ip"`
+	Port int    `json:"port"`
+	Name string `json:"name,omitempty"`
+}
+
+// LANSettings holds persistent LAN sharing configuration stored under "lan_settings" in config.json.
+type LANSettings struct {
+	Port          int                  `json:"port,omitempty"`
+	ShareName     string               `json:"share_name,omitempty"`
+	BindAddress   string               `json:"bind_address,omitempty"`
+	RateLimit     int                  `json:"rate_limit,omitempty"`
+	PINEnabled    *bool                `json:"pin_enabled,omitempty"`
+	ManualDevices []ManualDeviceConfig `json:"manual_devices,omitempty"`
+}
+
+func decodeLANSettings(val interface{}) LANSettings {
+	var settings LANSettings
+	if val == nil {
+		return settings
+	}
+	data, err := json.Marshal(val)
+	if err != nil {
+		return settings
+	}
+	_ = json.Unmarshal(data, &settings)
+	return settings
+}
+
+// GetLANSettings returns the persisted LAN settings stored under "lan_settings".
+func (s *ConfigStore) GetLANSettings() LANSettings {
+	raw, err := s.ReadRaw()
+	if err != nil {
+		return LANSettings{}
+	}
+	return decodeLANSettings(raw["lan_settings"])
+}
+
+// UpdateLANSettings atomically updates the nested "lan_settings" object in config.json
+// while preserving all other top-level keys per ADR-0006.
+func (s *ConfigStore) UpdateLANSettings(mutate func(*LANSettings)) error {
+	return s.Update(func(raw map[string]interface{}) error {
+		settings := decodeLANSettings(raw["lan_settings"])
+		if mutate != nil {
+			mutate(&settings)
+		}
+		raw["lan_settings"] = settings
+		return nil
+	})
+}

@@ -44,6 +44,9 @@ type FilePickerFunc func(title string, filterDisplay, filterPattern string) ([]s
 // SingleFilePickerFunc defines the signature for prompting the user to select a single file.
 type SingleFilePickerFunc func(title, filterDisplay, filterPattern string) (string, error)
 
+// SaveFilePickerFunc defines the signature for prompting the user to choose a save file path.
+type SaveFilePickerFunc func(title, defaultFilename, filterDisplay, filterPattern string) (string, error)
+
 // PathOpenerFunc defines the signature for opening paths in the OS file manager.
 type PathOpenerFunc func(targetPath string) error
 
@@ -69,7 +72,9 @@ type AppService struct {
 	info             AppInfo
 	steamService     *steam.Service
 	backupService    *backup.Service
+	cfgStore         *store.ConfigStore
 	singlePicker     SingleFilePickerFunc
+	savePicker       SaveFilePickerFunc
 	videoManager     *video.PresetManager
 	crosshairPresets *crosshair.PresetStore
 	viewmodelPresets *viewmodel.PresetStore
@@ -129,7 +134,36 @@ func NewAppServiceWithConfigDir(configDir string) *AppService {
 	recordInitErr("持枪视角预设存储", err)
 
 	lanSrv := lan.NewServer()
+	var lanCfg store.LANSettings
+	if cfgStore != nil {
+		lanCfg = cfgStore.GetLANSettings()
+		if lanCfg.Port > 0 {
+			lanSrv.SetPort(lanCfg.Port)
+		}
+		if strings.TrimSpace(lanCfg.ShareName) != "" {
+			lanSrv.SetShareName(lanCfg.ShareName)
+		}
+		if strings.TrimSpace(lanCfg.BindAddress) != "" {
+			lanSrv.SetBindAddress(lanCfg.BindAddress)
+		}
+		if lanCfg.RateLimit > 0 {
+			lanSrv.SetRateLimit(lanCfg.RateLimit)
+		}
+		if lanCfg.PINEnabled != nil {
+			lanSrv.SetPINEnabled(*lanCfg.PINEnabled)
+		}
+	}
+
 	discSvc := lan.NewDiscoveryService(lanSrv.GetPort(), lanSrv.GetShareName(), version.Version)
+	if strings.TrimSpace(lanCfg.BindAddress) != "" {
+		discSvc.SetBindAddress(lanCfg.BindAddress)
+	}
+	for _, md := range lanCfg.ManualDevices {
+		if strings.TrimSpace(md.IP) != "" && md.Port > 0 {
+			discSvc.AddManualDevice(md.IP, md.Port, md.Name)
+		}
+	}
+
 	lanCli := lan.NewClient()
 	settingsStore := settings.NewStoreWithConfigStore(cfgStore)
 
@@ -138,6 +172,7 @@ func NewAppServiceWithConfigDir(configDir string) *AppService {
 		logBuffer:        logBuf,
 		steamService:     steamSvc,
 		backupService:    backupSvc,
+		cfgStore:         cfgStore,
 		videoManager:     videoMgr,
 		crosshairPresets: crosshairPresets,
 		viewmodelPresets: viewmodelPresets,
@@ -196,6 +231,13 @@ func (s *AppService) SetSingleFilePicker(picker SingleFilePickerFunc) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.singlePicker = picker
+}
+
+// SetSaveFilePicker configures the function used to prompt user for a save file path.
+func (s *AppService) SetSaveFilePicker(picker SaveFilePickerFunc) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.savePicker = picker
 }
 
 // SetPathOpener configures the function used to open paths in external explorer.

@@ -1,9 +1,8 @@
 package lan
 
 import (
-	"context"
-	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,8 +10,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"path/filepath"
-	"strings"
 	"time"
 )
 
@@ -343,127 +340,6 @@ func (c *Client) DownloadRemoteBackup(ip string, port int, pin, backupID, backup
 		_ = os.Remove(metaPath)
 	}()
 
-	// 2. Open ZIP and validate against Zip-Slip
-	zr, err := zip.OpenReader(tmpPath)
-	if err != nil {
-		return nil, fmt.Errorf("invalid zip archive downloaded: %w", err)
-	}
-	defer zr.Close()
-
-	for _, f := range zr.File {
-		if isZipSlip(f.Name) {
-			return nil, fmt.Errorf("zip-slip path traversal attempt detected in entry: %s", f.Name)
-		}
-	}
-
-	// 3. Prepare target destination
-	now := time.Now()
-	timestamp := now.Format("20060102_150405")
-	accountID := fmt.Sprintf("remote_%s", timestamp)
-
-	if backupPath == "" {
-		backupPath = "backup"
-	}
-	destDir := filepath.Join(backupPath, "userdata_backup", accountID)
-	if err := os.MkdirAll(destDir, 0755); err != nil {
-		return nil, fmt.Errorf("failed to create unpacked directory %s: %w", destDir, err)
-	}
-
-	// 4. Unpack files
-	totalFiles := 0
-	var totalBytes int64
-	var foundMeta *PackageMetadata
-
-	for _, f := range zr.File {
-		if f.FileInfo().IsDir() {
-			continue
-		}
-
-		norm := filepath.ToSlash(f.Name)
-		var targetRelPath string
-
-		if idx := strings.Index(norm, "730/"); idx >= 0 {
-			targetRelPath = norm[idx:]
-		} else if idx := strings.Index(norm, "cfg/"); idx >= 0 {
-			targetRelPath = norm[idx:]
-		} else if strings.HasSuffix(norm, "metadata.json") {
-			targetRelPath = "metadata.json"
-		} else if strings.HasSuffix(norm, "restore.bat") {
-			targetRelPath = "restore.bat"
-		} else {
-			targetRelPath = norm
-		}
-
-		targetFullPath := filepath.Join(destDir, filepath.FromSlash(targetRelPath))
-		if err := os.MkdirAll(filepath.Dir(targetFullPath), 0755); err != nil {
-			return nil, fmt.Errorf("failed creating subfolder: %w", err)
-		}
-
-		if err := extractZipEntry(f, targetFullPath); err != nil {
-			return nil, fmt.Errorf("failed extracting entry %s: %w", f.Name, err)
-		}
-
-		totalFiles++
-		totalBytes += f.FileInfo().Size()
-
-		// Read metadata if found
-		if targetRelPath == "metadata.json" {
-			if data, err := os.ReadFile(targetFullPath); err == nil {
-				var meta PackageMetadata
-				if err := json.Unmarshal(data, &meta); err == nil {
-					foundMeta = &meta
-				}
-			}
-		}
-	}
-
-	// 5. Determine source name
-	sourceName := fmt.Sprintf("%s:%d", ip, port)
-	if foundMeta != nil && foundMeta.Name != "" {
-		sourceName = foundMeta.Name
-	}
-
-	// 6. Write remote_info.json
-	downloadTimeStr := now.Format("2006-01-02 15:04:05")
-	info := RemoteInfoMetadata{
-		AccountID:    accountID,
-		Username:     "来自其它设备的备份",
-		SourceName:   sourceName,
-		DownloadTime: downloadTimeStr,
-		Type:         "remote",
-	}
-
-	infoBytes, err := json.MarshalIndent(info, "", "  ")
-	if err == nil {
-		_ = os.WriteFile(filepath.Join(destDir, "remote_info.json"), infoBytes, 0644)
-	}
-
-	return &DownloadedBackupResult{
-		AccountID:    accountID,
-		DestDir:      destDir,
-		TotalFiles:   totalFiles,
-		TotalBytes:   totalBytes,
-		SourceName:   sourceName,
-		DownloadTime: downloadTimeStr,
-	}, nil
-}
-
-func extractZipEntry(zf *zip.File, destPath string) error {
-	rc, err := zf.Open()
-	if err != nil {
-		return err
-	}
-	defer rc.Close()
-
-	out, err := os.Create(destPath)
-	if err != nil {
-		return err
-	}
-	defer out.Close()
-
-	bufPtr := copyBufPool.Get().(*[]byte)
-	defer copyBufPool.Put(bufPtr)
-
-	_, err = io.CopyBuffer(out, rc, *bufPtr)
-	return err
+	// 2. Validate (Zip-Slip, metadata.json, SHA-256) and unpack into userdata_backup/remote_<ts>
+	return UnpackValidatedPackage(tmpPath, backupPath, fmt.Sprintf("%s:%d", ip, port))
 }

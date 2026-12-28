@@ -5,8 +5,10 @@ const h = vi.hoisted(() => ({
   getGameCFGFiles: vi.fn(),
   backupGameCFG: vi.fn(),
   restoreGameCFG: vi.fn(),
+  restoreGameCFGVersion: vi.fn(),
   rollbackGameCFG: vi.fn(),
   selectCFGFiles: vi.fn(),
+  isCS2Running: vi.fn(),
 }))
 
 vi.mock('../utils/wails', () => h)
@@ -337,6 +339,40 @@ describe('useGameCfg 写入侧', () => {
       await confirm.mock.calls[0][0].onConfirm()
 
       expect(showMessage).toHaveBeenCalledWith('撤销还原通用 CFG 失败: nothing to rollback', true)
+    })
+
+    it('CS2 正在运行时 restore 二次警告取消则中止，确认则执行', async () => {
+      h.isCS2Running.mockResolvedValue(true)
+      h.restoreGameCFG.mockResolvedValue(4)
+      const { api, confirm } = setup()
+
+      api.restore()
+      confirm.mockImplementationOnce((opts) => opts.onCancel?.())
+      await confirm.mock.calls[0][0].onConfirm()
+      expect(confirm).toHaveBeenCalledTimes(2)
+      expect(h.restoreGameCFG).not.toHaveBeenCalled()
+
+      api.restore()
+      confirm.mockImplementationOnce((opts) => opts.onConfirm?.())
+      await confirm.mock.calls[2][0].onConfirm()
+      expect(h.restoreGameCFG).toHaveBeenCalledTimes(1)
+    })
+
+    it('CS2 正在运行时 rollback 二次警告取消则中止，确认则执行', async () => {
+      h.isCS2Running.mockResolvedValue(true)
+      h.rollbackGameCFG.mockResolvedValue(3)
+      const { api, confirm } = setup()
+
+      api.rollback()
+      confirm.mockImplementationOnce((opts) => opts.onCancel?.())
+      await confirm.mock.calls[0][0].onConfirm()
+      expect(confirm).toHaveBeenCalledTimes(2)
+      expect(h.rollbackGameCFG).not.toHaveBeenCalled()
+
+      api.rollback()
+      confirm.mockImplementationOnce((opts) => opts.onConfirm?.())
+      await confirm.mock.calls[2][0].onConfirm()
+      expect(h.rollbackGameCFG).toHaveBeenCalledTimes(1)
     })
   })
 })

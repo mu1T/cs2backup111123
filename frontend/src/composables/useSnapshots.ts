@@ -11,20 +11,14 @@ import {
 } from '../utils/wails'
 import type { SnapshotInfo, FileDiffItem } from '../types'
 import { shouldMirrorBackendLog } from '../utils/logMirror'
+import type { ConfirmOptions } from './useConfirm'
+import { confirmIfCS2Running } from '../utils/cs2Guard'
 
 export interface UseSnapshotsOptions {
   showMessage: (msg: string, isError?: boolean) => void
   logAction: (msg: string) => void
   setBusy: (busy: boolean) => void
-  confirm: (opts: {
-    title: string
-    message: string
-    detail?: string
-    icon?: 'info' | 'warning' | 'danger' | 'restore' | 'switch'
-    confirmText?: string
-    isDanger?: boolean
-    onConfirm: () => Promise<void> | void
-  }) => void
+  confirm: (opts: ConfirmOptions) => void
   /** 新建快照后账号「有备份」状态会变。 */
   reloadBackedUpAccounts: () => Promise<void>
   /** 还原后要重查撤销状态并重读该账号的画质 / 启动项摘要。 */
@@ -120,6 +114,12 @@ export function useSnapshots(opts: UseSnapshotsOptions) {
       icon: 'restore',
       confirmText: '确认还原',
       onConfirm: async () => {
+        const ok = await confirmIfCS2Running({
+          confirm: opts.confirm,
+          actionLabel: `还原快照 [${snap.id}]`,
+        })
+        if (!ok) return
+
         opts.setBusy(true)
         try {
           if (shouldMirrorBackendLog()) {

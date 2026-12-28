@@ -1,16 +1,18 @@
 package backup
 
 import (
-	"time"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
+	"cs2backup/internal/atomicfile"
 	"cs2backup/internal/logger"
 	"cs2backup/internal/steam"
 	"cs2backup/internal/store"
@@ -438,6 +440,12 @@ func (s *Service) RestoreUserSelectiveWithReport(targetAccountID, sourceAccountI
 
 	src := filepath.Join(bp, "userdata_backup", sourceAccountID, "730")
 	if fi, err := os.Stat(src); err != nil || !fi.IsDir() {
+		if isValidRemoteBackupID(sourceAccountID) {
+			cfgSrc := filepath.Join(bp, "userdata_backup", sourceAccountID, "cfg")
+			if cfgFi, cfgErr := os.Stat(cfgSrc); cfgErr == nil && cfgFi.IsDir() {
+				return nil, fmt.Errorf("远程备份 [%s] 仅包含游戏通用 CFG 配置，不含个人 Userdata (730) 数据；请前往「游戏通用 CFG」的还原版本中选择此远程备份进行还原", sourceAccountID)
+			}
+		}
 		return nil, fmt.Errorf("恢复源不存在: %s", src)
 	}
 
@@ -600,10 +608,9 @@ func (s *Service) BackupGameCFGWithReport(mode string, selectedFiles []string) (
 		return 0, nil, fmt.Errorf("备份完成，但没有文件被复制 (模式: %s)", mode)
 	}
 
-	// 镜像刷到最新版本。先写版本再刷镜像：镜像中途失败也不影响历史。
+	// 镜像刷到最新版本。先写版本再原子刷镜像：镜像中途失败时保留旧镜像且不影响历史。
 	mirrorDir := filepath.Join(bp, "cs2_cfg")
-	_ = os.RemoveAll(mirrorDir)
-	if err := CopyDir(targetDir, mirrorDir); err != nil {
+	if err := syncLegacyMirrorAtomic(targetDir, mirrorDir); err != nil {
 		return fileCount, changes, fmt.Errorf("备份成功但刷新镜像失败: %w", err)
 	}
 
@@ -641,9 +648,30 @@ func (s *Service) RestoreGameCFGWithReport() (int, []logger.LogChange, error) {
 	return s.restoreGameCFFromWithReport(cfgDir, bp, filepath.Join(bp, "cs2_cfg"))
 }
 
-// ListGameCFGVersions 返回通用 CFG 的历史版本 ID，最新的在前。
+// isValidSinglePathSegment ensures name is a safe single directory/file segment without path traversal.
+func isValidSinglePathSegment(name string) bool {
+	if name == "" || name == "." || name == ".." {
+		return false
+	}
+	if strings.ContainsRune(name, 0) {
+		return false
+	}
+	if strings.ContainsAny(name, `/\:`) {
+		return false
+	}
+	if strings.Contains(name, "..") {
+		return false
+	}
+	return filepath.Base(name) == name && filepath.Clean(name) == name
+}
+
+func isValidRemoteBackupID(id string) bool {
+	return strings.HasPrefix(id, "remote_") && len(id) > len("remote_") && isValidSinglePathSegment(id)
+}
+
+// ListGameCFGVersions 返回通用 CFG 的历史版本 ID（本地版本最新的在前，其后附带包含 cfg/ 的远程备份）。
 //
-// 目录名是 `YYYYMMDD_HHMMSS`，字典序即时间序，不用解析时间。
+// 目录名是 `YYYYMMDD_HHMMSS` 或 `remote_YYYYMMDD_HHMMSS`，字典序即时间序，不用解析时间。
 func (s *Service) ListGameCFGVersions() ([]string, error) {
 	s.mu.RLock()
 	bp := s.backupPath
@@ -652,23 +680,50 @@ func (s *Service) ListGameCFGVersions() ([]string, error) {
 		return []string{}, nil
 	}
 
+	localNames := make([]string, 0)
 	root := filepath.Join(bp, "cs2_cfg_versions")
 	entries, err := os.ReadDir(root)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return []string{}, nil
+		if !os.IsNotExist(err) {
+			return nil, err
 		}
-		return nil, err
+	} else {
+		for _, e := range entries {
+			if e.IsDir() {
+				localNames = append(localNames, e.Name())
+			}
+		}
+		sort.Sort(sort.Reverse(sort.StringSlice(localNames)))
 	}
 
-	var names []string
-	for _, e := range entries {
-		if e.IsDir() {
-			names = append(names, e.Name())
+	remoteNames := make([]string, 0)
+	backupUserdata := filepath.Join(bp, "userdata_backup")
+	remoteEntries, err := os.ReadDir(backupUserdata)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return nil, err
 		}
+	} else {
+		for _, e := range remoteEntries {
+			if !e.IsDir() {
+				continue
+			}
+			name := e.Name()
+			if !isValidRemoteBackupID(name) {
+				continue
+			}
+			cfgSubdir := filepath.Join(backupUserdata, name, "cfg")
+			if fi, statErr := os.Stat(cfgSubdir); statErr == nil && fi.IsDir() {
+				remoteNames = append(remoteNames, name)
+			}
+		}
+		sort.Sort(sort.Reverse(sort.StringSlice(remoteNames)))
 	}
-	sort.Sort(sort.Reverse(sort.StringSlice(names)))
-	return names, nil
+
+	result := make([]string, 0, len(localNames)+len(remoteNames))
+	result = append(result, localNames...)
+	result = append(result, remoteNames...)
+	return result, nil
 }
 
 // RestoreGameCFGVersion 把通用 CFG 还原到指定历史版本。
@@ -680,11 +735,16 @@ func (s *Service) RestoreGameCFGVersion(versionID string) (int, error) {
 	return n, err
 }
 
-// RestoreGameCFGVersionWithReport restores a game CFG version and returns detailed file and command changes.
+// RestoreGameCFGVersionWithReport restores a game CFG version (local or remote_<ts>/cfg)
+// and returns detailed file and command changes.
 func (s *Service) RestoreGameCFGVersionWithReport(versionID string) (int, []logger.LogChange, error) {
 	if versionID == "" {
 		return 0, nil, errors.New("version ID cannot be empty")
 	}
+	if !isValidSinglePathSegment(versionID) {
+		return 0, nil, fmt.Errorf("非法的通用 CFG 版本 ID: %s", versionID)
+	}
+
 	cfgDir, err := s.GetCS2CFGPath()
 	if err != nil {
 		return 0, nil, err
@@ -697,9 +757,20 @@ func (s *Service) RestoreGameCFGVersionWithReport(versionID string) (int, []logg
 		return 0, nil, errors.New("backup path is not configured")
 	}
 
-	versionDir := filepath.Join(bp, "cs2_cfg_versions", versionID)
-	if fi, err := os.Stat(versionDir); err != nil || !fi.IsDir() {
-		return 0, nil, fmt.Errorf("通用 CFG 版本不存在: %s", versionID)
+	var versionDir string
+	if strings.HasPrefix(versionID, "remote_") {
+		if !isValidRemoteBackupID(versionID) {
+			return 0, nil, fmt.Errorf("非法的远程备份 ID: %s", versionID)
+		}
+		versionDir = filepath.Join(bp, "userdata_backup", versionID, "cfg")
+		if fi, err := os.Stat(versionDir); err != nil || !fi.IsDir() {
+			return 0, nil, fmt.Errorf("远程备份 [%s] 不包含通用 CFG 配置", versionID)
+		}
+	} else {
+		versionDir = filepath.Join(bp, "cs2_cfg_versions", versionID)
+		if fi, err := os.Stat(versionDir); err != nil || !fi.IsDir() {
+			return 0, nil, fmt.Errorf("通用 CFG 版本不存在: %s", versionID)
+		}
 	}
 
 	return s.restoreGameCFFromWithReport(cfgDir, bp, versionDir)
@@ -852,8 +923,8 @@ func (s *Service) RollbackGameCFG() (int, error) {
 	return fileCount, nil
 }
 
-// GetBackedUpAccounts returns all account IDs that have backups in backupPath/userdata_backup.
-// Numeric IDs are sorted numerically ascending, and remote_ accounts are sorted alphabetically at the end.
+// GetBackedUpAccounts returns all account IDs that have userdata (730/) backups in backupPath/userdata_backup.
+// Numeric IDs are sorted numerically ascending, and remote_ accounts (containing 730/) are sorted alphabetically at the end.
 func (s *Service) GetBackedUpAccounts() ([]string, error) {
 	s.mu.RLock()
 	bp := s.backupPath
@@ -883,8 +954,10 @@ func (s *Service) GetBackedUpAccounts() ([]string, error) {
 
 		if aid, err := strconv.ParseUint(name, 10, 32); err == nil {
 			numericAccounts = append(numericAccounts, uint32(aid))
-		} else if len(name) > 7 && name[:7] == "remote_" {
-			remoteAccounts = append(remoteAccounts, name)
+		} else if isValidRemoteBackupID(name) {
+			if fi, statErr := os.Stat(filepath.Join(backupUserdata, name, "730")); statErr == nil && fi.IsDir() {
+				remoteAccounts = append(remoteAccounts, name)
+			}
 		}
 	}
 
@@ -900,6 +973,102 @@ func (s *Service) GetBackedUpAccounts() ([]string, error) {
 	result = append(result, remoteAccounts...)
 
 	return result, nil
+}
+
+// ListRemoteBackupDirs returns all remote_* backup directory names under backupPath/userdata_backup
+// (including cfg-only remote backups without 730/), sorted newest first.
+func (s *Service) ListRemoteBackupDirs() ([]string, error) {
+	s.mu.RLock()
+	bp := s.backupPath
+	s.mu.RUnlock()
+
+	if bp == "" {
+		return []string{}, nil
+	}
+
+	backupUserdata := filepath.Join(bp, "userdata_backup")
+	entries, err := os.ReadDir(backupUserdata)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return []string{}, nil
+		}
+		return nil, err
+	}
+
+	remotes := make([]string, 0)
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if isValidRemoteBackupID(name) {
+			remotes = append(remotes, name)
+		}
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(remotes)))
+	return remotes, nil
+}
+
+// DeleteRemoteBackup deletes a downloaded/imported remote_* backup directory under backupPath/userdata_backup.
+// Strictly rejects non-remote_ names and any path traversal attempts.
+func (s *Service) DeleteRemoteBackup(remoteID string) error {
+	if !isValidRemoteBackupID(remoteID) {
+		return fmt.Errorf("非法的远程备份 ID: %s", remoteID)
+	}
+
+	s.mu.RLock()
+	bp := s.backupPath
+	s.mu.RUnlock()
+	if bp == "" {
+		return errors.New("backup path is not configured")
+	}
+
+	baseDir := filepath.Join(bp, "userdata_backup")
+	absBase, err := filepath.Abs(baseDir)
+	if err != nil {
+		return fmt.Errorf("failed to resolve backup userdata directory: %w", err)
+	}
+	targetDir := filepath.Join(absBase, remoteID)
+	absTarget, err := filepath.Abs(targetDir)
+	if err != nil {
+		return fmt.Errorf("failed to resolve remote backup path: %w", err)
+	}
+	rel, err := filepath.Rel(absBase, absTarget)
+	if err != nil || rel != remoteID || strings.HasPrefix(rel, "..") {
+		return fmt.Errorf("非法的远程备份路径: %s", remoteID)
+	}
+
+	unlock := s.lockAccount(remoteID)
+	defer unlock()
+
+	fi, err := os.Lstat(absTarget)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return fmt.Errorf("远程备份不存在: %s", remoteID)
+		}
+		return err
+	}
+	if fi.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("拒绝删除符号链接远程备份: %s", remoteID)
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("远程备份路径不是目录: %s", remoteID)
+	}
+
+	// Best-effort clear read-only attributes inside the archive so Windows RemoveAll succeeds
+	// even if the remote backup contains locked files such as cs2_video.txt.
+	_ = filepath.WalkDir(absTarget, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil || d.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		_ = atomicfile.SetReadOnly(p, false)
+		return nil
+	})
+
+	if err := os.RemoveAll(absTarget); err != nil {
+		return fmt.Errorf("删除远程备份 [%s] 失败: %w", remoteID, err)
+	}
+	return nil
 }
 
 // GetSnapshots retrieves all snapshots for the specified account ID.

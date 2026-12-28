@@ -465,7 +465,7 @@ func TestApp_SwitchSteamAccountAndConfigTextEditing(t *testing.T) {
 
 	// 2. Test SaveConfigFileText & ReadConfigFile for user config
 	userTxt := "bind \"x\" \"slot10\"\n"
-	if err := app.SaveConfigFileText("123456789", "molotov.cfg", userTxt); err != nil {
+	if err := app.SaveConfigFileText("123456789", "molotov.cfg", userTxt, false); err != nil {
 		t.Fatalf("SaveConfigFileText failed: %v", err)
 	}
 
@@ -479,7 +479,7 @@ func TestApp_SwitchSteamAccountAndConfigTextEditing(t *testing.T) {
 
 	// 3. Test SaveConfigFileText & ReadConfigFile for game_cfg
 	gameTxt := "echo \"Loaded via App Binding\"\n"
-	if err := app.SaveConfigFileText("game_cfg", "game_app.cfg", gameTxt); err != nil {
+	if err := app.SaveConfigFileText("game_cfg", "game_app.cfg", gameTxt, false); err != nil {
 		t.Fatalf("SaveConfigFileText game_cfg failed: %v", err)
 	}
 

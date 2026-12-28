@@ -227,6 +227,8 @@ export const getUsers = async (): Promise<UserCardInfo[]> => {
   return mockUsers
 }
 
+let mockDownloadedRemoteBackups: UserCardInfo[] = []
+
 /**
  * Labels for downloaded remote backup archives (not Steam accounts).
  */
@@ -234,12 +236,23 @@ export const getRemoteBackups = async (): Promise<UserCardInfo[]> => {
   const api = window.go?.main?.App
   if (api?.GetRemoteBackups) {
     try {
-      return await api.GetRemoteBackups()
+      return await App.GetRemoteBackups()
     } catch {
       return []
     }
   }
-  return []
+  return JSON.parse(JSON.stringify(mockDownloadedRemoteBackups))
+}
+
+/**
+ * Deletes a downloaded or imported remote_* backup directory.
+ */
+export const deleteRemoteBackup = async (remoteID: string): Promise<void> => {
+  if (window.go?.main?.App?.DeleteRemoteBackup) {
+    await App.DeleteRemoteBackup(remoteID)
+    return
+  }
+  mockDownloadedRemoteBackups = mockDownloadedRemoteBackups.filter((item) => item.account_id !== remoteID)
 }
 
 /**
@@ -1170,6 +1183,69 @@ export const getLANPackages = async (): Promise<LANPackageInfo[]> => {
   return JSON.parse(JSON.stringify(mockLANPackages))
 }
 
+/**
+ * Exports a validated offline portable ZIP package to a user-selected path.
+ * Returns "" if the user cancels the save dialog.
+ */
+export const exportPortablePackage = async (
+  accountID: string,
+  name: string,
+  includeCfg: boolean,
+  includeUserdata: boolean
+): Promise<string> => {
+  if (window.go?.main?.App?.ExportPortablePackage) {
+    return await App.ExportPortablePackage(accountID, name, includeCfg, includeUserdata)
+  }
+  if (!includeCfg && !includeUserdata) {
+    throw new Error('至少需要包含 Userdata 或全局游戏 CFG 中的一项')
+  }
+  const filename = `CS2Backup_${name || accountID || 'portable'}_${Date.now()}.zip`
+  return `C:\\Exports\\${filename}`
+}
+
+/**
+ * Prompts the user for a portable ZIP package, validates SHA-256, and unpacks it to userdata_backup/remote_<ts>.
+ * Returns null if the user cancels the file picker dialog.
+ */
+export const importPortablePackage = async (): Promise<DownloadedBackupResult | null> => {
+  if (window.go?.main?.App?.ImportPortablePackage) {
+    const res = await App.ImportPortablePackage()
+    return res ?? null
+  }
+  const timestamp = new Date().toISOString().replace(/[-:T.]/g, '').slice(0, 15)
+  const accountID = `remote_${timestamp}`
+  const downloadTime = new Date().toLocaleString()
+  mockDownloadedRemoteBackups.unshift({
+    account_id: accountID,
+    steam64: '',
+    username: '来自其它设备的备份 (本地导入)',
+    avatar_url: '',
+    notes: `来源设备: 本地导入 (下载时间: ${downloadTime})`,
+    is_recent: false,
+  })
+  return {
+    account_id: accountID,
+    dest_dir: `backup/userdata_backup/${accountID}`,
+    total_files: 6,
+    total_bytes: 128000,
+    source_name: '本地导入',
+    download_time: downloadTime,
+  }
+}
+
+/**
+ * Deletes a ZIP package strictly inside <backupPath>/lan_packages/*.zip.
+ */
+export const deleteLANPackage = async (zipPath: string): Promise<void> => {
+  if (window.go?.main?.App?.DeleteLANPackage) {
+    await App.DeleteLANPackage(zipPath)
+    return
+  }
+  mockLANPackages = mockLANPackages.filter((pkg) => pkg.path !== zipPath)
+  mockLANStatus.shared_zip_paths = mockLANStatus.shared_zip_paths.filter((p) => p !== zipPath)
+  mockLANStatus.shared_count = mockLANStatus.shared_local_ids.length + mockLANStatus.shared_zip_paths.length
+}
+
 
 /**
  * UDP Discovery & Remote Backup Sync API
@@ -1250,6 +1326,17 @@ export const addManualDevice = async (ip: string, port: number): Promise<void> =
     last_seen: new Date().toISOString(),
     is_manual: true,
   })
+}
+
+export const removeManualDevice = async (ip: string, port: number): Promise<void> => {
+  if (window.go?.main?.App?.RemoveManualDevice) {
+    await App.RemoveManualDevice(ip, port)
+    return
+  }
+  const idx = mockDiscoveredDevices.findIndex((d) => d.is_manual && d.ip === ip && d.port === port)
+  if (idx >= 0) {
+    mockDiscoveredDevices.splice(idx, 1)
+  }
 }
 
 export const connectRemoteDevice = async (ip: string, port: number, pin: string): Promise<RemoteBackupItem[]> => {
@@ -1380,14 +1467,31 @@ export const createConfigFile = async (accountId: string, name: string): Promise
   return finalName
 }
 
-export const saveConfigFileText = async (accountId: string, relPath: string, content: string): Promise<void> => {
+const mockConfigReadOnly: Record<string, boolean> = {}
+
+export const getConfigFileReadOnly = async (accountId: string, relPath: string): Promise<boolean> => {
+  const cleanRel = cleanMockRelPath(relPath)
+  if (window.go?.main?.App?.GetConfigFileReadOnly) {
+    return await App.GetConfigFileReadOnly(accountId, cleanRel)
+  }
+  const key = `${accountId}:${cleanRel}`
+  return !!mockConfigReadOnly[key]
+}
+
+export const saveConfigFileText = async (
+  accountId: string,
+  relPath: string,
+  content: string,
+  restoreReadOnly = false
+): Promise<void> => {
   const cleanRel = cleanMockRelPath(relPath)
   if (window.go?.main?.App?.SaveConfigFileText) {
-    await App.SaveConfigFileText(accountId, cleanRel, content)
+    await App.SaveConfigFileText(accountId, cleanRel, content, !!restoreReadOnly)
     return
   }
   const key = `${accountId}:${cleanRel}`
   mockConfigFiles[key] = content
+  mockConfigReadOnly[key] = !!restoreReadOnly
   localStorage.setItem(`cs2_mock_cfg_${key}`, content)
 }
 

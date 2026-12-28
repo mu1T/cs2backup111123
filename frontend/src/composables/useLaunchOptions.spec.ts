@@ -4,6 +4,7 @@ const h = vi.hoisted(() => ({
   getLaunchOptions: vi.fn(),
   setLaunchOptions: vi.fn(),
   isSteamRunning: vi.fn(),
+  isCS2Running: vi.fn(),
   shutdownSteam: vi.fn(),
 }))
 
@@ -302,6 +303,50 @@ describe('useLaunchOptions', () => {
 
       expect(api.editVisible.value).toBe(true)
       expect(showMessage).toHaveBeenCalledWith('保存启动项失败: write failed', true)
+    })
+
+    it('CS2 正在运行时，confirmSave(true) 必须硬阻断退出 Steam 且不写入启动项', async () => {
+      h.isCS2Running.mockResolvedValue(true)
+      const { api, showMessage, markSteamStopped } = setup()
+      api.editVisible.value = true
+      api.steamPromptVisible.value = true
+      api.editInput.value = '-novid'
+
+      await api.confirmSave('123', true)
+
+      expect(h.shutdownSteam).not.toHaveBeenCalled()
+      expect(markSteamStopped).not.toHaveBeenCalled()
+      expect(h.setLaunchOptions).not.toHaveBeenCalled()
+      expect(api.editVisible.value).toBe(true)
+      expect(showMessage).toHaveBeenCalledWith(expect.stringContaining('CS2 正在运行'), true)
+    })
+
+    it('CS2 正在运行时，摘要条快捷切换确认退出 Steam 也必须硬阻断', async () => {
+      h.isSteamRunning.mockResolvedValue(true)
+      h.isCS2Running.mockResolvedValue(true)
+      const { api, showMessage, markSteamStopped } = setup()
+      api.current.value = '-novid'
+
+      await api.toggle('123', '-high')
+      await api.confirmSave('123', true)
+
+      expect(h.shutdownSteam).not.toHaveBeenCalled()
+      expect(markSteamStopped).not.toHaveBeenCalled()
+      expect(h.setLaunchOptions).not.toHaveBeenCalled()
+      expect(api.current.value).toBe('-novid')
+      expect(showMessage).toHaveBeenCalledWith(expect.stringContaining('CS2 正在运行'), true)
+    })
+
+    it('检测 CS2 运行状态失败时按 fail-closed 阻断退出 Steam', async () => {
+      h.isCS2Running.mockRejectedValue(new Error('probe failed'))
+      const { api, showMessage } = setup()
+      api.editInput.value = '-novid'
+
+      await api.confirmSave('123', true)
+
+      expect(h.shutdownSteam).not.toHaveBeenCalled()
+      expect(h.setLaunchOptions).not.toHaveBeenCalled()
+      expect(showMessage).toHaveBeenCalledWith('检测 CS2 运行状态失败: probe failed', true)
     })
   })
 })

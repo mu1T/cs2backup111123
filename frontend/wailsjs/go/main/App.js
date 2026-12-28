@@ -66,6 +66,14 @@ export function DeleteCrosshairPreset(arg1) {
   return window['go']['main']['App']['DeleteCrosshairPreset'](arg1);
 }
 
+export function DeleteLANPackage(arg1) {
+  return window['go']['main']['App']['DeleteLANPackage'](arg1);
+}
+
+export function DeleteRemoteBackup(arg1) {
+  return window['go']['main']['App']['DeleteRemoteBackup'](arg1);
+}
+
 export function DeleteSnapshot(arg1, arg2) {
   return window['go']['main']['App']['DeleteSnapshot'](arg1, arg2);
 }
@@ -98,6 +106,10 @@ export function ExportCrosshairCFG(arg1) {
   return window['go']['main']['App']['ExportCrosshairCFG'](arg1);
 }
 
+export function ExportPortablePackage(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['ExportPortablePackage'](arg1, arg2, arg3, arg4);
+}
+
 export function ExportViewmodelCFG(arg1, arg2) {
   return window['go']['main']['App']['ExportViewmodelCFG'](arg1, arg2);
 }
@@ -128,6 +140,10 @@ export function GetCS2CFGPath() {
 
 export function GetCS2Path() {
   return window['go']['main']['App']['GetCS2Path']();
+}
+
+export function GetConfigFileReadOnly(arg1, arg2) {
+  return window['go']['main']['App']['GetConfigFileReadOnly'](arg1, arg2);
 }
 
 export function GetCrosshairCommands(arg1) {
@@ -214,6 +230,10 @@ export function HideBuiltinViewmodelPreset(arg1) {
   return window['go']['main']['App']['HideBuiltinViewmodelPreset'](arg1);
 }
 
+export function ImportPortablePackage() {
+  return window['go']['main']['App']['ImportPortablePackage']();
+}
+
 export function ImportVideoPreset(arg1, arg2, arg3) {
   return window['go']['main']['App']['ImportVideoPreset'](arg1, arg2, arg3);
 }
@@ -264,6 +284,10 @@ export function ReadConfigFile(arg1, arg2) {
 
 export function RegenerateLANPin() {
   return window['go']['main']['App']['RegenerateLANPin']();
+}
+
+export function RemoveManualDevice(arg1, arg2) {
+  return window['go']['main']['App']['RemoveManualDevice'](arg1, arg2);
 }
 
 export function ResolveUserName(arg1) {
@@ -318,8 +342,8 @@ export function SaveAsVideoPreset(arg1, arg2, arg3) {
   return window['go']['main']['App']['SaveAsVideoPreset'](arg1, arg2, arg3);
 }
 
-export function SaveConfigFileText(arg1, arg2, arg3) {
-  return window['go']['main']['App']['SaveConfigFileText'](arg1, arg2, arg3);
+export function SaveConfigFileText(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['SaveConfigFileText'](arg1, arg2, arg3, arg4);
 }
 
 export function SaveCrosshair(arg1) {

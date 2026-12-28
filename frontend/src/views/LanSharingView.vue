@@ -11,15 +11,22 @@ import {
   setLANSharedBackups,
   createLANPackage,
   getLANPackages,
+  deleteLANPackage,
+  exportPortablePackage,
+  importPortablePackage,
+  getRemoteBackups,
+  deleteRemoteBackup,
   getUsers,
   startDiscovery,
   stopDiscovery,
   getDiscoveredDevices,
   addManualDevice,
+  removeManualDevice,
   connectRemoteDevice,
   downloadRemoteBackup,
   setLANRateLimit,
   setLANBindAddress,
+  onWailsEvent,
 } from '../utils/wails'
 import type {
   LANServerStatus,
@@ -30,6 +37,10 @@ import type {
   DownloadedBackupResult,
 } from '../types'
 import SvgIcon from '../components/SvgIcon.vue'
+import ConfirmModal from '../components/ConfirmModal.vue'
+import { useToast } from '../composables/useToast'
+import { useConfirm } from '../composables/useConfirm'
+import { useEscapeHandler } from '../utils/modalStack'
 import { useHibernationGuard } from '../utils/hibernation'
 import { shouldMirrorBackendLog } from '../utils/logMirror'
 
@@ -43,6 +54,9 @@ const mirrorLog = (msg: string) => {
     emit('log-action', msg)
   }
 }
+
+const { errorMsg, successMsg, showMessage } = useToast()
+const { confirmState, showConfirm, onConfirmModalConfirm, onConfirmModalCancel } = useConfirm()
 
 // Active section tab: 'server' (local sharing) or 'discovery' (client remote sync)
 const activeTab = ref<'server' | 'discovery'>('discovery')
@@ -137,13 +151,20 @@ const sharedAccountIDs = ref<string[]>([])
 const packages = ref<LANPackageInfo[]>([])
 const sharedZipPaths = ref<string[]>([])
 
-// Package creation modal/form
+// Package creation / portable export modal state
 const showCreateModal = ref(false)
+const packageModalMode = ref<'lan' | 'portable'>('lan')
 const createTargetAccount = ref('')
 const createPkgName = ref('')
 const createIncludeCfg = ref(true)
 const createIncludeUserdata = ref(true)
 const creatingPackage = ref(false)
+const exportingPortable = ref(false)
+const importingPortable = ref(false)
+
+// Saved downloaded/imported remote backups (local repository cleanup list)
+const savedRemoteBackups = ref<UserCardInfo[]>([])
+const refreshingSavedRemotes = ref(false)
 
 // ===== Discovery & Client State =====
 const discoveredDevices = ref<DiscoveredDevice[]>([])
@@ -165,6 +186,73 @@ const downloadResult = ref<DownloadedBackupResult | null>(null)
 const downloadError = ref('')
 
 let devicePollTimer: number | null = null
+let unsubscribeBackupUpdated: (() => void) | null = null
+
+const isPackageModalBusy = computed(() => creatingPackage.value || exportingPortable.value)
+
+const isPackageSubmitDisabled = computed(() => {
+  if (isPackageModalBusy.value) return true
+  if (!createIncludeUserdata.value && !createIncludeCfg.value) return true
+  if (createIncludeUserdata.value && !createTargetAccount.value) return true
+  return false
+})
+
+const openPackageModal = (mode: 'lan' | 'portable') => {
+  packageModalMode.value = mode
+  if (allUsers.value.length > 0 && !createTargetAccount.value) {
+    createTargetAccount.value = allUsers.value[0].account_id
+  }
+  if (mode === 'portable' && allUsers.value.length === 0) {
+    createIncludeUserdata.value = false
+    createIncludeCfg.value = true
+  }
+  showCreateModal.value = true
+}
+
+const closePackageModal = () => {
+  if (isPackageModalBusy.value) return
+  showCreateModal.value = false
+}
+
+useEscapeHandler(showCreateModal, closePackageModal)
+
+const parseRemoteBackupMeta = (remote: UserCardInfo) => {
+  const notes = remote.notes || ''
+  const username = remote.username || ''
+
+  const sourceMatch = notes.match(/来源设备:\s*([^()]+?)(?:\s*\(|$)/)
+  const parenMatch = username.match(/\(([^)]+)\)\s*$/)
+  const source = sourceMatch?.[1]?.trim() || parenMatch?.[1]?.trim() || '未知设备'
+
+  const timeMatch = notes.match(/下载时间:\s*([^)]+)\)/)
+  let time = timeMatch?.[1]?.trim() || ''
+  if (!time) {
+    const idMatch = remote.account_id.match(/^remote_(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})(?:_(\d+))?$/)
+    if (idMatch) {
+      time = `${idMatch[1]}-${idMatch[2]}-${idMatch[3]} ${idMatch[4]}:${idMatch[5]}:${idMatch[6]}`
+    }
+  }
+
+  const isPortableImport = source.includes('本地导入') || notes.includes('本地导入') || username.includes('本地导入')
+  return {
+    source,
+    time,
+    isPortableImport,
+    typeLabel: isPortableImport ? '便携包导入' : '局域网下载',
+  }
+}
+
+const refreshSavedRemoteBackups = async () => {
+  refreshingSavedRemotes.value = true
+  try {
+    const list = await getRemoteBackups()
+    savedRemoteBackups.value = list || []
+  } catch (err) {
+    console.warn('Failed to load remote backups:', err)
+  } finally {
+    refreshingSavedRemotes.value = false
+  }
+}
 
 
 const formatRelativeTime = (lastSeenStr: string): string => {
@@ -288,15 +376,15 @@ const copyPin = () => {
 }
 
 const handleCreatePackage = async () => {
-  if (!createTargetAccount.value) return
   if (!createIncludeUserdata.value && !createIncludeCfg.value) return
+  if (createIncludeUserdata.value && !createTargetAccount.value) return
   try {
     creatingPackage.value = true
     const targetUser = allUsers.value.find((u) => u.account_id === createTargetAccount.value)
     const defaultName = targetUser ? `${targetUser.username}_Backup` : `User_${createTargetAccount.value}`
     const pkgName = createPkgName.value.trim() || defaultName
 
-    const path = await createLANPackage(
+    await createLANPackage(
       createTargetAccount.value,
       pkgName,
       createIncludeCfg.value,
@@ -304,16 +392,165 @@ const handleCreatePackage = async () => {
     )
 
     mirrorLog(`成功创建并共享 LAN 备份包: ${pkgName}`)
+    showMessage(`已创建并共享备份包: ${pkgName}`)
     showCreateModal.value = false
     createPkgName.value = ''
 
     packages.value = await getLANPackages()
     await refreshStatus()
   } catch (err: any) {
-    mirrorLog(`创建备份包失败: ${err?.message || err}`)
+    const msg = `创建备份包失败: ${err?.message || err}`
+    showMessage(msg, true)
+    mirrorLog(msg)
   } finally {
     creatingPackage.value = false
   }
+}
+
+const handleExportPortable = async () => {
+  if (!createIncludeUserdata.value && !createIncludeCfg.value) return
+  if (createIncludeUserdata.value && !createTargetAccount.value) return
+  try {
+    exportingPortable.value = true
+    const targetUser = allUsers.value.find((u) => u.account_id === createTargetAccount.value)
+    const defaultName = targetUser
+      ? `${targetUser.username}_Backup`
+      : createTargetAccount.value
+        ? `User_${createTargetAccount.value}`
+        : 'CS2_CFG_Backup'
+    const pkgName = createPkgName.value.trim() || defaultName
+
+    const savedPath = await exportPortablePackage(
+      createTargetAccount.value,
+      pkgName,
+      createIncludeCfg.value,
+      createIncludeUserdata.value
+    )
+
+    if (!savedPath || !savedPath.trim()) {
+      return
+    }
+
+    showCreateModal.value = false
+    createPkgName.value = ''
+    showMessage(`便携包已导出至: ${savedPath}`)
+    mirrorLog(`离线便携包已导出: ${savedPath}`)
+  } catch (err: any) {
+    const msg = `导出便携包失败: ${err?.message || err}`
+    showMessage(msg, true)
+    mirrorLog(msg)
+  } finally {
+    exportingPortable.value = false
+  }
+}
+
+const handleSubmitPackageModal = async () => {
+  if (packageModalMode.value === 'portable') {
+    await handleExportPortable()
+  } else {
+    await handleCreatePackage()
+  }
+}
+
+const handleImportPortable = async () => {
+  if (importingPortable.value) return
+  try {
+    importingPortable.value = true
+    const res = await importPortablePackage()
+    if (!res) {
+      return
+    }
+    showMessage(`已导入便携包 [${res.account_id}]（共 ${res.total_files} 个文件，${formatSize(res.total_bytes)}）`)
+    mirrorLog(`便携包导入成功: 存档号 [${res.account_id}], 包含 ${res.total_files} 个文件`)
+    await refreshSavedRemoteBackups()
+  } catch (err: any) {
+    const msg = `导入便携包失败: ${err?.message || err}`
+    showMessage(msg, true)
+    mirrorLog(msg)
+  } finally {
+    importingPortable.value = false
+  }
+}
+
+const requestRemoveManualDevice = (dev: DiscoveredDevice) => {
+  if (!dev.is_manual) return
+  showConfirm({
+    title: '移除手动设备',
+    message: `确定要移除手动添加的设备「${dev.name || dev.ip}」吗？`,
+    detail: `地址: ${dev.ip}:${dev.port}`,
+    icon: 'danger',
+    confirmText: '确认移除',
+    cancelText: '取消',
+    isDanger: true,
+    onConfirm: async () => {
+      try {
+        await removeManualDevice(dev.ip, dev.port)
+        if (selectedDevice.value?.ip === dev.ip && selectedDevice.value?.port === dev.port) {
+          selectedDevice.value = null
+          remoteBackups.value = []
+          connectError.value = ''
+          downloadError.value = ''
+          downloadResult.value = null
+        }
+        await refreshDevices()
+        showMessage(`已移除手动设备 ${dev.ip}:${dev.port}`)
+        mirrorLog(`已移除手动局域网设备: ${dev.ip}:${dev.port}`)
+      } catch (err: any) {
+        const msg = `移除手动设备失败: ${err?.message || err}`
+        showMessage(msg, true)
+        mirrorLog(msg)
+      }
+    },
+  })
+}
+
+const requestDeleteLANPackage = (pkg: LANPackageInfo) => {
+  showConfirm({
+    title: '删除 ZIP 备份包',
+    message: `确定要永久删除备份包「${pkg.filename}」吗？`,
+    detail: `${pkg.path} (${formatSize(pkg.size)})，删除后将同时移出局域网共享列表。`,
+    icon: 'danger',
+    confirmText: '确认删除',
+    cancelText: '取消',
+    isDanger: true,
+    onConfirm: async () => {
+      try {
+        await deleteLANPackage(pkg.path)
+        packages.value = await getLANPackages()
+        await refreshStatus()
+        showMessage(`已删除备份包: ${pkg.filename}`)
+        mirrorLog(`已删除局域网 ZIP 备份包: ${pkg.filename}`)
+      } catch (err: any) {
+        const msg = `删除备份包失败: ${err?.message || err}`
+        showMessage(msg, true)
+        mirrorLog(msg)
+      }
+    },
+  })
+}
+
+const requestDeleteRemoteBackup = (remote: UserCardInfo) => {
+  showConfirm({
+    title: '删除远程备份',
+    message: `确定要删除远程备份「${remote.username || remote.account_id}」吗？`,
+    detail: `存档编号: ${remote.account_id}（删除后无法恢复）`,
+    icon: 'danger',
+    confirmText: '确认删除',
+    cancelText: '取消',
+    isDanger: true,
+    onConfirm: async () => {
+      try {
+        await deleteRemoteBackup(remote.account_id)
+        await refreshSavedRemoteBackups()
+        showMessage(`已删除远程备份: ${remote.account_id}`)
+        mirrorLog(`已删除远程备份: ${remote.account_id}`)
+      } catch (err: any) {
+        const msg = `删除远程备份失败: ${err?.message || err}`
+        showMessage(msg, true)
+        mirrorLog(msg)
+      }
+    },
+  })
 }
 
 // ===== Discovery & Client Methods =====
@@ -411,6 +648,7 @@ const handleDownloadBackup = async (item: RemoteBackupItem) => {
     const res = await downloadRemoteBackup(dev.ip, dev.port, remotePinInput.value.trim(), item.id)
     downloadResult.value = res
     mirrorLog(`远程备份导入成功: 存档号 [${res.account_id}], 包含 ${res.total_files} 个文件`)
+    await refreshSavedRemoteBackups()
   } catch (err: any) {
     downloadError.value = err?.message || '下载并解压备份失败'
     mirrorLog(`下载远程备份异常: ${downloadError.value}`)
@@ -442,8 +680,8 @@ const loadData = async () => {
       createTargetAccount.value = allUsers.value[0].account_id
     }
 
-    // Load packages
-    const pkgs = await getLANPackages()
+    // Load packages & saved remote backups
+    const [pkgs] = await Promise.all([getLANPackages(), refreshSavedRemoteBackups()])
     packages.value = pkgs
   } catch (err) {
     console.warn('Error loading LAN sharing data:', err)
@@ -453,31 +691,90 @@ const loadData = async () => {
 }
 
 onMounted(() => {
+  unsubscribeBackupUpdated = onWailsEvent('backup:updated', () => {
+    void refreshSavedRemoteBackups()
+  })
   loadData()
 })
 
-useHibernationGuard(computed(() => downloadingBackupID.value !== null || creatingPackage.value))
+useHibernationGuard(
+  computed(
+    () =>
+      downloadingBackupID.value !== null ||
+      creatingPackage.value ||
+      exportingPortable.value ||
+      importingPortable.value
+  )
+)
 
 onUnmounted(() => {
   if (devicePollTimer) {
     clearInterval(devicePollTimer)
   }
+  unsubscribeBackupUpdated?.()
   void stopDiscovery()
 })
 </script>
 
 <template>
   <div class="lan-sharing-view">
+    <!-- Floating Toast Notification Container (Non-intrusive, zero-shift) -->
+    <transition-group name="toast-slide" tag="div" class="toast-floating-container">
+      <div v-if="successMsg" key="success-toast" class="toast-item success-toast">
+        <div class="toast-icon-wrap">
+          <SvgIcon name="check" :size="16" />
+        </div>
+        <div class="toast-body">
+          <span class="toast-title">操作成功</span>
+          <span class="toast-msg">{{ successMsg }}</span>
+        </div>
+        <button class="toast-close-btn" title="关闭通知" aria-label="关闭通知" @click="successMsg = ''">
+          <SvgIcon name="close" :size="12" />
+        </button>
+      </div>
+
+      <div v-if="errorMsg" key="error-toast" class="toast-item error-toast">
+        <div class="toast-icon-wrap">
+          <SvgIcon name="alert-triangle" :size="16" />
+        </div>
+        <div class="toast-body">
+          <span class="toast-title">操作提示与警告</span>
+          <span class="toast-msg">{{ errorMsg }}</span>
+        </div>
+        <button class="toast-close-btn" title="关闭通知" aria-label="关闭通知" @click="errorMsg = ''">
+          <SvgIcon name="close" :size="12" />
+        </button>
+      </div>
+    </transition-group>
+
     <!-- Top Header Banner -->
     <section class="banner-card">
       <div class="banner-content">
         <div class="badge-tag">局域网共享</div>
         <h2 class="banner-title">局域网配置共享</h2>
         <p class="banner-desc">
-          自动发现局域网内的其他设备并获取配置，或启动本机服务与队友共享配置。
+          自动发现局域网内的其他设备并获取配置，启动本机服务共享，或导入/导出离线便携包。
         </p>
       </div>
       <div class="banner-actions">
+        <button
+          class="btn btn-secondary"
+          :disabled="exportingPortable"
+          title="将选中账号配置或全局 CFG 导出为带校验信息的离线 .zip 便携包"
+          @click="openPackageModal('portable')"
+        >
+          <SvgIcon name="upload" :size="14" class="btn-icon" />
+          <span>导出便携包</span>
+        </button>
+        <button
+          class="btn btn-secondary"
+          :disabled="importingPortable"
+          title="选择离线便携 .zip 包，校验完整性后导入到本地远程备份仓库"
+          @click="handleImportPortable"
+        >
+          <SvgIcon :name="importingPortable ? 'refresh' : 'download'" :size="14" :class="{ spinning: importingPortable }" class="btn-icon" />
+          <span>{{ importingPortable ? '导入中...' : '导入便携包' }}</span>
+        </button>
         <button
           class="btn"
           :class="status.running ? 'btn-stop' : 'btn-start'"
@@ -592,6 +889,16 @@ onUnmounted(() => {
                     @click.stop="handleSelectDevice(dev)"
                   >
                     <template v-if="selectedDevice?.ip === dev.ip && selectedDevice?.port === dev.port"><SvgIcon name="check" :size="13" /> 已选中</template><template v-else>连接</template>
+                  </button>
+                  <button
+                    v-if="dev.is_manual"
+                    class="btn btn-icon-danger btn-sm"
+                    data-testid="delete-manual-device"
+                    title="移除该手动添加的设备"
+                    aria-label="移除手动添加的设备"
+                    @click.stop="requestRemoveManualDevice(dev)"
+                  >
+                    <SvgIcon name="trash" :size="13" />
                   </button>
                 </div>
               </div>
@@ -809,6 +1116,82 @@ onUnmounted(() => {
                     </span>
                   </button>
                 </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 3. 已下载 / 导入的远程备份清理列表 -->
+      <div class="lan-card saved-remotes-card">
+        <div class="card-header">
+          <div class="header-title">
+            <SvgIcon name="archive" :size="18" class="card-icon" />
+            <div>
+              <h3>已下载 / 导入的远程备份</h3>
+              <span class="sub-caption">保存在本地仓库的远程配置，可在「本地备份」还原或在此清理</span>
+            </div>
+          </div>
+          <div class="header-actions">
+            <span class="count-badge">{{ savedRemoteBackups.length }} 项</span>
+            <button
+              class="btn btn-secondary btn-sm"
+              :disabled="refreshingSavedRemotes"
+              title="刷新已下载或导入的远程备份列表"
+              @click="refreshSavedRemoteBackups"
+            >
+              <SvgIcon name="refresh" :size="13" :class="{ spinning: refreshingSavedRemotes }" />
+              <span>刷新</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="card-body">
+          <div v-if="savedRemoteBackups.length === 0" class="empty-list compact-empty">
+            暂无已下载或导入的远程备份，可通过上方局域网下载或点击「导入便携包」添加。
+          </div>
+
+          <div v-else class="saved-remote-list">
+            <div
+              v-for="remote in savedRemoteBackups"
+              :key="remote.account_id"
+              class="saved-remote-item"
+              data-testid="saved-remote-backup-item"
+            >
+              <div class="saved-remote-icon">
+                <SvgIcon :name="parseRemoteBackupMeta(remote).isPortableImport ? 'upload' : 'download'" :size="16" />
+              </div>
+              <div class="saved-remote-info">
+                <div class="saved-remote-title-row">
+                  <span class="saved-remote-name">{{ remote.username || remote.account_id }}</span>
+                  <span
+                    class="pill-tag"
+                    :class="parseRemoteBackupMeta(remote).isPortableImport ? 'portable' : 'auto'"
+                  >
+                    {{ parseRemoteBackupMeta(remote).typeLabel }}
+                  </span>
+                </div>
+                <div class="saved-remote-meta font-mono">
+                  <span>{{ remote.account_id }}</span>
+                  <span class="meta-dot">·</span>
+                  <span>来源: {{ parseRemoteBackupMeta(remote).source }}</span>
+                  <template v-if="parseRemoteBackupMeta(remote).time">
+                    <span class="meta-dot">·</span>
+                    <span>{{ parseRemoteBackupMeta(remote).time }}</span>
+                  </template>
+                </div>
+              </div>
+              <div class="saved-remote-actions">
+                <button
+                  class="btn btn-icon-danger btn-sm"
+                  data-testid="delete-remote-backup"
+                  title="永久删除该远程备份"
+                  aria-label="删除远程备份"
+                  @click="requestDeleteRemoteBackup(remote)"
+                >
+                  <SvgIcon name="trash" :size="13" />
+                  <span>删除</span>
+                </button>
               </div>
             </div>
           </div>
@@ -1046,7 +1429,7 @@ onUnmounted(() => {
             <button
               class="btn btn-primary btn-sm"
               title="把选中账号的配置打包成带 restore.bat 的 ZIP，接收方无需安装本工具即可还原"
-              @click="showCreateModal = true"
+              @click="openPackageModal('lan')"
             >
               <SvgIcon name="plus" :size="12" />
               <span>创建新备份包</span>
@@ -1088,6 +1471,15 @@ onUnmounted(() => {
                   <span class="badge" :class="sharedZipPaths.includes(pkg.path) ? 'badge-shared' : 'badge-idle'">
                     {{ sharedZipPaths.includes(pkg.path) ? '已共享' : '未共享' }}
                   </span>
+                  <button
+                    class="btn btn-icon-danger btn-sm"
+                    data-testid="delete-lan-package"
+                    title="删除该 ZIP 备份包并移出共享"
+                    aria-label="删除备份包"
+                    @click.stop="requestDeleteLANPackage(pkg)"
+                  >
+                    <SvgIcon name="trash" :size="13" />
+                  </button>
                 </div>
               </div>
             </div>
@@ -1096,12 +1488,20 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <!-- Create Package Modal -->
-    <div v-if="showCreateModal" class="modal-overlay" @click.self="showCreateModal = false">
+    <!-- Create LAN Package / Export Portable Package Modal -->
+    <div v-if="showCreateModal" class="modal-overlay" @click.self="closePackageModal">
       <div class="modal-content">
         <div class="modal-header">
-          <h3><SvgIcon name="archive" :size="18" /> 生成局域网备份包</h3>
-          <button class="modal-close" title="关闭" aria-label="关闭创建备份包" @click="showCreateModal = false">
+          <h3>
+            <SvgIcon :name="packageModalMode === 'portable' ? 'upload' : 'archive'" :size="18" />
+            {{ packageModalMode === 'portable' ? '导出离线便携包 (.zip)' : '生成局域网备份包' }}
+          </h3>
+          <button
+            class="modal-close"
+            title="关闭"
+            :aria-label="packageModalMode === 'portable' ? '关闭导出便携包' : '关闭创建备份包'"
+            @click="closePackageModal"
+          >
             <SvgIcon name="x" :size="16" />
           </button>
         </div>
@@ -1112,8 +1512,10 @@ onUnmounted(() => {
             <select
               v-model="createTargetAccount"
               class="select-control"
+              :disabled="allUsers.length === 0"
               title="选择要打包进 ZIP 的 Steam 账号"
             >
+              <option v-if="allUsers.length === 0" value="">未检测到本地 Steam 账号（仅可导出全局 CFG）</option>
               <option v-for="u in allUsers" :key="u.account_id" :value="u.account_id">
                 {{ u.username }} ({{ u.account_id }})
               </option>
@@ -1136,6 +1538,7 @@ onUnmounted(() => {
               <input
                 type="checkbox"
                 v-model="createIncludeUserdata"
+                :disabled="allUsers.length === 0"
                 title="包含 userdata/730：准星、键位绑定、视频画质参数等个人设置"
               />
               <span>包含 Userdata (730) [准星、键位绑定、视频画质参数]</span>
@@ -1151,31 +1554,61 @@ onUnmounted(() => {
           </div>
 
           <div class="tip-box">
-            <SvgIcon name="info" :size="14" /> 打包后将自动在压缩包内写入 <code>restore.bat</code> 与 <code>metadata.json</code>，接收方无需安装任何软件即可一键还原配置。
+            <SvgIcon name="info" :size="14" />
+            <template v-if="packageModalMode === 'portable'">
+              导出后将生成包含 <code>restore.bat</code>、<code>metadata.json</code> 与 SHA-256 校验信息的离线压缩包，适合通过 U 盘或聊天工具发送给队友直接导入或一键还原。
+            </template>
+            <template v-else>
+              打包后将自动在压缩包内写入 <code>restore.bat</code> 与 <code>metadata.json</code>，接收方无需安装任何软件即可一键还原配置。
+            </template>
           </div>
         </div>
 
         <div class="modal-footer">
           <button
             class="btn btn-secondary"
-            title="放弃本次打包，不会生成任何文件"
-            @click="showCreateModal = false"
-            :disabled="creatingPackage"
+            :title="packageModalMode === 'portable' ? '取消导出' : '放弃本次打包，不会生成任何文件'"
+            @click="closePackageModal"
+            :disabled="isPackageModalBusy"
           >
             取消
           </button>
           <button
             class="btn btn-primary"
-            title="生成 ZIP 压缩包并立即加入共享列表"
-            @click="handleCreatePackage"
-            :disabled="creatingPackage || (!createIncludeUserdata && !createIncludeCfg)"
+            :title="packageModalMode === 'portable' ? '选择保存位置并导出离线便携包' : '生成 ZIP 压缩包并立即加入共享列表'"
+            @click="handleSubmitPackageModal"
+            :disabled="isPackageSubmitDisabled"
           >
-            <span v-if="creatingPackage">正在打包...</span>
-            <span v-else>生成并共享</span>
+            <template v-if="packageModalMode === 'portable'">
+              <span v-if="exportingPortable">正在导出...</span>
+              <span v-else>选择位置并导出</span>
+            </template>
+            <template v-else>
+              <span v-if="creatingPackage">正在打包...</span>
+              <span v-else>生成并共享</span>
+            </template>
           </button>
         </div>
       </div>
     </div>
+
+    <!-- WinUI 3 Confirm Modal -->
+    <ConfirmModal
+      :visible="confirmState.visible"
+      :title="confirmState.title"
+      :message="confirmState.message"
+      :detail="confirmState.detail"
+      :icon="confirmState.icon"
+      :confirm-text="confirmState.confirmText"
+      :cancel-text="confirmState.cancelText"
+      :is-danger="confirmState.isDanger"
+      :show-cancel="confirmState.showCancel"
+      :prompt="confirmState.prompt"
+      :prompt-placeholder="confirmState.promptPlaceholder"
+      :prompt-default="confirmState.promptDefault"
+      @confirm="onConfirmModalConfirm"
+      @cancel="onConfirmModalCancel"
+    />
   </div>
 </template>
 
@@ -2211,6 +2644,242 @@ input:checked + .switch-slider:before {
   padding: 10px 12px;
   border-radius: 6px;
   line-height: 1.5;
+}
+
+.banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+/* Floating Toast Notification Container */
+.toast-floating-container {
+  position: fixed;
+  top: 62px;
+  right: 20px;
+  z-index: 2000;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 440px;
+  pointer-events: none;
+}
+
+.toast-item {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-card);
+  background-color: #2c2c2c;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: var(--shadow-flyout);
+  color: #ffffff;
+  font-size: 13px;
+  box-sizing: border-box;
+}
+
+.toast-item.success-toast {
+  border-color: var(--status-success-stroke);
+}
+
+.toast-item.success-toast .toast-icon-wrap {
+  color: var(--level-success);
+  background-color: var(--status-success-fill);
+}
+
+.toast-item.error-toast {
+  border-color: var(--status-error-stroke);
+}
+
+.toast-item.error-toast .toast-icon-wrap {
+  color: var(--level-error);
+  background-color: var(--status-error-fill);
+}
+
+.toast-icon-wrap {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.toast-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.toast-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.toast-msg {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  line-height: 1.4;
+  word-break: break-all;
+}
+
+.toast-close-btn {
+  background: transparent;
+  border: none;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  padding: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  transition: all 0.15s ease;
+}
+
+.toast-close-btn:hover {
+  color: #ffffff;
+  background-color: var(--stroke-2);
+}
+
+.toast-slide-enter-active,
+.toast-slide-leave-active {
+  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.toast-slide-enter-from {
+  opacity: 0;
+  transform: translateX(30px);
+}
+
+.toast-slide-leave-to {
+  opacity: 0;
+  transform: translateX(30px) scale(0.95);
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.device-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.item-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.btn-icon-danger {
+  background: transparent;
+  color: var(--color-text-muted);
+  border: 1px solid var(--border-color);
+  padding: 0 8px;
+}
+
+.btn-icon-danger:hover:not(:disabled) {
+  background: var(--status-error-fill);
+  border-color: var(--status-error-stroke);
+  color: var(--level-error);
+}
+
+.pill-tag.portable {
+  background: var(--status-success-fill);
+  color: var(--level-success);
+}
+
+.saved-remotes-card {
+  padding: 18px 20px;
+}
+
+.saved-remote-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.saved-remote-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.saved-remote-item:hover {
+  background: var(--bg-control-hover);
+  border-color: var(--border-control-hover);
+}
+
+.saved-remote-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  background: var(--accent-subtle);
+  color: var(--accent-light);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.saved-remote-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.saved-remote-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.saved-remote-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.saved-remote-meta {
+  font-size: 12px;
+  color: var(--color-text-muted);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.saved-remote-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.compact-empty {
+  padding: 18px 16px;
 }
 
 .modal-footer {

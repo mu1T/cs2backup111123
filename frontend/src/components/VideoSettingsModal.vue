@@ -6,6 +6,8 @@ import ConfirmModal from './ConfirmModal.vue'
 import { useFocusTrap } from '../utils/a11y'
 import { useEscapeHandler } from '../utils/modalStack'
 import { shouldMirrorBackendLog } from '../utils/logMirror'
+import { useConfirm } from '../composables/useConfirm'
+import { confirmIfCS2Running } from '../utils/cs2Guard'
 import type { DisplayMode } from '../types'
 import {
   getVideoSettings,
@@ -16,6 +18,8 @@ import {
   saveAsVideoPreset,
   getVideoPresets,
   applyVideoPreset,
+  setDefaultVideoPreset,
+  deleteVideoPreset,
 } from '../utils/wails'
 
 const props = defineProps<{
@@ -45,9 +49,21 @@ const settings = ref<Record<string, string>>({})
 const presets = ref<VideoPreset[]>([])
 const selectedPresetId = ref('')
 const newPresetName = ref('')
+const savePresetAsDefault = ref(false)
 const isSavingPreset = ref(false)
 const toastMsg = ref('')
 const toastType = ref<'success' | 'error'>('success')
+
+const {
+  confirmState,
+  showConfirm,
+  onConfirmModalConfirm,
+  onConfirmModalCancel,
+} = useConfirm()
+
+const selectedPreset = computed(
+  () => presets.value.find((p) => p.id === selectedPresetId.value) ?? null
+)
 
 // Resolution helper state
 const selectedResKey = ref('1280x960')
@@ -214,9 +230,14 @@ const loadPresets = async () => {
   try {
     const list = await getVideoPresets()
     presets.value = list
-    if (list.length > 0 && !selectedPresetId.value) {
+    if (
+      list.length > 0 &&
+      (!selectedPresetId.value || !list.some((p) => p.id === selectedPresetId.value))
+    ) {
       const def = list.find((p) => p.is_default)
       selectedPresetId.value = def ? def.id : list[0].id
+    } else if (list.length === 0) {
+      selectedPresetId.value = ''
     }
   } catch (err: any) {
     console.warn('Failed to load video presets:', err)
@@ -245,6 +266,12 @@ watch(
 
 const handleSaveSettings = async () => {
   if (!props.accountId) return
+  const ok = await confirmIfCS2Running({
+    confirm: showConfirm,
+    actionLabel: '保存画质设置',
+  })
+  if (!ok) return
+
   saving.value = true
   try {
     await saveVideoSettings(props.accountId, settings.value, isReadOnly.value)
@@ -314,19 +341,31 @@ const handleSaveCurrentAsPreset = async () => {
     showToast('请输入预设名称', 'error')
     return
   }
+  const ok = await confirmIfCS2Running({
+    confirm: showConfirm,
+    actionLabel: '保存画质并另存为预设',
+  })
+  if (!ok) return
+
   loading.value = true
   try {
     // 先把弹窗里刚调好的画质参数写入账号 cs2_video.txt，再保存为预设，避免读到磁盘旧配置
     await saveVideoSettings(props.accountId, settings.value, isReadOnly.value)
-    emit('saved')
-    const p = await saveAsVideoPreset(props.accountId, name, false)
+    const setAsDefault = savePresetAsDefault.value
+    const p = await saveAsVideoPreset(props.accountId, name, setAsDefault)
     await loadPresets()
     selectedPresetId.value = p.id
     newPresetName.value = ''
+    savePresetAsDefault.value = false
     isSavingPreset.value = false
-    showToast(`已成功将当前画质存为预设: ${p.name}`)
+    emit('saved')
+    showToast(
+      setAsDefault
+        ? `已存为默认预设: ${p.name}`
+        : `已成功将当前画质存为预设: ${p.name}`
+    )
     if (shouldMirrorBackendLog()) {
-      emit('log-action', `已将账号 [${props.accountId}] 当前配置存为新预设 [${p.name}]`)
+      emit('log-action', `已将账号 [${props.accountId}] 当前配置存为新预设 [${p.name}]${setAsDefault ? ' (全局默认)' : ''}`)
     }
   } catch (err: any) {
     showToast(`另存预设失败: ${err?.message || err}`, 'error')
@@ -336,6 +375,66 @@ const handleSaveCurrentAsPreset = async () => {
   } finally {
     loading.value = false
   }
+}
+
+const handleSetDefaultPreset = async () => {
+  const preset = selectedPreset.value
+  if (!preset || preset.is_default) return
+  loading.value = true
+  try {
+    await setDefaultVideoPreset(preset.id)
+    await loadPresets()
+    selectedPresetId.value = preset.id
+    emit('saved')
+    showToast(`已将预设 [${preset.name}] 设为全局默认`)
+    if (shouldMirrorBackendLog()) {
+      emit('log-action', `已将视频预设 [${preset.name}] 设为全局默认`)
+    }
+  } catch (err: any) {
+    showToast(`设置默认预设失败: ${err?.message || err}`, 'error')
+    if (shouldMirrorBackendLog()) {
+      emit('log-action', `设置默认预设失败: ${err?.message || err}`)
+    }
+  } finally {
+    loading.value = false
+  }
+}
+
+const handleDeletePreset = () => {
+  const preset = selectedPreset.value
+  if (!preset) return
+  showConfirm({
+    title: '删除视频预设',
+    message: `确认删除预设 [${preset.name}] 吗？`,
+    detail: preset.is_default
+      ? '该预设当前为全局默认预设，删除后需重新指定默认预设。此操作不可撤销。'
+      : '此操作将永久删除该预设模板文件，无法撤销。',
+    icon: 'danger',
+    confirmText: '确认删除',
+    isDanger: true,
+    onConfirm: async () => {
+      loading.value = true
+      try {
+        await deleteVideoPreset(preset.id)
+        if (selectedPresetId.value === preset.id) {
+          selectedPresetId.value = ''
+        }
+        await loadPresets()
+        emit('saved')
+        showToast(`已删除预设: ${preset.name}`)
+        if (shouldMirrorBackendLog()) {
+          emit('log-action', `已删除视频预设模板 [${preset.name}]`)
+        }
+      } catch (err: any) {
+        showToast(`删除预设失败: ${err?.message || err}`, 'error')
+        if (shouldMirrorBackendLog()) {
+          emit('log-action', `删除视频预设失败: ${err?.message || err}`)
+        }
+      } finally {
+        loading.value = false
+      }
+    },
+  })
 }
 
 const handleSelectExistingPreset = async () => {
@@ -348,6 +447,11 @@ const handleSelectExistingPreset = async () => {
     syncHzFromSettings()
     showToast(`已载入预设 [${p.name}] 参数`)
   } else {
+    const ok = await confirmIfCS2Running({
+      confirm: showConfirm,
+      actionLabel: `应用预设 [${p.name}]`,
+    })
+    if (!ok) return
     try {
       loading.value = true
       await applyVideoPreset(props.accountId, p.id, isReadOnly.value)
@@ -439,6 +543,39 @@ useEscapeHandler(
                 {{ p.name }} {{ p.is_default ? '[默认]' : '' }}
               </option>
             </select>
+            <button
+              v-if="selectedPreset && !selectedPreset.is_default"
+              type="button"
+              class="btn-aux btn-aux-accent"
+              data-testid="set-default-preset-btn"
+              :disabled="loading"
+              title="将当前选中的预设设为全局默认预设"
+              @click="handleSetDefaultPreset"
+            >
+              <SvgIcon name="pin" :size="12" />
+              <span>设为默认</span>
+            </button>
+            <span
+              v-else-if="selectedPreset?.is_default"
+              class="preset-default-badge"
+              data-testid="preset-default-badge"
+              title="该预设已设为全局默认画质预设"
+            >
+              <SvgIcon name="check" :size="11" />
+              <span>当前默认</span>
+            </span>
+            <button
+              v-if="selectedPreset"
+              type="button"
+              class="btn-aux btn-aux-danger"
+              data-testid="delete-preset-btn"
+              :disabled="loading"
+              title="删除当前选中的预设模板"
+              @click="handleDeletePreset"
+            >
+              <SvgIcon name="trash" :size="12" />
+              <span>删除</span>
+            </button>
           </div>
         </div>
 
@@ -452,6 +589,14 @@ useEscapeHandler(
             placeholder="输入预设名称（如 1280×960）"
             @keyup.enter="handleSaveCurrentAsPreset"
           />
+          <label class="inline-default-check" title="保存后同时设为全局默认预设">
+            <input
+              v-model="savePresetAsDefault"
+              type="checkbox"
+              data-testid="save-preset-default-checkbox"
+            />
+            <span>设为默认</span>
+          </label>
           <button class="btn btn-primary btn-sm" :disabled="loading" @click="handleSaveCurrentAsPreset">
             确认保存
           </button>
@@ -889,6 +1034,20 @@ useEscapeHandler(
       @confirm="onConfirmImportName"
       @cancel="importPromptVisible = false"
     />
+    <!-- Shared Confirm Modal (Delete Preset / CS2 Running Warning) -->
+    <ConfirmModal
+      :visible="confirmState.visible"
+      :title="confirmState.title"
+      :message="confirmState.message"
+      :detail="confirmState.detail"
+      :icon="confirmState.icon"
+      :confirm-text="confirmState.confirmText"
+      :cancel-text="confirmState.cancelText"
+      :is-danger="confirmState.isDanger"
+      :show-cancel="confirmState.showCancel"
+      @confirm="onConfirmModalConfirm"
+      @cancel="onConfirmModalCancel"
+    />
   </div>
 </template>
 
@@ -1098,6 +1257,7 @@ useEscapeHandler(
 .preset-aux-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
@@ -1117,10 +1277,64 @@ useEscapeHandler(
   transition: all 0.15s ease;
 }
 
-.btn-aux:hover {
+.btn-aux:hover:not(:disabled) {
   background: var(--bg-control-hover);
   color: #fff;
   border-color: var(--border-control-hover);
+}
+
+.btn-aux:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn-aux-accent {
+  color: var(--accent);
+  border-color: var(--tone-accent-mid);
+  background: var(--accent-subtle);
+}
+
+.btn-aux-accent:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.btn-aux-danger:hover:not(:disabled) {
+  background: var(--tone-error-weak);
+  border-color: var(--tone-error-strong);
+  color: var(--level-error);
+}
+
+.preset-default-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 9px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--accent);
+  background: var(--accent-subtle);
+  border: 1px solid var(--tone-accent-mid);
+  border-radius: var(--radius-sm, 4px);
+  user-select: none;
+}
+
+.inline-default-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.inline-default-check input[type='checkbox'] {
+  accent-color: var(--accent);
+  cursor: pointer;
 }
 
 .winui-select-compact {

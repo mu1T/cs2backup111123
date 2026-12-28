@@ -9,6 +9,8 @@ import {
 } from '../utils/wails'
 import type { GameCFGFile } from '../types'
 import { shouldMirrorBackendLog } from '../utils/logMirror'
+import type { ConfirmOptions } from './useConfirm'
+import { confirmIfCS2Running } from '../utils/cs2Guard'
 
 export interface UseGameCfgOptions {
   showMessage: (msg: string, isError?: boolean) => void
@@ -16,15 +18,7 @@ export interface UseGameCfgOptions {
   /** 让「备份 / 还原」按钮转圈。视图把它接到全局 actionLoading 上。 */
   setBusy: (busy: boolean) => void
   /** 还原 / 撤销是不可逆操作，先问。 */
-  confirm: (opts: {
-    title: string
-    message: string
-    detail?: string
-    icon?: 'info' | 'warning' | 'danger' | 'restore' | 'switch'
-    confirmText?: string
-    isDanger?: boolean
-    onConfirm: () => Promise<void> | void
-  }) => void
+  confirm: (opts: ConfirmOptions) => void
   /** 生效的 game/csgo/cfg 目录；勾选备份要用它拼完整路径。 */
   cfgDir: () => string
   /** 还原 / 撤销之后重查「能不能撤销」。 */
@@ -216,6 +210,12 @@ export function useGameCfg(opts: UseGameCfgOptions) {
       icon: 'restore',
       confirmText: '确认还原',
       onConfirm: async () => {
+        const ok = await confirmIfCS2Running({
+          confirm: opts.confirm,
+          actionLabel: '还原通用 CFG',
+        })
+        if (!ok) return
+
         opts.setBusy(true)
         try {
           mirrorLog(`正在还原 CS2 游戏通用 CFG（${target}）...`)
@@ -244,6 +244,12 @@ export function useGameCfg(opts: UseGameCfgOptions) {
       confirmText: '确认撤销',
       isDanger: true,
       onConfirm: async () => {
+        const ok = await confirmIfCS2Running({
+          confirm: opts.confirm,
+          actionLabel: '撤销通用 CFG 还原',
+        })
+        if (!ok) return
+
         opts.setBusy(true)
         try {
           mirrorLog('正在撤销游戏通用 CFG 的还原操作...')

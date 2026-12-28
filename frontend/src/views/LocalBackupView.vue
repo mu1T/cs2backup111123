@@ -173,6 +173,7 @@ const video = useVideoSummary({
   setBusy: (busy) => {
     actionLoading.value = busy
   },
+  confirm: (opts) => showConfirm(opts),
 })
 
 const {
@@ -344,13 +345,29 @@ const {
   offerPrune,
 } = backupHook
 
+const restoreSourceInitialType = ref<'self' | 'other' | 'snapshot' | undefined>(undefined)
+const restoreSourceInitialSnapshotId = ref<string | undefined>(undefined)
+
 /** 备份当前选中账号。 */
 const handleBackupSelectedUser = () => backupHook.backup(selectedAccountId.value)
 /** 打开「还原来源」弹窗。 */
-const openRestoreSourceModal = () => backupHook.openRestoreSource(selectedAccountId.value)
+const openRestoreSourceModal = () => {
+  restoreSourceInitialType.value = undefined
+  restoreSourceInitialSnapshotId.value = undefined
+  backupHook.openRestoreSource(selectedAccountId.value)
+}
+/** 关闭「还原来源」弹窗并清理预选状态。 */
+const handleCloseRestoreSourceModal = () => {
+  closeRestoreSourceModal()
+  restoreSourceInitialType.value = undefined
+  restoreSourceInitialSnapshotId.value = undefined
+}
 /** 「还原来源」弹窗点了确认。 */
-const handleConfirmRestoreSource = (payload: RestoreSourcePayload) =>
-  backupHook.confirmRestore(selectedAccountId.value, payload)
+const handleConfirmRestoreSource = (payload: RestoreSourcePayload) => {
+  restoreSourceInitialType.value = undefined
+  restoreSourceInitialSnapshotId.value = undefined
+  return backupHook.confirmRestore(selectedAccountId.value, payload)
+}
 /** 撤销当前账号的上一次还原。 */
 const handleRollbackUser = () => backupHook.rollbackUser(selectedAccountId.value)
 /** 重查撤销状态。 */
@@ -408,6 +425,12 @@ const openSnapshotsModal = () => {
 const handleCreateSnapshot = () => snaps.create(selectedAccountId.value)
 /** 还原某个快照。 */
 const handleRestoreSnapshot = (snap: SnapshotInfo) => snaps.restore(selectedAccountId.value, snap)
+/** 针对指定快照打开「选择性还原」弹窗。 */
+const handleSelectiveRestoreSnapshot = (snap: SnapshotInfo) => {
+  restoreSourceInitialType.value = 'snapshot'
+  restoreSourceInitialSnapshotId.value = snap.id
+  backupHook.openRestoreSource(selectedAccountId.value)
+}
 /** 删除某个快照。 */
 const handleDeleteSnapshot = (snap: SnapshotInfo) => snaps.remove(selectedAccountId.value, snap)
 /** 比对快照与本地实时配置。 */
@@ -634,6 +657,7 @@ let unsubscribeBackupUpdated: (() => void) | null = null
 
 const syncExternalBackupChange = async (accountID?: string) => {
   await loadBackedUpAccounts()
+  await loadGameCFGVersions()
   const activeId = selectedAccountId.value
   if (activeId && activeId !== 'game_cfg' && (!accountID || accountID === activeId)) {
     await loadSnapshots(activeId)
@@ -1146,6 +1170,7 @@ onUnmounted(() => {
     <CfgVersionPickerModal
       :visible="cfgVersionPickerVisible"
       :versions="cfgVersions"
+      :remote-backups="remoteBackups"
       @close="cfgVersionPickerVisible = false"
       @confirm="confirmRestoreCFG"
     />
@@ -1319,6 +1344,15 @@ onUnmounted(() => {
                 >
                   <SvgIcon name="restore" size="12" />
                   <span>还原</span>
+                </button>
+                <button
+                  class="btn-winui-ctrl btn-sm"
+                  :disabled="actionLoading"
+                  title="按分类选择性还原此快照（可保留画质等设置）"
+                  @click="handleSelectiveRestoreSnapshot(snap)"
+                >
+                  <SvgIcon name="sliders" size="12" />
+                  <span>选择性还原</span>
                 </button>
                 <button
                   class="btn-winui-ctrl btn-sm btn-danger-ctrl"
@@ -1524,8 +1558,10 @@ onUnmounted(() => {
       :snapshots="snapshots"
       :users="users"
       :remote-backups="remoteBackups"
+      :initial-type="restoreSourceInitialType"
+      :initial-snapshot-id="restoreSourceInitialSnapshotId"
       @confirm="handleConfirmRestoreSource"
-      @close="restoreSourceModalVisible = false"
+      @close="handleCloseRestoreSourceModal"
     />
 
     <!-- Global WinUI 3 Confirm Modal -->

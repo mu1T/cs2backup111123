@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -163,6 +164,23 @@ func DetectAccountChanges(steamPath, backupPath, accountID string) (*AccountChan
 
 const preRestoreSnapshotNote = "还原前自动留底"
 
+func isIgnoredChangeDetectFile(relPath string) bool {
+	normalized := strings.ReplaceAll(relPath, "\\", "/")
+	base := strings.ToLower(path.Base(normalized))
+	return base == "remotecache.vdf" || strings.HasSuffix(base, "_lastclouded")
+}
+
+func filterIgnoredFileHashes(hashes map[string]string) map[string]string {
+	filtered := make(map[string]string, len(hashes))
+	for rel, h := range hashes {
+		if isIgnoredChangeDetectFile(rel) {
+			continue
+		}
+		filtered[rel] = h
+	}
+	return filtered
+}
+
 func loadLatestBackupHashes(backupPath, accountID string) (map[string]string, bool, error) {
 	m, err := loadManifest(backupPath, accountID)
 	hasManifestHead := err == nil && m != nil && len(m.Snapshots) > 0 && len(m.Snapshots[0].FileHashes) > 0
@@ -170,7 +188,7 @@ func loadLatestBackupHashes(backupPath, accountID string) (map[string]string, bo
 	// rather than the restored state. Compare against the synced userdata_backup mirror instead
 	// so the change sniffer does not emit a false positive right after restoring.
 	if hasManifestHead && m.Snapshots[0].Note != preRestoreSnapshotNote {
-		return m.Snapshots[0].FileHashes, true, nil
+		return filterIgnoredFileHashes(m.Snapshots[0].FileHashes), true, nil
 	}
 
 	legacyDir := filepath.Join(backupPath, "userdata_backup", accountID, "730")
@@ -186,7 +204,7 @@ func loadLatestBackupHashes(backupPath, accountID string) (map[string]string, bo
 	}
 
 	if hasManifestHead {
-		return m.Snapshots[0].FileHashes, true, nil
+		return filterIgnoredFileHashes(m.Snapshots[0].FileHashes), true, nil
 	}
 	return nil, false, nil
 }
@@ -206,7 +224,7 @@ func hashDirectoryFiles(rootDir string) (map[string]string, map[string]struct{},
 			return nil
 		}
 		relSlash := filepath.ToSlash(rel)
-		if strings.HasPrefix(relSlash, "..") {
+		if strings.HasPrefix(relSlash, "..") || isIgnoredChangeDetectFile(relSlash) {
 			return nil
 		}
 		hash, _, hashErr := ComputeFileSHA256(path)

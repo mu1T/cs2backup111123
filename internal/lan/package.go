@@ -185,7 +185,7 @@ func GenerateRestoreBat(hasCfg, hasUserdata bool, targetAccountID ...string) str
 
 	if hasUserdata {
 		prefilledAcc := ""
-		if len(targetAccountID) > 0 && targetAccountID[0] != "" {
+		if len(targetAccountID) > 0 && isASCIIAccountDigits(targetAccountID[0]) {
 			prefilledAcc = targetAccountID[0]
 		}
 
@@ -199,9 +199,27 @@ func GenerateRestoreBat(hasCfg, hasUserdata bool, targetAccountID ...string) str
 		sb.WriteString(")\r\n\r\n")
 		sb.WriteString(fmt.Sprintf("set \"ACCOUNT_ID=%s\"\r\n\r\n", prefilledAcc))
 		sb.WriteString("if \"!ACCOUNT_ID!\"==\"\" (\r\n")
+		sb.WriteString("    set \"ACC_COUNT=0\"\r\n")
 		sb.WriteString("    for /d %%U in (\"!UD_DIR!\\*\") do (\r\n")
-		sb.WriteString("        if not \"%%~nxU\"==\"0\" if not \"%%~nxU\"==\"anonymous\" (\r\n")
-		sb.WriteString("            set \"ACCOUNT_ID=%%~nxU\"\r\n")
+		sb.WriteString("        if /i not \"%%~nxU\"==\"0\" if /i not \"%%~nxU\"==\"anonymous\" (\r\n")
+		sb.WriteString("            set /a ACC_COUNT+=1\r\n")
+		sb.WriteString("            set \"ACC_!ACC_COUNT!=%%~nxU\"\r\n")
+		sb.WriteString("        )\r\n")
+		sb.WriteString("    )\r\n")
+		sb.WriteString("    if !ACC_COUNT! equ 1 (\r\n")
+		sb.WriteString("        set \"ACCOUNT_ID=!ACC_1!\"\r\n")
+		sb.WriteString("    ) else if !ACC_COUNT! gtr 1 (\r\n")
+		sb.WriteString("        echo  [WARN] Multiple Steam accounts detected ^(!ACC_COUNT!^):\r\n")
+		sb.WriteString("        for /l %%I in (1,1,!ACC_COUNT!) do (\r\n")
+		sb.WriteString("            echo    [%%I] !ACC_%%I!\r\n")
+		sb.WriteString("        )\r\n")
+		sb.WriteString("        set \"ACC_CHOICE=\"\r\n")
+		sb.WriteString("        set /p \"ACC_CHOICE=  Select account number (1-!ACC_COUNT!) or enter AccountID (blank to skip): \"\r\n")
+		sb.WriteString("        if not \"!ACC_CHOICE!\"==\"\" (\r\n")
+		sb.WriteString("            for /l %%I in (1,1,!ACC_COUNT!) do (\r\n")
+		sb.WriteString("                if \"!ACC_CHOICE!\"==\"%%I\" set \"ACCOUNT_ID=!ACC_%%I!\"\r\n")
+		sb.WriteString("            )\r\n")
+		sb.WriteString("            if \"!ACCOUNT_ID!\"==\"\" set \"ACCOUNT_ID=!ACC_CHOICE!\"\r\n")
 		sb.WriteString("        )\r\n")
 		sb.WriteString("    )\r\n")
 		sb.WriteString(")\r\n\r\n")
@@ -241,6 +259,18 @@ func GenerateRestoreBat(hasCfg, hasUserdata bool, targetAccountID ...string) str
 	sb.WriteString("pause >nul\r\n")
 
 	return sb.String()
+}
+
+func isASCIIAccountDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func SanitizeFilename(name string) string {
@@ -511,11 +541,16 @@ func ValidatePackage(zipPath string) (*PackageValidationResult, error) {
 			return nil, fmt.Errorf("zip-slip path traversal attempt detected in entry: %s", f.Name)
 		}
 		normName := filepath.ToSlash(f.Name)
-		fileMap[normName] = f
-		if strings.HasSuffix(normName, "metadata.json") {
+		if !f.FileInfo().IsDir() && !strings.HasSuffix(normName, "/") {
+			if _, exists := fileMap[normName]; exists {
+				return nil, fmt.Errorf("duplicate zip entry detected: %s", f.Name)
+			}
+			fileMap[normName] = f
+		}
+		if normName == "metadata.json" || strings.HasSuffix(normName, "/metadata.json") {
 			metadataFile = f
 		}
-		if strings.HasSuffix(normName, "restore.bat") {
+		if normName == "restore.bat" || strings.HasSuffix(normName, "/restore.bat") {
 			restoreBatFile = f
 		}
 	}
@@ -551,15 +586,29 @@ func ValidatePackage(zipPath string) (*PackageValidationResult, error) {
 		prefix = metaNorm[:idx]
 	}
 
+	if len(metadata.Files) == 0 {
+		result.AllValid = false
+		result.Validation = append(result.Validation, FileValidationItem{
+			Path:  "metadata.json",
+			Valid: false,
+			Error: "metadata.json lists no payload files",
+		})
+	}
+
+	covered := make(map[string]bool, len(metadata.Files))
+
 	for _, fi := range metadata.Files {
-		lookupKey := fi.Path
+		fiPath := filepath.ToSlash(fi.Path)
+		lookupKey := fiPath
 		if prefix != "" && !strings.HasPrefix(lookupKey, prefix) {
-			lookupKey = prefix + fi.Path
+			lookupKey = prefix + fiPath
 		}
+		matchedKey := lookupKey
 		zf, found := fileMap[lookupKey]
 		if !found {
 			// Try without prefix
-			zf, found = fileMap[fi.Path]
+			matchedKey = fiPath
+			zf, found = fileMap[fiPath]
 		}
 
 		if !found {
@@ -572,6 +621,7 @@ func ValidatePackage(zipPath string) (*PackageValidationResult, error) {
 			})
 			continue
 		}
+		covered[matchedKey] = true
 
 		rc, err := zf.Open()
 		if err != nil {
@@ -602,5 +652,206 @@ func ValidatePackage(zipPath string) (*PackageValidationResult, error) {
 		})
 	}
 
+	// Reject any non-directory ZIP payload entry omitted from metadata.Files so unlisted files
+	// cannot bypass SHA-256 verification.
+	metaEntry := prefix + "metadata.json"
+	batEntry := prefix + "restore.bat"
+	for _, f := range r.File {
+		normName := filepath.ToSlash(f.Name)
+		if f.FileInfo().IsDir() || strings.HasSuffix(normName, "/") {
+			continue
+		}
+		if normName == metaEntry || normName == batEntry {
+			continue
+		}
+		if !covered[normName] {
+			result.AllValid = false
+			result.Validation = append(result.Validation, FileValidationItem{
+				Path:  normName,
+				Valid: false,
+				Error: "unlisted file in zip (missing from metadata.json)",
+			})
+		}
+	}
+
 	return result, nil
+}
+
+// UnpackValidatedPackage validates a LAN/portable ZIP package (Zip-Slip, metadata.json, and SHA-256),
+// then unpacks it into a collision-safe <backupPath>/userdata_backup/remote_<timestamp> directory
+// and writes remote_info.json. Invalid or tampered archives are rejected before creating destDir.
+func UnpackValidatedPackage(zipPath, backupPath, sourceLabel string) (*DownloadedBackupResult, error) {
+	valResult, err := ValidatePackage(zipPath)
+	if err != nil {
+		return nil, err
+	}
+	if valResult == nil || !valResult.Valid || !valResult.AllValid {
+		var failed []string
+		if valResult != nil {
+			for _, item := range valResult.Validation {
+				if !item.Valid {
+					if item.Error != "" {
+						failed = append(failed, fmt.Sprintf("%s (%s)", item.Path, item.Error))
+					} else {
+						failed = append(failed, item.Path)
+					}
+				}
+			}
+		}
+		if len(failed) == 0 {
+			return nil, fmt.Errorf("LAN package integrity check failed")
+		}
+		return nil, fmt.Errorf("LAN package SHA-256 verification failed: %s", strings.Join(failed, ", "))
+	}
+
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return nil, fmt.Errorf("invalid zip archive: %w", err)
+	}
+	defer zr.Close()
+
+	if backupPath == "" {
+		backupPath = "backup"
+	}
+	userdataBackupRoot := filepath.Join(backupPath, "userdata_backup")
+	if err := os.MkdirAll(userdataBackupRoot, 0o755); err != nil {
+		return nil, fmt.Errorf("failed to create userdata_backup directory %s: %w", userdataBackupRoot, err)
+	}
+
+	now := time.Now()
+	baseID := fmt.Sprintf("remote_%s", now.Format("20060102_150405"))
+	accountID := baseID
+	destDir := filepath.Join(userdataBackupRoot, accountID)
+	for suffix := 1; ; suffix++ {
+		mkdirErr := os.Mkdir(destDir, 0o755)
+		if mkdirErr == nil {
+			break
+		}
+		if !os.IsExist(mkdirErr) {
+			return nil, fmt.Errorf("failed to create unpacked directory %s: %w", destDir, mkdirErr)
+		}
+		accountID = fmt.Sprintf("%s_%d", baseID, suffix)
+		destDir = filepath.Join(userdataBackupRoot, accountID)
+	}
+
+	cleanupOnErr := true
+	defer func() {
+		if cleanupOnErr {
+			_ = os.RemoveAll(destDir)
+		}
+	}()
+
+	totalFiles := 0
+	var totalBytes int64
+	cleanDest := filepath.Clean(destDir)
+
+	for _, f := range zr.File {
+		if f.FileInfo().IsDir() {
+			continue
+		}
+
+		norm := filepath.ToSlash(f.Name)
+		var targetRelPath string
+		if idx := strings.Index(norm, "730/"); idx >= 0 {
+			targetRelPath = norm[idx:]
+		} else if idx := strings.Index(norm, "cfg/"); idx >= 0 {
+			targetRelPath = norm[idx:]
+		} else if strings.HasSuffix(norm, "metadata.json") {
+			targetRelPath = "metadata.json"
+		} else if strings.HasSuffix(norm, "restore.bat") {
+			targetRelPath = "restore.bat"
+		} else {
+			targetRelPath = norm
+		}
+
+		if isZipSlip(targetRelPath) {
+			return nil, fmt.Errorf("zip-slip path traversal attempt detected in entry: %s", f.Name)
+		}
+
+		targetFullPath := filepath.Join(cleanDest, filepath.FromSlash(targetRelPath))
+		relCheck, relErr := filepath.Rel(cleanDest, targetFullPath)
+		if relErr != nil || strings.HasPrefix(relCheck, "..") {
+			return nil, fmt.Errorf("zip-slip path escape detected in entry: %s", f.Name)
+		}
+
+		if err := os.MkdirAll(filepath.Dir(targetFullPath), 0o755); err != nil {
+			return nil, fmt.Errorf("failed creating subfolder: %w", err)
+		}
+
+		if err := extractZipEntry(f, targetFullPath); err != nil {
+			return nil, fmt.Errorf("failed extracting entry %s: %w", f.Name, err)
+		}
+
+		totalFiles++
+		totalBytes += f.FileInfo().Size()
+	}
+
+	trimmedLabel := strings.TrimSpace(sourceLabel)
+	metaName := strings.TrimSpace(valResult.Metadata.Name)
+	infoType := "remote"
+	var sourceName string
+
+	if trimmedLabel == "本地导入" {
+		infoType = "portable"
+		if metaName != "" {
+			sourceName = "本地导入 · " + metaName
+		} else {
+			sourceName = "本地导入"
+		}
+	} else {
+		sourceName = trimmedLabel
+		if metaName != "" {
+			sourceName = metaName
+		}
+		if sourceName == "" {
+			sourceName = filepath.Base(zipPath)
+		}
+	}
+
+	downloadTimeStr := now.Format("2006-01-02 15:04:05")
+	info := RemoteInfoMetadata{
+		AccountID:    accountID,
+		Username:     "来自其它设备的备份",
+		SourceName:   sourceName,
+		DownloadTime: downloadTimeStr,
+		Type:         infoType,
+	}
+
+	infoBytes, err := json.MarshalIndent(info, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("failed marshalling remote_info.json: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(destDir, "remote_info.json"), infoBytes, 0o644); err != nil {
+		return nil, fmt.Errorf("failed writing remote_info.json: %w", err)
+	}
+
+	cleanupOnErr = false
+	return &DownloadedBackupResult{
+		AccountID:    accountID,
+		DestDir:      destDir,
+		TotalFiles:   totalFiles,
+		TotalBytes:   totalBytes,
+		SourceName:   sourceName,
+		DownloadTime: downloadTimeStr,
+	}, nil
+}
+
+func extractZipEntry(zf *zip.File, destPath string) error {
+	rc, err := zf.Open()
+	if err != nil {
+		return err
+	}
+	defer rc.Close()
+
+	out, err := os.Create(destPath)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+
+	bufPtr := copyBufPool.Get().(*[]byte)
+	defer copyBufPool.Put(bufPtr)
+
+	_, err = io.CopyBuffer(out, rc, *bufPtr)
+	return err
 }

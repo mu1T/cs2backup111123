@@ -120,3 +120,86 @@ func TestConfigStore_UpdateAbortsOnCorruptJSONInsteadOfWiping(t *testing.T) {
 		t.Fatalf("corrupt config.json should remain untouched on aborted Update, got %q", string(after))
 	}
 }
+
+func TestConfigStore_LANSettingsRoundtripAndPreservesUnknownKeys(t *testing.T) {
+	configDir := testutil.TempDir(t)
+	cfgPath := filepath.Join(configDir, "config.json")
+
+	seed := `{"legacy_python_key": "keep-me", "custom_flag": true, "steam_path": "D:\\Steam"}`
+	if err := os.WriteFile(cfgPath, []byte(seed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cs, err := NewConfigStore(configDir)
+	if err != nil {
+		t.Fatalf("NewConfigStore failed: %v", err)
+	}
+
+	// Initial unset state
+	initial := cs.GetLANSettings()
+	if initial.Port != 0 || initial.ShareName != "" || initial.BindAddress != "" || initial.RateLimit != 0 || initial.PINEnabled != nil || len(initial.ManualDevices) != 0 {
+		t.Fatalf("expected zero LANSettings initially, got %+v", initial)
+	}
+
+	pinDisabled := false
+	err = cs.UpdateLANSettings(func(s *LANSettings) {
+		s.Port = 9876
+		s.ShareName = "Desk-PC"
+		s.BindAddress = "10.147.20.5"
+		s.RateLimit = 5 * 1024 * 1024
+		s.PINEnabled = &pinDisabled
+		s.ManualDevices = []ManualDeviceConfig{
+			{IP: "192.168.1.10", Port: 8765, Name: "Teammate"},
+			{IP: "10.0.0.2", Port: 8766},
+		}
+	})
+	if err != nil {
+		t.Fatalf("UpdateLANSettings failed: %v", err)
+	}
+
+	// Reload from fresh ConfigStore instance to verify disk persistence
+	cs2, err := NewConfigStore(configDir)
+	if err != nil {
+		t.Fatalf("reopen NewConfigStore failed: %v", err)
+	}
+	got := cs2.GetLANSettings()
+	if got.Port != 9876 || got.ShareName != "Desk-PC" || got.BindAddress != "10.147.20.5" || got.RateLimit != 5*1024*1024 {
+		t.Fatalf("LANSettings scalar mismatch: %+v", got)
+	}
+	if got.PINEnabled == nil || *got.PINEnabled != false {
+		t.Fatalf("expected PINEnabled=&false, got %v", got.PINEnabled)
+	}
+	if len(got.ManualDevices) != 2 || got.ManualDevices[0].IP != "192.168.1.10" || got.ManualDevices[0].Name != "Teammate" || got.ManualDevices[1].Port != 8766 {
+		t.Fatalf("ManualDevices mismatch: %+v", got.ManualDevices)
+	}
+
+	// Verify nested "lan_settings" key and ADR-0006 unknown top-level key preservation
+	rawBytes, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw map[string]interface{}
+	if err := json.Unmarshal(rawBytes, &raw); err != nil {
+		t.Fatalf("config.json invalid JSON: %v", err)
+	}
+	if raw["legacy_python_key"] != "keep-me" || raw["custom_flag"] != true || raw["steam_path"] != `D:\Steam` {
+		t.Fatalf("ADR-0006 top-level keys lost or mutated: %+v", raw)
+	}
+	if _, ok := raw["lan_settings"].(map[string]interface{}); !ok {
+		t.Fatalf("expected nested 'lan_settings' JSON object, got %T (%v)", raw["lan_settings"], raw["lan_settings"])
+	}
+
+	// Partial update preserves untouched LANSettings fields
+	pinEnabled := true
+	err = cs2.UpdateLANSettings(func(s *LANSettings) {
+		s.PINEnabled = &pinEnabled
+		s.ManualDevices = s.ManualDevices[:1]
+	})
+	if err != nil {
+		t.Fatalf("second UpdateLANSettings failed: %v", err)
+	}
+	got2 := cs2.GetLANSettings()
+	if got2.Port != 9876 || got2.ShareName != "Desk-PC" || got2.PINEnabled == nil || !*got2.PINEnabled || len(got2.ManualDevices) != 1 {
+		t.Fatalf("partial UpdateLANSettings did not preserve fields: %+v", got2)
+	}
+}

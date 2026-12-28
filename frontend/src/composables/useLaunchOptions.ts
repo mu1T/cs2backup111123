@@ -2,6 +2,11 @@ import { ref } from 'vue'
 import { getLaunchOptions, setLaunchOptions, isSteamRunning, shutdownSteam } from '../utils/wails'
 import { shouldMirrorBackendLog } from '../utils/logMirror'
 import { hasFlag, addFlag, toggleFlag } from '../utils/launchOptions'
+import {
+  CS2_RUNNING_STEAM_SHUTDOWN_BLOCK_MSG,
+  ensureCS2NotRunningForSteamShutdown,
+  isCS2RunningError,
+} from '../utils/cs2Guard'
 
 export interface UseLaunchOptionsOptions {
   showMessage: (msg: string, isError?: boolean) => void
@@ -121,6 +126,14 @@ export function useLaunchOptions(opts: UseLaunchOptionsOptions) {
   ) {
     if (!accountID || accountID === 'game_cfg') return
 
+    if (exitSteam) {
+      const allowed = await ensureCS2NotRunningForSteamShutdown({
+        showMessage: opts.showMessage,
+        logAction: opts.logAction,
+      })
+      if (!allowed) return
+    }
+
     opts.setBusy(true)
     try {
       if (exitSteam) {
@@ -145,10 +158,17 @@ export function useLaunchOptions(opts: UseLaunchOptionsOptions) {
         opts.logAction(`账号 [${accountID}] CS2 启动项已更新为: ${next || '(空)'}`)
       }
     } catch (err) {
-      const detail = (err as Error)?.message || err
-      opts.showMessage(`更新启动项失败: ${detail}`, true)
-      if (shouldMirrorBackendLog()) {
-        opts.logAction(`更新启动项失败: ${detail}`)
+      if (isCS2RunningError(err)) {
+        opts.showMessage(CS2_RUNNING_STEAM_SHUTDOWN_BLOCK_MSG, true)
+        if (shouldMirrorBackendLog()) {
+          opts.logAction(CS2_RUNNING_STEAM_SHUTDOWN_BLOCK_MSG)
+        }
+      } else {
+        const detail = (err as Error)?.message || err
+        opts.showMessage(`更新启动项失败: ${detail}`, true)
+        if (shouldMirrorBackendLog()) {
+          opts.logAction(`更新启动项失败: ${detail}`)
+        }
       }
     } finally {
       opts.setBusy(false)
@@ -185,6 +205,14 @@ export function useLaunchOptions(opts: UseLaunchOptionsOptions) {
   async function executeSave(accountID: string, exitSteam: boolean) {
     if (!accountID || accountID === 'game_cfg') return
 
+    if (exitSteam) {
+      const allowed = await ensureCS2NotRunningForSteamShutdown({
+        showMessage: opts.showMessage,
+        logAction: opts.logAction,
+      })
+      if (!allowed) return
+    }
+
     opts.setBusy(true)
     try {
       if (exitSteam) {
@@ -207,10 +235,17 @@ export function useLaunchOptions(opts: UseLaunchOptionsOptions) {
         opts.logAction(`账号 [${accountID}] CS2 启动项更新成功: ${value}`)
       }
     } catch (err) {
-      const detail = (err as Error)?.message || err
-      opts.showMessage(`保存启动项失败: ${detail}`, true)
-      if (shouldMirrorBackendLog()) {
-        opts.logAction(`保存启动项失败: ${detail}`)
+      if (isCS2RunningError(err)) {
+        opts.showMessage(CS2_RUNNING_STEAM_SHUTDOWN_BLOCK_MSG, true)
+        if (shouldMirrorBackendLog()) {
+          opts.logAction(CS2_RUNNING_STEAM_SHUTDOWN_BLOCK_MSG)
+        }
+      } else {
+        const detail = (err as Error)?.message || err
+        opts.showMessage(`保存启动项失败: ${detail}`, true)
+        if (shouldMirrorBackendLog()) {
+          opts.logAction(`保存启动项失败: ${detail}`)
+        }
       }
     } finally {
       opts.setBusy(false)

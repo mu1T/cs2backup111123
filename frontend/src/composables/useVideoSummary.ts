@@ -3,12 +3,16 @@ import { getVideoPresets, getVideoSettings, saveVideoSettings, applyDefaultVideo
 import { describeResolution, describeRefreshRate, pickDefaultPreset, isPresetApplied } from '../utils/videoSummary'
 import type { VideoPreset } from '../types'
 import { shouldMirrorBackendLog } from '../utils/logMirror'
+import type { ConfirmOptions } from './useConfirm'
+import { confirmIfCS2Running } from '../utils/cs2Guard'
 
 export interface UseVideoSummaryOptions {
   showMessage: (msg: string, isError?: boolean) => void
   logAction: (msg: string) => void
   /** 让卡片上的按钮转圈。视图把它接到全局 actionLoading 上。 */
   setBusy: (busy: boolean) => void
+  /** CS2 运行中写入前弹确认框（可选，未传时按 fail-open 放行）。 */
+  confirm?: (opts: ConfirmOptions) => void
 }
 
 /**
@@ -96,6 +100,12 @@ export function useVideoSummary(opts: UseVideoSummaryOptions) {
     if (!accountID || accountID === 'game_cfg') return
 
     const target = !readOnly.value
+    const ok = await confirmIfCS2Running({
+      confirm: opts.confirm,
+      actionLabel: target ? '开启画质配置只读锁定' : '解除画质配置只读锁定',
+    })
+    if (!ok) return
+
     opts.setBusy(true)
     mirrorLog(
       target
@@ -135,6 +145,12 @@ export function useVideoSummary(opts: UseVideoSummaryOptions) {
   /** 把全局默认预设套到某个账号，并顺手开启只读锁。 */
   async function applyDefaultPresetTo(accountID: string, username: string) {
     if (!accountID) return
+
+    const ok = await confirmIfCS2Running({
+      confirm: opts.confirm,
+      actionLabel: `套用默认视频预设至账号 [${username}]`,
+    })
+    if (!ok) return
 
     opts.setBusy(true)
     mirrorLog(

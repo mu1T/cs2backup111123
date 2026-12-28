@@ -15,11 +15,32 @@ const h = vi.hoisted(() => ({
   GetAppInfo: vi.fn(),
   GetUsers: vi.fn(),
   GetLogs: vi.fn(),
+  GetConfigFileReadOnly: vi.fn(),
+  SaveConfigFileText: vi.fn(),
+  ExportPortablePackage: vi.fn(),
+  ImportPortablePackage: vi.fn(),
+  DeleteRemoteBackup: vi.fn(),
+  DeleteLANPackage: vi.fn(),
+  RemoveManualDevice: vi.fn(),
 }))
 
 vi.mock('../../wailsjs/go/main/App', () => h)
 
-import { isWailsAvailable, getAppInfo, getUsers, getLogs } from './wails'
+import {
+  isWailsAvailable,
+  getAppInfo,
+  getUsers,
+  getLogs,
+  getConfigFileReadOnly,
+  saveConfigFileText,
+  exportPortablePackage,
+  importPortablePackage,
+  deleteRemoteBackup,
+  deleteLANPackage,
+  removeManualDevice,
+  addManualDevice,
+  getDiscoveredDevices,
+} from './wails'
 
 /**
  * 装一个最小的 Wails 运行时桩。
@@ -38,6 +59,13 @@ function installWailsStub() {
         GetAppInfo: () => undefined,
         GetUsers: () => undefined,
         GetLogs: () => undefined,
+        GetConfigFileReadOnly: () => undefined,
+        SaveConfigFileText: () => undefined,
+        ExportPortablePackage: () => undefined,
+        ImportPortablePackage: () => undefined,
+        DeleteRemoteBackup: () => undefined,
+        DeleteLANPackage: () => undefined,
+        RemoveManualDevice: () => undefined,
       },
     },
   }
@@ -141,6 +169,78 @@ describe('绑定层', () => {
       const users = await getUsers()
       expect(h.GetUsers).not.toHaveBeenCalled()
       expect(users.length).toBeGreaterThan(0)
+    })
+  })
+
+  describe('Wave 2 新增绑定封装', () => {
+    it('桌面端：getConfigFileReadOnly 和 saveConfigFileText 透传 restoreReadOnly 默认 false 与显式 true', async () => {
+      installWailsStub()
+      h.GetConfigFileReadOnly.mockResolvedValue(true)
+      h.SaveConfigFileText.mockResolvedValue(undefined)
+
+      await expect(getConfigFileReadOnly('123456789', '730/local/cfg/cs2_video.txt')).resolves.toBe(true)
+      expect(h.GetConfigFileReadOnly).toHaveBeenCalledWith('123456789', 'cs2_video.txt')
+
+      // 3-arg backward compatible default restoreReadOnly = false
+      await saveConfigFileText('123456789', 'local/cfg/cs2_video.txt', 'content-a')
+      expect(h.SaveConfigFileText).toHaveBeenCalledWith('123456789', 'cs2_video.txt', 'content-a', false)
+
+      // 4-arg explicit restoreReadOnly = true
+      await saveConfigFileText('123456789', 'cs2_video.txt', 'content-b', true)
+      expect(h.SaveConfigFileText).toHaveBeenCalledWith('123456789', 'cs2_video.txt', 'content-b', true)
+    })
+
+    it('桌面端：便携包导入/导出与清理绑定透传参数并处理取消返回 null', async () => {
+      installWailsStub()
+      h.ExportPortablePackage.mockResolvedValue('D:\\Exports\\pkg.zip')
+      h.ImportPortablePackage.mockResolvedValueOnce(null).mockResolvedValueOnce({
+        account_id: 'remote_20261226_120000',
+        dest_dir: 'backup/userdata_backup/remote_20261226_120000',
+        total_files: 3,
+        total_bytes: 1024,
+        source_name: '本地导入',
+        download_time: '2026-12-26 12:00:00',
+      })
+      h.DeleteRemoteBackup.mockResolvedValue(undefined)
+      h.DeleteLANPackage.mockResolvedValue(undefined)
+      h.RemoveManualDevice.mockResolvedValue(undefined)
+
+      await expect(exportPortablePackage('123', 'MyPkg', true, true)).resolves.toBe('D:\\Exports\\pkg.zip')
+      expect(h.ExportPortablePackage).toHaveBeenCalledWith('123', 'MyPkg', true, true)
+
+      await expect(importPortablePackage()).resolves.toBeNull()
+      await expect(importPortablePackage()).resolves.toMatchObject({ account_id: 'remote_20261226_120000' })
+
+      await deleteRemoteBackup('remote_20261226_120000')
+      expect(h.DeleteRemoteBackup).toHaveBeenCalledWith('remote_20261226_120000')
+
+      await deleteLANPackage('backup/lan_packages/test.zip')
+      expect(h.DeleteLANPackage).toHaveBeenCalledWith('backup/lan_packages/test.zip')
+
+      await removeManualDevice('192.168.1.50', 8765)
+      expect(h.RemoveManualDevice).toHaveBeenCalledWith('192.168.1.50', 8765)
+    })
+
+    it('浏览器预览：只读状态、便携包与手动设备清理均走 mock 兜底', async () => {
+      await saveConfigFileText('123456789', 'cs2_video.txt', 'v1', true)
+      await expect(getConfigFileReadOnly('123456789', 'cs2_video.txt')).resolves.toBe(true)
+
+      await saveConfigFileText('123456789', 'cs2_video.txt', 'v2')
+      await expect(getConfigFileReadOnly('123456789', 'cs2_video.txt')).resolves.toBe(false)
+
+      const exported = await exportPortablePackage('123456789', 'Demo', true, false)
+      expect(exported).toMatch(/\.zip$/)
+
+      const imported = await importPortablePackage()
+      expect(imported?.account_id).toMatch(/^remote_/)
+      if (imported) {
+        await deleteRemoteBackup(imported.account_id)
+      }
+
+      await addManualDevice('10.0.0.88', 8765)
+      await removeManualDevice('10.0.0.88', 8765)
+      const devs = await getDiscoveredDevices()
+      expect(devs.some((d) => d.ip === '10.0.0.88' && d.port === 8765)).toBe(false)
     })
   })
 })
