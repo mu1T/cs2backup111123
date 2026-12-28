@@ -533,6 +533,10 @@ export namespace crosshair {
 	    exists: boolean;
 	    parsed: ParsedCFG;
 	    share_code: string;
+	    source: string;
+	    sources: Record<string, string>;
+	    from_autoexec: boolean;
+	    autoexec_found_keys: string[];
 	
 	    static createFrom(source: any = {}) {
 	        return new State(source);
@@ -544,6 +548,10 @@ export namespace crosshair {
 	        this.exists = source["exists"];
 	        this.parsed = this.convertValues(source["parsed"], ParsedCFG);
 	        this.share_code = source["share_code"];
+	        this.source = source["source"];
+	        this.sources = source["sources"];
+	        this.from_autoexec = source["from_autoexec"];
+	        this.autoexec_found_keys = source["autoexec_found_keys"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

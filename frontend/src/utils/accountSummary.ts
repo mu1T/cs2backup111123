@@ -1,4 +1,4 @@
-import type { ViewmodelConfig, ViewmodelLoadResult } from '../types'
+import type { CrosshairState, ViewmodelConfig, ViewmodelLoadResult } from '../types'
 
 /**
  * 账号卡片上的三条摘要：画质、准星与持枪视角。
@@ -97,6 +97,38 @@ export function formatViewmodelSummary(vm: ViewmodelConfig | null | undefined): 
   const z = formatCompactNumber(vm.offset_z)
   const hand = vm.left_handed ? '左手' : '右手'
   return `FOV ${fov} · X ${x} Y ${y} Z ${z} · ${hand}`
+}
+
+export interface CrosshairSourceInfo {
+  /** 面向用户的来源文案：'来自 autoexec.cfg' | '来自游戏内 .vcfg' | '引擎默认' | '' */
+  label: string
+  /** 语义分类，供徽标配色使用。 */
+  kind: 'autoexec' | 'vcfg' | 'default' | ''
+  /** 是否由 autoexec.cfg 覆盖生效。 */
+  fromAutoexec: boolean
+}
+
+/**
+ * 将后端四层准星读取结果翻译为面向用户的生效来源标签。
+ */
+export function describeCrosshairSource(
+  state: Pick<CrosshairState, 'source' | 'from_autoexec' | 'sources'> | null | undefined,
+): CrosshairSourceInfo {
+  if (!state) return { label: '', kind: '', fromAutoexec: false }
+  if (state.from_autoexec || state.source === 'autoexec') {
+    return { label: '来自 autoexec.cfg', kind: 'autoexec', fromAutoexec: true }
+  }
+  if (state.source === 'user_convars' || state.source === 'machine_convars') {
+    return { label: '来自游戏内 .vcfg', kind: 'vcfg', fromAutoexec: false }
+  }
+  const sourceValues = Object.values(state.sources || {})
+  if (sourceValues.some((src) => src === 'autoexec')) {
+    return { label: '来自 autoexec.cfg', kind: 'autoexec', fromAutoexec: true }
+  }
+  if (sourceValues.some((src) => src === 'user_convars' || src === 'machine_convars')) {
+    return { label: '来自游戏内 .vcfg', kind: 'vcfg', fromAutoexec: false }
+  }
+  return { label: '引擎默认', kind: 'default', fromAutoexec: false }
 }
 
 /**

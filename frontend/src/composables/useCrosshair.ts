@@ -1,8 +1,9 @@
 import { ref } from 'vue'
 import { describeCrosshair } from '../utils/crosshairGeometry'
+import { describeCrosshairSource } from '../utils/accountSummary'
 import { getCrosshairState } from '../utils/wails'
 import { shouldMirrorBackendLog } from '../utils/logMirror'
-import type { Crosshair, CrosshairSaveResult } from '../types'
+import type { Crosshair, CrosshairSaveResult, CrosshairSource } from '../types'
 
 export interface UseCrosshairOptions {
   /** 弹一条提示条。 */
@@ -14,31 +15,43 @@ export interface UseCrosshairOptions {
 /**
  * 准星摘要条与准星编辑器弹窗。
  *
- * 准星是全局 `game/csgo/cfg/autoexec.cfg` 里的设置，与选中账号无关，
- * 所以加载时机跟画质摘要一致：进页面一次、保存后一次、换 CS2 目录后一次。
- *
- * 从 LocalBackupView 里搬出来的：它原来和另外六十多个 ref 挤在同一个作用域，
- * 「准星摘要什么时候刷新」这件事要翻遍整个文件才能确认。
+ * 读取链路按四层只读优先级（default < machine_convars < user_convars < autoexec.cfg）
+ * 结合选中账号聚合生效准星；写入仍只落盘到全局 `game/csgo/cfg/autoexec.cfg` 受管区块。
  */
 export function useCrosshair(opts: UseCrosshairOptions) {
   const modalVisible = ref(false)
+  const currentAccountId = ref('')
   const summary = ref('')
   const shareCode = ref('')
   const toggle = ref('')
+  const source = ref<CrosshairSource | ''>('')
+  const sourceLabel = ref('')
+  const sourceKind = ref<'autoexec' | 'vcfg' | 'default' | ''>('')
+  const fromAutoexec = ref(false)
   const currentCrosshair = ref<Crosshair | null>(null)
 
-  /** 重读 autoexec.cfg 里的准星设置。读不到不算错——没配 Steam 路径时本来就读不到。 */
-  async function load() {
+  /** 读取当前账号的生效准星设置（空 accountID 时退回仅读 autoexec.cfg）。 */
+  async function load(accountID = '') {
+    currentAccountId.value = accountID
     try {
-      const state = await getCrosshairState()
+      const state = await getCrosshairState(accountID)
       summary.value = describeCrosshair(state.parsed.crosshair)
       shareCode.value = state.share_code
       toggle.value = state.parsed.display_toggle
       currentCrosshair.value = state.parsed.crosshair
+      const info = describeCrosshairSource(state)
+      source.value = state.source ?? (info.fromAutoexec ? 'autoexec' : 'default')
+      sourceLabel.value = info.label
+      sourceKind.value = info.kind
+      fromAutoexec.value = info.fromAutoexec
     } catch (err) {
       summary.value = ''
       shareCode.value = ''
       toggle.value = ''
+      source.value = ''
+      sourceLabel.value = ''
+      sourceKind.value = ''
+      fromAutoexec.value = false
       currentCrosshair.value = null
       console.warn('Failed to load crosshair state:', err)
     }
@@ -59,8 +72,8 @@ export function useCrosshair(opts: UseCrosshairOptions) {
    * 历史上就是因为一次 `null.length` 抛了 TypeError，Vue 中止 patch，
    * 整个界面卡在「读取中…」，看起来像「点了没反应」。
    */
-  async function handleSaved(result: CrosshairSaveResult) {
-    await load()
+  async function handleSaved(result: CrosshairSaveResult, accountID?: string) {
+    await load(accountID ?? currentAccountId.value)
 
     const replaced = result.report?.replaced_keys?.length ?? 0
     const appended = result.report?.appended_keys?.length ?? 0
@@ -77,5 +90,20 @@ export function useCrosshair(opts: UseCrosshairOptions) {
     }
   }
 
-  return { modalVisible, summary, shareCode, toggle, currentCrosshair, load, open, close, handleSaved }
+  return {
+    modalVisible,
+    currentAccountId,
+    summary,
+    shareCode,
+    toggle,
+    source,
+    sourceLabel,
+    sourceKind,
+    fromAutoexec,
+    currentCrosshair,
+    load,
+    open,
+    close,
+    handleSaved,
+  }
 }

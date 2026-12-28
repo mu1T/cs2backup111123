@@ -1577,15 +1577,17 @@ const readMockCrosshair = (): Crosshair => {
   }
 }
 
-export const getCrosshairState = async (): Promise<CrosshairState> => {
+export const getCrosshairState = async (accountID = ''): Promise<CrosshairState> => {
   if (window.go?.main?.App?.GetCrosshairState) {
-    return wire<CrosshairState>(await App.GetCrosshairState())
+    return wire<CrosshairState>(await App.GetCrosshairState(accountID))
   }
   const crosshair = readMockCrosshair()
   const allKeys = Object.keys(crosshair).filter((k) => k !== 'format')
+  const hasMock = localStorage.getItem(CROSSHAIR_MOCK_KEY) !== null
+  const source = hasMock ? 'autoexec' : accountID && accountID !== 'game_cfg' ? 'user_convars' : 'default'
   return {
     path: 'C://Steam//steamapps//common//Counter-Strike Global Offensive\\game\\csgo\\cfg\\autoexec.cfg',
-    exists: localStorage.getItem(CROSSHAIR_MOCK_KEY) !== null,
+    exists: hasMock,
     parsed: {
       crosshair,
       found_keys: [],
@@ -1594,6 +1596,10 @@ export const getCrosshairState = async (): Promise<CrosshairState> => {
       display_toggle_present: true,
     },
     share_code: await encodeCrosshairCode(crosshair),
+    source,
+    sources: {},
+    from_autoexec: hasMock,
+    autoexec_found_keys: [],
   }
 }
 

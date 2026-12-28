@@ -27,6 +27,8 @@ import type {
   LogEntry,
   LogChange,
   Crosshair,
+  CrosshairParsedCFG,
+  CrosshairState,
   CrosshairWriteReport,
   UserCardInfo,
   SnapshotInfo,
@@ -60,6 +62,8 @@ assertCovers<Covers<AppSettings, settings.AppSettings>>()
 assertCovers<Covers<LogEntry, logger.LogEntry>>()
 assertCovers<Covers<LogChange, logger.LogChange>>()
 assertCovers<Covers<Crosshair, crosshair.Crosshair>>()
+assertCovers<Covers<CrosshairParsedCFG, crosshair.ParsedCFG>>()
+assertCovers<Covers<CrosshairState, crosshair.State>>()
 assertCovers<Covers<CrosshairWriteReport, crosshair.WriteReport>>()
 assertCovers<Covers<SnapshotInfo, backup.SnapshotInfo>>()
 assertCovers<Covers<RestoreResult, backup.RestoreResult>>()

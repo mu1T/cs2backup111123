@@ -19,6 +19,7 @@ import SvgIcon from './SvgIcon.vue'
 import NumericField from './NumericField.vue'
 import CrosshairScenePreview from './CrosshairScenePreview.vue'
 import { fieldsOfGroup } from '../utils/crosshairFields'
+import { describeCrosshairSource } from '../utils/accountSummary'
 import { useFocusTrap } from '../utils/a11y'
 import { shouldMirrorBackendLog } from '../utils/logMirror'
 import { useEscapeHandler } from '../utils/modalStack'
@@ -178,6 +179,20 @@ const toggleLabel = computed(() => {
   return parsed.display_toggle
 })
 
+const sourceInfo = computed(() => describeCrosshairSource(loaded.value))
+const showPendingAutoexecWarning = computed(
+  () => Boolean(loaded.value && !loaded.value.exists && sourceInfo.value.kind !== 'vcfg')
+)
+const sourceBadgeTooltip = computed(() => {
+  if (sourceInfo.value.kind === 'autoexec') {
+    return '当前准星受 autoexec.cfg 覆盖生效；保存时仍只写入 autoexec.cfg 受管区块'
+  }
+  if (sourceInfo.value.kind === 'vcfg') {
+    return '当前准星读取自账号游戏内 .vcfg；保存时仅写入 autoexec.cfg 受管区块，不修改 .vcfg'
+  }
+  return '未在 autoexec.cfg 或游戏内 .vcfg 中发现自定义准星，当前展示引擎默认值'
+})
+
 const builtinPresets = computed(() => presets.value.filter((p) => p.builtin))
 const userPresets = computed(() => presets.value.filter((p) => !p.builtin))
 
@@ -250,9 +265,11 @@ function scheduleRefresh() {
 async function loadState() {
   loading.value = true
   try {
-    const state = await getCrosshairState()
+    const state = await getCrosshairState(props.accountId)
     loaded.value = {
       ...state,
+      sources: state.sources ?? {},
+      autoexec_found_keys: asArray(state.autoexec_found_keys),
       parsed: {
         ...state.parsed,
         found_keys: asArray(state.parsed?.found_keys),
@@ -457,6 +474,15 @@ watch(
   { immediate: true }
 )
 
+watch(
+  () => props.accountId,
+  (nextId, prevId) => {
+    if (props.visible && nextId !== prevId) {
+      loadState()
+    }
+  }
+)
+
 watch(model, scheduleRefresh, { deep: true })
 </script>
 
@@ -480,15 +506,23 @@ watch(model, scheduleRefresh, { deep: true })
               <h3 id="crosshair-dialog-title" class="modal-title">准星设置</h3>
               <span class="user-badge mono-font">{{ username || '未选择账号' }}</span>
               <span class="scope-badge">全局设置</span>
+              <span
+                v-if="sourceInfo.label"
+                class="source-badge"
+                :class="`source-${sourceInfo.kind}`"
+                :title="sourceBadgeTooltip"
+              >
+                {{ sourceInfo.label }}
+              </span>
             </div>
-            <p class="modal-subtitle">写入 game/csgo/cfg/autoexec.cfg，重启 CS2 生效，或控制台输入 exec autoexec 生效</p>
+            <p class="modal-subtitle">自动读取 autoexec.cfg 与游戏内 .vcfg，保存仅写入 game/csgo/cfg/autoexec.cfg</p>
           </div>
         </div>
         <div class="header-right">
-          <span class="status-chip" :class="{ warning: loaded && !loaded.exists }">
-            <SvgIcon :name="loaded && !loaded.exists ? 'alert-triangle' : 'check'" :size="11" />
+          <span class="status-chip" :class="{ warning: showPendingAutoexecWarning }">
+            <SvgIcon :name="showPendingAutoexecWarning ? 'alert-triangle' : 'check'" :size="11" />
             <span v-if="loading">读取中…</span>
-            <span v-else-if="loaded && !loaded.exists">autoexec.cfg 待创建</span>
+            <span v-else-if="showPendingAutoexecWarning">autoexec.cfg 待创建</span>
             <span v-else>已读取 {{ foundCount }}/{{ totalCount }} 项</span>
           </span>
           <span class="status-chip" title="准星显示开关由 autoexec.cfg 决定，工具只读不改">
@@ -950,7 +984,8 @@ watch(model, scheduleRefresh, { deep: true })
 }
 
 .user-badge,
-.scope-badge {
+.scope-badge,
+.source-badge {
   display: inline-flex;
   align-items: center;
   padding: 1px 7px;
@@ -966,6 +1001,24 @@ watch(model, scheduleRefresh, { deep: true })
   color: var(--accent-light);
   background: var(--tone-info-weak);
   border-color: var(--tone-info-stroke);
+}
+
+.source-badge.source-autoexec {
+  color: var(--level-success, #3fb950);
+  background: var(--status-success-fill, rgba(63, 185, 80, 0.12));
+  border-color: var(--status-success-stroke, rgba(63, 185, 80, 0.35));
+}
+
+.source-badge.source-vcfg {
+  color: var(--accent-light);
+  background: var(--tone-info-weak);
+  border-color: var(--tone-info-stroke);
+}
+
+.source-badge.source-default {
+  color: var(--color-text-muted);
+  background: var(--surface-2);
+  border-color: var(--stroke-1);
 }
 
 .header-right {

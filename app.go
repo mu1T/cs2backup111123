@@ -803,9 +803,11 @@ func (a *App) ApplyDefaultVideoPreset(accountID string, setReadOnly bool) error 
 
 // Crosshair Settings bindings
 
-// GetCrosshairState reads the crosshair settings currently present in autoexec.cfg
-func (a *App) GetCrosshairState() (*crosshair.State, error) {
-	return a.appService.GetCrosshairState()
+// GetCrosshairState reads the effective crosshair settings across the four-layer
+// read-only stack (defaults < machine_convars < user_convars < autoexec.cfg) for accountID.
+// Passing an empty accountID preserves legacy autoexec.cfg-only behavior.
+func (a *App) GetCrosshairState(accountID string) (*crosshair.State, error) {
+	return a.appService.GetCrosshairState(accountID)
 }
 
 // SaveCrosshair writes the crosshair into autoexec.cfg, replacing existing keys in place
