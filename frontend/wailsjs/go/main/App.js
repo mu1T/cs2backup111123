@@ -34,8 +34,16 @@ export function ClearLogs() {
   return window['go']['main']['App']['ClearLogs']();
 }
 
+export function CompareAccountProfiles(arg1, arg2) {
+  return window['go']['main']['App']['CompareAccountProfiles'](arg1, arg2);
+}
+
 export function CompareSnapshot(arg1, arg2) {
   return window['go']['main']['App']['CompareSnapshot'](arg1, arg2);
+}
+
+export function CompareSnapshotSemanticDiff(arg1, arg2, arg3) {
+  return window['go']['main']['App']['CompareSnapshotSemanticDiff'](arg1, arg2, arg3);
 }
 
 export function CompareSnapshots(arg1, arg2, arg3) {

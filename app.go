@@ -926,6 +926,17 @@ func (a *App) DiagnoseAccountConfig(accountID string) (*vcfg.DoctorReport, error
 	return a.appService.DiagnoseAccountConfig(accountID)
 }
 
+// CompareAccountProfiles computes a read-only cross-account Semantic Diff between two live Steam accounts
+func (a *App) CompareAccountProfiles(leftAccountID, rightAccountID string) (*vcfg.SemanticDiffReport, error) {
+	return a.appService.CompareAccountProfiles(leftAccountID, rightAccountID)
+}
+
+// CompareSnapshotSemanticDiff computes a strictly .vcfg-only Semantic Diff for Snapshot vs Live (targetSnapshotID == "")
+// or Snapshot A vs Snapshot B (targetSnapshotID != "")
+func (a *App) CompareSnapshotSemanticDiff(accountID, snapshotID, targetSnapshotID string) (*vcfg.SemanticDiffReport, error) {
+	return a.appService.CompareSnapshotSemanticDiff(accountID, snapshotID, targetSnapshotID)
+}
+
 // SetAssets sets embedded frontend SPA assets on the LAN server
 func (a *App) SetAssets(assets fs.FS) {
 	a.appService.SetAssets(assets)

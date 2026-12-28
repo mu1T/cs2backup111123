@@ -1260,6 +1260,7 @@ onUnmounted(() => {
       :visible="configOverviewVisible"
       :account-id="selectedAccountId"
       :username="selectedUser?.username || ''"
+      :accounts="users"
       :initial-profile="configOverviewProfile"
       :initial-doctor-report="configOverviewDoctorReport"
       :initial-tab="configOverviewInitialTab"

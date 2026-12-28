@@ -1,16 +1,18 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import ConfigOverviewModal from './ConfigOverviewModal.vue'
-import type { ConfigProfile, DoctorReport } from '../types'
+import type { ConfigProfile, DoctorReport, SemanticDiffReport, UserCardInfo } from '../types'
 import { MOUSE_DPI_STORAGE_KEY } from '../utils/configOverview'
 import { resetEscapeStackForTesting } from '../utils/modalStack'
 
 const mockGetAccountConfigProfile = vi.fn()
 const mockDiagnoseAccountConfig = vi.fn()
+const mockCompareAccountProfiles = vi.fn()
 
 vi.mock('../utils/wails', () => ({
   getAccountConfigProfile: (...args: unknown[]) => mockGetAccountConfigProfile(...args),
   diagnoseAccountConfig: (...args: unknown[]) => mockDiagnoseAccountConfig(...args),
+  compareAccountProfiles: (...args: unknown[]) => mockCompareAccountProfiles(...args),
 }))
 
 function createFixtureProfile(overrides: Partial<ConfigProfile> = {}): ConfigProfile {
@@ -146,6 +148,7 @@ describe('ConfigOverviewModal', () => {
       healthy: true,
       findings: [],
     } satisfies DoctorReport)
+    mockCompareAccountProfiles.mockReset()
     writeTextMock.mockClear()
     Object.defineProperty(navigator, 'clipboard', {
       value: { writeText: writeTextMock },
@@ -332,5 +335,128 @@ describe('ConfigOverviewModal', () => {
     await wrapper.find('[data-testid="tab-btn-doctor"]').trigger('click')
     expect(wrapper.find('[data-testid="doctor-healthy"]').exists()).toBe(true)
     expect(wrapper.text()).toContain('配置健康')
+  })
+
+  it('switches to Cross-Account Comparison tab, selects another local Steam account, and renders semantic diff', async () => {
+    const mockReport: SemanticDiffReport = {
+      mode: 'cross_account',
+      left_label: '123456789',
+      right_label: '987654321',
+      live_autoexec_exists: true,
+      left_launch_options_raw: '-freq 240 +exec autoexec.cfg',
+      right_launch_options_raw: '-freq 144 +exec autoexec.cfg',
+      left_aliases: {},
+      right_aliases: {},
+      convars: [
+        {
+          name: 'cl_radar_scale',
+          status: 'modified',
+          left_value: '0.4',
+          right_value: '0.6',
+          left_source: 'user_convars',
+          right_source: 'user_convars',
+          shared_autoexec_override: false,
+          underlying_vcfg_differs: false,
+        },
+        {
+          name: 'sensitivity',
+          status: 'same',
+          left_value: '2.0',
+          right_value: '2.0',
+          left_source: 'autoexec',
+          right_source: 'autoexec',
+          left_vcfg_value: '1.5',
+          right_vcfg_value: '2.2',
+          shared_autoexec_override: true,
+          underlying_vcfg_differs: true,
+        },
+      ],
+      bindings: [
+        {
+          key: 'mouse4',
+          raw_key: 'MOUSE4',
+          status: 'modified',
+          left_action: 'slot7',
+          right_action: 'slot8',
+          left_is_unbound: false,
+          right_is_unbound: false,
+          left_source: 'user_keys',
+          right_source: 'user_keys',
+          shared_autoexec_override: false,
+          underlying_vcfg_differs: false,
+        },
+      ],
+      launch_options: [
+        {
+          key: '-freq',
+          kind: 'flag',
+          status: 'modified',
+          left_value: '240',
+          right_value: '144',
+        },
+      ],
+      summary: {
+        convar_total: 2,
+        convar_changed: 1,
+        convar_added: 0,
+        convar_removed: 0,
+        convar_modified: 1,
+        convar_same: 1,
+        binding_total: 1,
+        binding_changed: 1,
+        binding_added: 0,
+        binding_removed: 0,
+        binding_modified: 1,
+        binding_same: 0,
+        launch_option_total: 1,
+        launch_option_changed: 1,
+        shared_autoexec_overrides: 1,
+        underlying_vcfg_diff_count: 1,
+      },
+    }
+    mockCompareAccountProfiles.mockResolvedValue(mockReport)
+
+    const accounts: UserCardInfo[] = [
+      { account_id: '123456789', steam64: '76561198000000001', username: 'MainAcc', avatar_url: '', is_recent: true, notes: '', account_name: 'main', remember_password: true },
+      { account_id: '987654321', steam64: '76561198000000002', username: 'AltAcc', avatar_url: '', is_recent: false, notes: '', account_name: 'alt1', remember_password: false },
+      { account_id: '555555555', steam64: '76561198000000003', username: 'SmurfAcc', avatar_url: '', is_recent: false, notes: '', account_name: 'alt2', remember_password: false },
+    ]
+
+    const wrapper = mount(ConfigOverviewModal, {
+      props: { visible: true, accountId: '123456789', username: 'MainAcc', accounts },
+    })
+    await flushPromises()
+
+    await wrapper.get('[data-testid="tab-compare"]').trigger('click')
+    await flushPromises()
+
+    expect(mockCompareAccountProfiles).toHaveBeenCalledWith('123456789', '987654321')
+    expect(wrapper.text()).toContain('cl_radar_scale')
+    expect(wrapper.text()).toContain('共享 autoexec 覆盖')
+    expect(wrapper.text()).toContain('-freq')
+
+    // Switching right-side account triggers a fresh cross-account diff
+    await wrapper.get('[data-testid="compare-target-select"]').setValue('555555555')
+    await flushPromises()
+    expect(mockCompareAccountProfiles).toHaveBeenLastCalledWith('123456789', '555555555')
+  })
+
+  it('shows guidance when no other local Steam accounts are available to compare', async () => {
+    const wrapper = mount(ConfigOverviewModal, {
+      props: {
+        visible: true,
+        accountId: '123456789',
+        username: 'OnlyAcc',
+        accounts: [
+          { account_id: '123456789', steam64: '76561198000000001', username: 'OnlyAcc', avatar_url: '', is_recent: true, notes: '', account_name: 'only', remember_password: true },
+        ],
+      },
+    })
+    await flushPromises()
+
+    await wrapper.get('[data-testid="tab-compare"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('仅检测到当前一个本地 Steam 账号')
   })
 })

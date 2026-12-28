@@ -1220,6 +1220,206 @@ export namespace vcfg {
 	
 	
 	
+	
+	export class SemanticBindingDiff {
+	    key: string;
+	    raw_key: string;
+	    status: string;
+	    left_action: string;
+	    right_action: string;
+	    left_is_unbound: boolean;
+	    right_is_unbound: boolean;
+	    left_source: string;
+	    right_source: string;
+	    left_source_file?: string;
+	    right_source_file?: string;
+	    left_vcfg_action?: string;
+	    right_vcfg_action?: string;
+	    left_vcfg_source?: string;
+	    right_vcfg_source?: string;
+	    shared_autoexec_override: boolean;
+	    underlying_vcfg_differs: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new SemanticBindingDiff(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.raw_key = source["raw_key"];
+	        this.status = source["status"];
+	        this.left_action = source["left_action"];
+	        this.right_action = source["right_action"];
+	        this.left_is_unbound = source["left_is_unbound"];
+	        this.right_is_unbound = source["right_is_unbound"];
+	        this.left_source = source["left_source"];
+	        this.right_source = source["right_source"];
+	        this.left_source_file = source["left_source_file"];
+	        this.right_source_file = source["right_source_file"];
+	        this.left_vcfg_action = source["left_vcfg_action"];
+	        this.right_vcfg_action = source["right_vcfg_action"];
+	        this.left_vcfg_source = source["left_vcfg_source"];
+	        this.right_vcfg_source = source["right_vcfg_source"];
+	        this.shared_autoexec_override = source["shared_autoexec_override"];
+	        this.underlying_vcfg_differs = source["underlying_vcfg_differs"];
+	    }
+	}
+	export class SemanticConvarDiff {
+	    name: string;
+	    status: string;
+	    left_value: string;
+	    right_value: string;
+	    left_source: string;
+	    right_source: string;
+	    left_source_file?: string;
+	    right_source_file?: string;
+	    left_vcfg_value?: string;
+	    right_vcfg_value?: string;
+	    left_vcfg_source?: string;
+	    right_vcfg_source?: string;
+	    shared_autoexec_override: boolean;
+	    underlying_vcfg_differs: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new SemanticConvarDiff(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.status = source["status"];
+	        this.left_value = source["left_value"];
+	        this.right_value = source["right_value"];
+	        this.left_source = source["left_source"];
+	        this.right_source = source["right_source"];
+	        this.left_source_file = source["left_source_file"];
+	        this.right_source_file = source["right_source_file"];
+	        this.left_vcfg_value = source["left_vcfg_value"];
+	        this.right_vcfg_value = source["right_vcfg_value"];
+	        this.left_vcfg_source = source["left_vcfg_source"];
+	        this.right_vcfg_source = source["right_vcfg_source"];
+	        this.shared_autoexec_override = source["shared_autoexec_override"];
+	        this.underlying_vcfg_differs = source["underlying_vcfg_differs"];
+	    }
+	}
+	export class SemanticDiffSummary {
+	    convar_total: number;
+	    convar_changed: number;
+	    convar_added: number;
+	    convar_removed: number;
+	    convar_modified: number;
+	    convar_same: number;
+	    binding_total: number;
+	    binding_changed: number;
+	    binding_added: number;
+	    binding_removed: number;
+	    binding_modified: number;
+	    binding_same: number;
+	    launch_option_total: number;
+	    launch_option_changed: number;
+	    shared_autoexec_overrides: number;
+	    underlying_vcfg_diff_count: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new SemanticDiffSummary(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.convar_total = source["convar_total"];
+	        this.convar_changed = source["convar_changed"];
+	        this.convar_added = source["convar_added"];
+	        this.convar_removed = source["convar_removed"];
+	        this.convar_modified = source["convar_modified"];
+	        this.convar_same = source["convar_same"];
+	        this.binding_total = source["binding_total"];
+	        this.binding_changed = source["binding_changed"];
+	        this.binding_added = source["binding_added"];
+	        this.binding_removed = source["binding_removed"];
+	        this.binding_modified = source["binding_modified"];
+	        this.binding_same = source["binding_same"];
+	        this.launch_option_total = source["launch_option_total"];
+	        this.launch_option_changed = source["launch_option_changed"];
+	        this.shared_autoexec_overrides = source["shared_autoexec_overrides"];
+	        this.underlying_vcfg_diff_count = source["underlying_vcfg_diff_count"];
+	    }
+	}
+	export class SemanticLaunchOptionDiff {
+	    key: string;
+	    kind: string;
+	    status: string;
+	    left_value: string;
+	    right_value: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SemanticLaunchOptionDiff(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.kind = source["kind"];
+	        this.status = source["status"];
+	        this.left_value = source["left_value"];
+	        this.right_value = source["right_value"];
+	    }
+	}
+	export class SemanticDiffReport {
+	    mode: string;
+	    left_label: string;
+	    right_label: string;
+	    live_autoexec_exists: boolean;
+	    autoexec_notice?: string;
+	    left_launch_options_raw?: string;
+	    right_launch_options_raw?: string;
+	    left_aliases: Record<string, AliasEntry>;
+	    right_aliases: Record<string, AliasEntry>;
+	    convars: SemanticConvarDiff[];
+	    bindings: SemanticBindingDiff[];
+	    launch_options: SemanticLaunchOptionDiff[];
+	    summary: SemanticDiffSummary;
+	
+	    static createFrom(source: any = {}) {
+	        return new SemanticDiffReport(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.mode = source["mode"];
+	        this.left_label = source["left_label"];
+	        this.right_label = source["right_label"];
+	        this.live_autoexec_exists = source["live_autoexec_exists"];
+	        this.autoexec_notice = source["autoexec_notice"];
+	        this.left_launch_options_raw = source["left_launch_options_raw"];
+	        this.right_launch_options_raw = source["right_launch_options_raw"];
+	        this.left_aliases = this.convertValues(source["left_aliases"], AliasEntry, true);
+	        this.right_aliases = this.convertValues(source["right_aliases"], AliasEntry, true);
+	        this.convars = this.convertValues(source["convars"], SemanticConvarDiff);
+	        this.bindings = this.convertValues(source["bindings"], SemanticBindingDiff);
+	        this.launch_options = this.convertValues(source["launch_options"], SemanticLaunchOptionDiff);
+	        this.summary = this.convertValues(source["summary"], SemanticDiffSummary);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
 
 }
 
