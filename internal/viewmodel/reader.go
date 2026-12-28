@@ -1,14 +1,14 @@
 package viewmodel
 
 import (
-	"bufio"
-	"bytes"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"cs2backup/internal/vcfg"
 )
 
 const (
@@ -43,281 +43,18 @@ var AllKeys = []string{
 	KeyLeftHanded,
 }
 
-type vdfTokenType int
-
-const (
-	vdfTokenEOF vdfTokenType = iota
-	vdfTokenString
-	vdfTokenOpenBrace
-	vdfTokenCloseBrace
-)
-
-type vdfToken struct {
-	typ vdfTokenType
-	val string
-}
-
-type vdfTokenizer struct {
-	reader *bufio.Reader
-	buf    bytes.Buffer
-}
-
-func newVDFTokenizer(r io.Reader) *vdfTokenizer {
-	return &vdfTokenizer{reader: bufio.NewReaderSize(r, 4096)}
-}
-
-func (t *vdfTokenizer) nextToken() (vdfToken, error) {
-	t.buf.Reset()
-
-	for {
-		b, err := t.reader.ReadByte()
-		if err != nil {
-			if errors.Is(err, io.EOF) {
-				return vdfToken{typ: vdfTokenEOF}, nil
-			}
-			return vdfToken{}, err
-		}
-
-		// Skip UTF-8 BOM at stream start or whitespace
-		if b == ' ' || b == '\t' || b == '\r' || b == '\n' {
-			continue
-		}
-		if b == 0xEF {
-			peek, err := t.reader.Peek(2)
-			if err == nil && len(peek) == 2 && peek[0] == 0xBB && peek[1] == 0xBF {
-				_, _ = t.reader.Discard(2)
-				continue
-			}
-		}
-
-		// Line comment `//`
-		if b == '/' {
-			peek, err := t.reader.Peek(1)
-			if err == nil && len(peek) > 0 && peek[0] == '/' {
-				_, _ = t.reader.ReadByte()
-				for {
-					cb, err := t.reader.ReadByte()
-					if err != nil || cb == '\n' {
-						break
-					}
-				}
-				continue
-			}
-		}
-
-		if b == '{' {
-			return vdfToken{typ: vdfTokenOpenBrace, val: "{"}, nil
-		}
-		if b == '}' {
-			return vdfToken{typ: vdfTokenCloseBrace, val: "}"}, nil
-		}
-
-		if b == '"' {
-			for {
-				cb, err := t.reader.ReadByte()
-				if err != nil {
-					return vdfToken{typ: vdfTokenString, val: t.buf.String()}, nil
-				}
-				if cb == '\\' {
-					escaped, err := t.reader.ReadByte()
-					if err != nil {
-						t.buf.WriteByte(cb)
-						break
-					}
-					switch escaped {
-					case '"':
-						t.buf.WriteByte('"')
-					case '\\':
-						t.buf.WriteByte('\\')
-					case 'n':
-						t.buf.WriteByte('\n')
-					case 't':
-						t.buf.WriteByte('\t')
-					default:
-						t.buf.WriteByte('\\')
-						t.buf.WriteByte(escaped)
-					}
-					continue
-				}
-				if cb == '"' {
-					return vdfToken{typ: vdfTokenString, val: t.buf.String()}, nil
-				}
-				t.buf.WriteByte(cb)
-			}
-		}
-
-		t.buf.WriteByte(b)
-		for {
-			peek, err := t.reader.Peek(1)
-			if err != nil {
-				break
-			}
-			pb := peek[0]
-			if pb == ' ' || pb == '\t' || pb == '\r' || pb == '\n' || pb == '{' || pb == '}' || pb == '"' {
-				break
-			}
-			_, _ = t.reader.ReadByte()
-			t.buf.WriteByte(pb)
-		}
-		return vdfToken{typ: vdfTokenString, val: t.buf.String()}, nil
-	}
-}
-
-func skipVDFSection(tok *vdfTokenizer) error {
-	depth := 1
-	for depth > 0 {
-		t, err := tok.nextToken()
-		if err != nil {
-			return err
-		}
-		switch t.typ {
-		case vdfTokenEOF:
-			return nil
-		case vdfTokenOpenBrace:
-			depth++
-		case vdfTokenCloseBrace:
-			depth--
-		}
-	}
-	return nil
-}
-
-type versionedValue struct {
-	version int
-	value   string
-}
-
-// stripVersionSuffix 剥离 Source 2 ConVar 键名末尾的 `$<digits>` 版本后缀。
-//
-// 例如 `viewmodel_fov$3` -> (`viewmodel_fov`, 3)。
-// 无合法数字后缀时返回 `(strings.ToLower(key), -1)`，保证任何带版本号的条目优先于无后缀条目。
-func stripVersionSuffix(rawKey string) (string, int) {
-	key := strings.ToLower(strings.TrimSpace(rawKey))
-	idx := strings.LastIndexByte(key, '$')
-	if idx <= 0 || idx == len(key)-1 {
-		return key, -1
-	}
-	suffix := key[idx+1:]
-	for i := 0; i < len(suffix); i++ {
-		if suffix[i] < '0' || suffix[i] > '9' {
-			return key, -1
-		}
-	}
-	ver, err := strconv.Atoi(suffix)
-	if err != nil {
-		return key, -1
-	}
-	return key[:idx], ver
-}
-
 // ParseVCFGConvars 解析 CS2 `.vcfg` 文件中 `config -> convars` 节区的键值对。
 //
-// 自动剥离 Source 2 键名末尾的 `$<digits>` 版本后缀，并将键名归一为小写；
-// 同一规范键存在多个版本时保留版本号最高者。
+// 委托给共享只读解析器 `internal/vcfg.ParseVCFGReader`：自动剥离 Source 2 键名末尾的
+// `$<digits>` 版本后缀并将键名归一为小写；同一规范键存在多个版本时保留版本号最高者。
 func ParseVCFGConvars(r io.Reader) (map[string]string, error) {
-	tok := newVDFTokenizer(r)
-	best := make(map[string]versionedValue)
-
-	var parseConvarsBlock func() error
-	parseConvarsBlock = func() error {
-		for {
-			t, err := tok.nextToken()
-			if err != nil {
-				return err
-			}
-			if t.typ == vdfTokenEOF || t.typ == vdfTokenCloseBrace {
-				return nil
-			}
-			if t.typ != vdfTokenString {
-				continue
-			}
-			valTok, err := tok.nextToken()
-			if err != nil {
-				return err
-			}
-			if valTok.typ == vdfTokenOpenBrace {
-				if err := skipVDFSection(tok); err != nil {
-					return err
-				}
-				continue
-			}
-			if valTok.typ != vdfTokenString {
-				continue
-			}
-			baseKey, ver := stripVersionSuffix(t.val)
-			prev, exists := best[baseKey]
-			if !exists || ver >= prev.version {
-				best[baseKey] = versionedValue{version: ver, value: valTok.val}
-			}
-		}
+	parsed, err := vcfg.ParseVCFGReader(r)
+	if err != nil {
+		return nil, err
 	}
-
-	var parseConfigBlock func() error
-	parseConfigBlock = func() error {
-		for {
-			t, err := tok.nextToken()
-			if err != nil {
-				return err
-			}
-			if t.typ == vdfTokenEOF || t.typ == vdfTokenCloseBrace {
-				return nil
-			}
-			if t.typ != vdfTokenString {
-				continue
-			}
-			next, err := tok.nextToken()
-			if err != nil {
-				return err
-			}
-			if next.typ == vdfTokenOpenBrace {
-				if strings.EqualFold(t.val, "convars") {
-					if err := parseConvarsBlock(); err != nil {
-						return err
-					}
-				} else {
-					if err := skipVDFSection(tok); err != nil {
-						return err
-					}
-				}
-			}
-		}
-	}
-
-	for {
-		t, err := tok.nextToken()
-		if err != nil {
-			return nil, err
-		}
-		if t.typ == vdfTokenEOF {
-			break
-		}
-		if t.typ != vdfTokenString {
-			continue
-		}
-		next, err := tok.nextToken()
-		if err != nil {
-			return nil, err
-		}
-		if next.typ == vdfTokenOpenBrace {
-			if strings.EqualFold(t.val, "config") {
-				if err := parseConfigBlock(); err != nil {
-					return nil, err
-				}
-			} else if strings.EqualFold(t.val, "convars") {
-				if err := parseConvarsBlock(); err != nil {
-					return nil, err
-				}
-			} else {
-				if err := skipVDFSection(tok); err != nil {
-					return nil, err
-				}
-			}
-		}
-	}
-
-	out := make(map[string]string, len(best))
-	for k, v := range best {
-		out[k] = v.value
+	out := make(map[string]string, len(parsed.Convars))
+	for k, v := range parsed.Convars {
+		out[k] = v.Value
 	}
 	return out, nil
 }
@@ -342,36 +79,26 @@ func applyAutoexecWithSources(vm *Viewmodel, text string, sources map[string]str
 	found := make([]string, 0, len(AllKeys))
 	seen := make(map[string]bool, len(AllKeys))
 
-	text = strings.TrimPrefix(text, "\ufeff")
-	text = strings.ReplaceAll(text, "\r\n", "\n")
-	text = strings.ReplaceAll(text, "\r", "\n")
-
-	for _, rawLine := range strings.Split(text, "\n") {
-		clean := stripCFGComment(rawLine)
-		if clean == "" {
+	stmts, _ := vcfg.ParseCFGStatements([]byte(text), autoexecFileName)
+	for _, stmt := range stmts {
+		if stmt.Kind != vcfg.StmtConvar || len(stmt.Args) == 0 {
 			continue
 		}
-		for _, stmt := range splitCFGStatements(clean) {
-			tokens := tokenizeCFGStatement(stmt)
-			if len(tokens) < 2 {
-				continue
+		key := stmt.Command
+		rawVal := stmt.Args[0]
+		if applyViewmodelConvar(vm, key, rawVal, true) {
+			sources[key] = SourceAutoexec
+			if key == KeyPresetPos {
+				if _, isOfficial := OfficialPreset(vm.PresetPos); isOfficial {
+					sources[KeyFOV] = SourceAutoexec
+					sources[KeyOffsetX] = SourceAutoexec
+					sources[KeyOffsetY] = SourceAutoexec
+					sources[KeyOffsetZ] = SourceAutoexec
+				}
 			}
-			key := strings.ToLower(strings.TrimSpace(tokens[0]))
-			rawVal := tokens[1]
-			if applyViewmodelConvar(vm, key, rawVal, true) {
-				sources[key] = SourceAutoexec
-				if key == KeyPresetPos {
-					if _, isOfficial := OfficialPreset(vm.PresetPos); isOfficial {
-						sources[KeyFOV] = SourceAutoexec
-						sources[KeyOffsetX] = SourceAutoexec
-						sources[KeyOffsetY] = SourceAutoexec
-						sources[KeyOffsetZ] = SourceAutoexec
-					}
-				}
-				if !seen[key] {
-					seen[key] = true
-					found = append(found, key)
-				}
+			if !seen[key] {
+				seen[key] = true
+				found = append(found, key)
 			}
 		}
 	}
@@ -535,75 +262,6 @@ func applyViewmodelConvar(vm *Viewmodel, key, rawVal string, applyPresetSideEffe
 		}
 	}
 	return false
-}
-
-// stripCFGComment 剥离引号外的 `//` 行注释并裁剪首尾空白。
-func stripCFGComment(line string) string {
-	inQuotes := false
-	for i := 0; i < len(line); i++ {
-		if line[i] == '"' {
-			inQuotes = !inQuotes
-			continue
-		}
-		if !inQuotes && line[i] == '/' && i+1 < len(line) && line[i+1] == '/' {
-			return strings.TrimSpace(line[:i])
-		}
-	}
-	return strings.TrimSpace(line)
-}
-
-// splitCFGStatements 按引号外的 `;` 将一行拆分为多条控制台语句。
-func splitCFGStatements(line string) []string {
-	var stmts []string
-	inQuotes := false
-	start := 0
-	for i := 0; i < len(line); i++ {
-		if line[i] == '"' {
-			inQuotes = !inQuotes
-			continue
-		}
-		if !inQuotes && line[i] == ';' {
-			if part := strings.TrimSpace(line[start:i]); part != "" {
-				stmts = append(stmts, part)
-			}
-			start = i + 1
-		}
-	}
-	if part := strings.TrimSpace(line[start:]); part != "" {
-		stmts = append(stmts, part)
-	}
-	return stmts
-}
-
-// tokenizeCFGStatement 将单条 cfg 语句拆分为词元，自动剥离包裹引号。
-func tokenizeCFGStatement(stmt string) []string {
-	var tokens []string
-	var cur strings.Builder
-	inQuotes := false
-	hasToken := false
-
-	for i := 0; i < len(stmt); i++ {
-		ch := stmt[i]
-		if ch == '"' {
-			inQuotes = !inQuotes
-			hasToken = true
-			continue
-		}
-		if !inQuotes && (ch == ' ' || ch == '\t') {
-			if hasToken {
-				tokens = append(tokens, cur.String())
-				cur.Reset()
-				hasToken = false
-			}
-			continue
-		}
-		cur.WriteByte(ch)
-		hasToken = true
-	}
-	if hasToken {
-		tokens = append(tokens, cur.String())
-	}
-	return tokens
 }
 
 func parseFloat(raw string) (float64, bool) {

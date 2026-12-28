@@ -9,6 +9,7 @@ import (
 
 	"cs2backup/internal/atomicfile"
 	"cs2backup/internal/logger"
+	"cs2backup/internal/vcfg"
 )
 
 // 受管区块起止标记与散落重复行归档前缀（与准星工坊区块完全独立，互不干扰）。
@@ -205,18 +206,18 @@ func ExportStandaloneFile(targetPath string, vm Viewmodel) error {
 }
 
 func archiveScatteredViewmodelLine(raw string) ([]string, []convarEntry) {
-	clean := stripCFGComment(raw)
+	clean := vcfg.StripCFGLineComment(raw)
 	if clean == "" {
 		return []string{raw}, nil
 	}
 
-	stmts := splitCFGStatements(clean)
+	stmts := vcfg.SplitCFGStatements(clean)
 	var keptStmts []string
 	var vmStmts []string
 	var vmEntries []convarEntry
 
 	for _, stmt := range stmts {
-		tokens := tokenizeCFGStatement(stmt)
+		tokens := vcfg.TokenizeCFGStatement(stmt)
 		if len(tokens) > 0 {
 			key := strings.ToLower(strings.TrimSpace(tokens[0]))
 			if isViewmodelKey(key) {
@@ -274,12 +275,12 @@ func normalizeRawConvarValue(key, rawVal string) string {
 func collectExistingConvarValues(lines []string) map[string]string {
 	before := make(map[string]string, len(AllKeys))
 	for _, raw := range lines {
-		clean := stripCFGComment(raw)
+		clean := vcfg.StripCFGLineComment(raw)
 		if clean == "" {
 			continue
 		}
-		for _, stmt := range splitCFGStatements(clean) {
-			tokens := tokenizeCFGStatement(stmt)
+		for _, stmt := range vcfg.SplitCFGStatements(clean) {
+			tokens := vcfg.TokenizeCFGStatement(stmt)
 			if len(tokens) < 2 {
 				continue
 			}
