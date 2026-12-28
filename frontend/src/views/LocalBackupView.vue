@@ -112,11 +112,22 @@ const {
   modalVisible: configOverviewVisible,
   initialTab: configOverviewInitialTab,
   profile: configOverviewProfile,
+  doctorReport: configOverviewDoctorReport,
   summary: configOverviewSummary,
   open: openConfigOverview,
   close: closeConfigOverview,
   load: loadConfigOverview,
 } = useConfigOverview()
+
+const handleOpenCfgFromDoctor = (filename: string) => {
+  closeConfigOverview()
+  openTextEditor(filename, 'game')
+}
+
+const handleFocusLaunchOptionsFromDoctor = () => {
+  closeConfigOverview()
+  openLaunchOptionsModal()
+}
 
 // 三个路径（Steam / 备份 / 手动 CS2 目录）与「打开资源管理器」。
 const {
@@ -294,8 +305,15 @@ const {
   openTextEditor,
   openEditorFromDiff: handleOpenEditorFromDiff,
   closeTextEditor: closeTextEditorModal,
-  handleTextEditorSaved,
+  handleTextEditorSaved: handleTextEditorSavedRaw,
 } = modals
+
+const handleTextEditorSaved = (filename: string) => {
+  handleTextEditorSavedRaw(filename)
+  if (selectedAccountId.value && selectedAccountId.value !== 'game_cfg') {
+    void loadConfigOverview(selectedAccountId.value)
+  }
+}
 
 // CS2 启动项：读取、快捷开关、编辑保存。纯文本处理在 utils/launchOptions.ts。
 const launch = useLaunchOptions({
@@ -331,10 +349,19 @@ const {
 /** 摘要条上的快捷参数：作用于当前选中账号。 */
 const handleToggleLaunchPreset = (preset: string) => launch.toggle(selectedAccountId.value, preset)
 /** 编辑弹窗保存：作用于当前选中账号。 */
-const handleSaveLaunchOptions = () => launch.save(selectedAccountId.value)
+const handleSaveLaunchOptions = async () => {
+  await launch.save(selectedAccountId.value)
+  if (selectedAccountId.value && selectedAccountId.value !== 'game_cfg') {
+    await loadConfigOverview(selectedAccountId.value)
+  }
+}
 /** 「需要先退出 Steam」确认框：作用于当前选中账号。 */
-const confirmSaveLaunchOptions = (shouldExitSteam: boolean) =>
-  launch.confirmSave(selectedAccountId.value, shouldExitSteam)
+const confirmSaveLaunchOptions = async (shouldExitSteam: boolean) => {
+  await launch.confirmSave(selectedAccountId.value, shouldExitSteam)
+  if (selectedAccountId.value && selectedAccountId.value !== 'game_cfg') {
+    await loadConfigOverview(selectedAccountId.value)
+  }
+}
 
 // 用户配置的备份 / 还原 / 撤销还原。
 const backupHook = useBackup({
@@ -1137,6 +1164,7 @@ onUnmounted(() => {
             @open-crosshair="openCrosshairModal"
             @open-viewmodel="openViewmodelModal"
             @open-overview="openConfigOverview('overview')"
+            @open-doctor="openConfigOverview('doctor')"
           />
 
           <!-- Dedicated Shared Game CFG Workbench Card (When Shared Game CFG is selected) -->
@@ -1233,11 +1261,14 @@ onUnmounted(() => {
       :account-id="selectedAccountId"
       :username="selectedUser?.username || ''"
       :initial-profile="configOverviewProfile"
+      :initial-doctor-report="configOverviewDoctorReport"
       :initial-tab="configOverviewInitialTab"
       :crosshair-summary-text="crosshairSummary"
       @close="closeConfigOverview"
       @open-viewmodel="openViewmodelModal"
       @open-crosshair="openCrosshairModal"
+      @open-cfg-file="handleOpenCfgFromDoctor"
+      @focus-launch-options="handleFocusLaunchOptionsFromDoctor"
     />
 
 

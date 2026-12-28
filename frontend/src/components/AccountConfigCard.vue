@@ -49,9 +49,36 @@ defineEmits<{
   (e: 'open-crosshair'): void
   (e: 'open-viewmodel'): void
   (e: 'open-overview'): void
+  (e: 'open-doctor'): void
 }>()
 
 const overviewSummary = computed(() => props.summary.overview ?? emptyAccountSummary().overview!)
+
+const doctorHealthBadge = computed(() => {
+  const ov = overviewSummary.value
+  if (!ov.doctorLoaded) return null
+  const warnings = ov.doctorWarningCount ?? 0
+  const suggestions = ov.doctorSuggestionCount ?? 0
+  if (warnings > 0) {
+    return {
+      tone: 'warning' as const,
+      text: `${warnings} 项警告`,
+      title: `配置体检发现 ${warnings} 项警告${suggestions > 0 ? `、${suggestions} 项建议` : ''}，点击直达「配置体检」`,
+    }
+  }
+  if (suggestions > 0) {
+    return {
+      tone: 'suggestion' as const,
+      text: `${suggestions} 项建议`,
+      title: `配置体检发现 ${suggestions} 项优化建议，点击直达「配置体检」`,
+    }
+  }
+  return {
+    tone: 'healthy' as const,
+    text: '配置健康',
+    title: '配置体检未发现异常，点击查看「配置体检」',
+  }
+})
 
 /**
  * 模板里只需要「有没有默认预设」和「它叫什么」。
@@ -327,6 +354,19 @@ const defaultPreset = computed(() => {
         </template>
       </div>
       <div class="overview-summary-actions">
+        <button
+          v-if="doctorHealthBadge"
+          type="button"
+          class="overview-health-pill"
+          :class="`tone-${doctorHealthBadge.tone}`"
+          data-testid="overview-health-pill"
+          :disabled="actionLoading"
+          :title="doctorHealthBadge.title"
+          @click="$emit('open-doctor')"
+        >
+          <span class="health-status-dot" :class="`tone-${doctorHealthBadge.tone}`"></span>
+          <span>{{ doctorHealthBadge.text }}</span>
+        </button>
         <button
           class="btn-chip-action"
           :disabled="actionLoading"
@@ -698,6 +738,56 @@ const defaultPreset = computed(() => {
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
+}
+.overview-health-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: var(--transition-fast);
+  border: 1px solid transparent;
+}
+.overview-health-pill:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.overview-health-pill.tone-healthy {
+  color: #b6e8af;
+  background: var(--status-success-fill);
+  border-color: var(--status-success-stroke);
+}
+.overview-health-pill.tone-warning {
+  color: var(--level-warning);
+  background: var(--status-warning-fill);
+  border-color: var(--status-warning-stroke);
+}
+.overview-health-pill.tone-suggestion {
+  color: var(--accent-light);
+  background: var(--tone-info-weak);
+  border-color: rgba(96, 205, 255, 0.34);
+}
+.overview-health-pill:hover:not(:disabled) {
+  filter: brightness(1.12);
+}
+.health-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.health-status-dot.tone-healthy {
+  background: #34d399;
+}
+.health-status-dot.tone-warning {
+  background: #f59e0b;
+}
+.health-status-dot.tone-suggestion {
+  background: #38bdf8;
 }
 .video-summary-meta {
   display: flex;

@@ -52,6 +52,8 @@ import type {
   LaunchConvar,
   ParsedLaunchOptions,
   ConfigProfile,
+  DoctorFinding,
+  DoctorReport,
 } from './index'
 
 /** 只取数据字段，把方法剔掉。 */
@@ -98,6 +100,8 @@ assertCovers<Covers<LaunchExec, vcfg.LaunchExec>>()
 assertCovers<Covers<LaunchConvar, vcfg.LaunchConvar>>()
 assertCovers<Covers<ParsedLaunchOptions, vcfg.ParsedLaunchOptions>>()
 assertCovers<Covers<ConfigProfile, vcfg.ConfigProfile>>()
+assertCovers<Covers<DoctorFinding, vcfg.DoctorFinding>>()
+assertCovers<Covers<DoctorReport, vcfg.DoctorReport>>()
 
 // 引用一下，避免被判为未使用。
 void assertCovers

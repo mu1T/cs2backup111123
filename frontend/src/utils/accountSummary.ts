@@ -47,7 +47,7 @@ export interface ViewmodelSummary {
   loading: boolean
 }
 
-/** 账号核心配置总览摘要条（灵敏度 / 雷达缩放 / 已绑定按键数 + 预留体检健康位）。 */
+/** 账号核心配置总览摘要条（灵敏度 / 雷达缩放 / 已绑定按键数 + 配置体检健康状态）。 */
 export interface OverviewSummary {
   /** 例如「1.25」。空串表示尚未读取。 */
   sensitivityText: string
@@ -59,6 +59,14 @@ export interface OverviewSummary {
   autoexecMissingLaunch: boolean
   /** 正在读取配置总览。 */
   loading: boolean
+  /** 配置体检是否已返回结果。 */
+  doctorLoaded?: boolean
+  /** 配置体检结果是否完全健康（无警告且无建议）。 */
+  doctorHealthy?: boolean
+  /** 配置体检警告数。 */
+  doctorWarningCount?: number
+  /** 配置体检建议数。 */
+  doctorSuggestionCount?: number
 }
 
 export interface AccountSummary {
@@ -86,6 +94,10 @@ export function emptyAccountSummary(): AccountSummary {
       boundKeyCount: 0,
       autoexecMissingLaunch: false,
       loading: false,
+      doctorLoaded: false,
+      doctorHealthy: true,
+      doctorWarningCount: 0,
+      doctorSuggestionCount: 0,
     },
   }
 }

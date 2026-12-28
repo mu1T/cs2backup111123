@@ -34,6 +34,7 @@ import type {
   ViewmodelWriteReport,
   ViewmodelPreset,
   ConfigProfile,
+  DoctorReport,
 } from './index'
 
 export interface AppBindings {
@@ -146,6 +147,7 @@ export interface AppBindings {
   RestoreBuiltinViewmodelPresets: () => Promise<void>
   ListHiddenBuiltinViewmodelPresets: () => Promise<ViewmodelPreset[]>
   GetAccountConfigProfile: (accountID: string) => Promise<ConfigProfile>
+  DiagnoseAccountConfig: (accountID: string) => Promise<DoctorReport>
   SetLANRateLimit: (bytesPerSec: number) => Promise<void>
   SetLANBindAddress: (addr: string) => Promise<void>
   GetBackupRetention: () => Promise<number>

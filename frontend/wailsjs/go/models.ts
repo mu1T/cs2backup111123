@@ -1157,6 +1157,64 @@ export namespace vcfg {
 		}
 	}
 	
+	export class DoctorFinding {
+	    id: string;
+	    severity: string;
+	    title: string;
+	    detail: string;
+	    action_kind: string;
+	    action_target: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new DoctorFinding(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.severity = source["severity"];
+	        this.title = source["title"];
+	        this.detail = source["detail"];
+	        this.action_kind = source["action_kind"];
+	        this.action_target = source["action_target"];
+	    }
+	}
+	export class DoctorReport {
+	    warning_count: number;
+	    suggestion_count: number;
+	    healthy: boolean;
+	    findings: DoctorFinding[];
+	
+	    static createFrom(source: any = {}) {
+	        return new DoctorReport(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.warning_count = source["warning_count"];
+	        this.suggestion_count = source["suggestion_count"];
+	        this.healthy = source["healthy"];
+	        this.findings = this.convertValues(source["findings"], DoctorFinding);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	
 	
 	

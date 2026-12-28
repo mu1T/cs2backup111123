@@ -4,9 +4,9 @@ import {app} from '../models';
 import {backup} from '../models';
 import {lan} from '../models';
 import {crosshair} from '../models';
+import {vcfg} from '../models';
 import {logger} from '../models';
 import {viewmodel} from '../models';
-import {vcfg} from '../models';
 import {settings} from '../models';
 import {video} from '../models';
 import {steam} from '../models';
@@ -55,6 +55,8 @@ export function DeleteVideoPreset(arg1:string):Promise<void>;
 export function DeleteViewmodelPreset(arg1:string):Promise<void>;
 
 export function DetectSteamPath():Promise<string>;
+
+export function DiagnoseAccountConfig(arg1:string):Promise<vcfg.DoctorReport>;
 
 export function DownloadRemoteBackup(arg1:string,arg2:number,arg3:string,arg4:string):Promise<lan.DownloadedBackupResult>;
 

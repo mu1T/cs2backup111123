@@ -36,3 +36,29 @@ func (s *AppService) GetAccountConfigProfile(accountID string) (*vcfg.ConfigProf
 	}
 	return profile, nil
 }
+
+// DiagnoseAccountConfig runs purely read-only Config Doctor static diagnostics
+// across Userdata, Game CFG, launch options, and live cs2.exe status for accountID.
+// Never modifies any file on disk.
+func (s *AppService) DiagnoseAccountConfig(accountID string) (*vcfg.DoctorReport, error) {
+	accountID = strings.TrimSpace(accountID)
+	if accountID == "" {
+		return nil, fmt.Errorf("accountID 不能为空")
+	}
+
+	profile, err := s.GetAccountConfigProfile(accountID)
+	if err != nil {
+		return nil, err
+	}
+
+	cfgDir, err := s.GetCS2CFGPath()
+	if err != nil {
+		cfgDir = ""
+	}
+
+	cs2Running, _ := s.IsCS2Running()
+	return vcfg.DiagnoseProfile(profile, vcfg.DoctorOptions{
+		GameCFGDir: cfgDir,
+		CS2Running: cs2Running,
+	}), nil
+}
