@@ -1,4 +1,4 @@
-import type { AppInfo, AppSettings, ActiveAccountChanges, LogEntry, LogLevel, UserCardInfo, SnapshotInfo, RestoreResult, FileDiffItem, DiffResult, VideoConfigData, VideoPreset, LANServerStatus, LANPackageInfo, DiscoveredDevice, RemoteBackupItem, DownloadedBackupResult, GameCFGFile, DisplayMode, Crosshair, CrosshairState, CrosshairSaveResult, CrosshairPreset, CrosshairConvar, CrosshairCommandPreview, ViewmodelConfig, ViewmodelLoadResult, ViewmodelWriteReport, ViewmodelPreset } from '../types'
+import type { AppInfo, AppSettings, ActiveAccountChanges, LogEntry, LogLevel, UserCardInfo, SnapshotInfo, RestoreResult, FileDiffItem, DiffResult, VideoConfigData, VideoPreset, LANServerStatus, LANPackageInfo, DiscoveredDevice, RemoteBackupItem, DownloadedBackupResult, GameCFGFile, DisplayMode, Crosshair, CrosshairState, CrosshairSaveResult, CrosshairPreset, CrosshairConvar, CrosshairCommandPreview, ViewmodelConfig, ViewmodelLoadResult, ViewmodelWriteReport, ViewmodelPreset, ConfigProfile } from '../types'
 import { mockUsers, createMockGameCFGFiles, createMockUserCFGFiles, createMockSnapshots } from '../mocks/data'
 // 生成的绑定层：每个函数就是 App.X 的薄封装。
 // 用它而不是直接写 App.X，是为了让调用签名由 Go 侧决定——
@@ -2084,6 +2084,61 @@ export const listHiddenBuiltinViewmodelPresets = async (): Promise<ViewmodelPres
   }
   const hidden = readMockHiddenViewmodelPresets()
   return MOCK_BUILTIN_VIEWMODEL_PRESETS.filter((p) => hidden.includes(p.id))
+}
+
+export const getAccountConfigProfile = async (accountID: string): Promise<ConfigProfile> => {
+  if (window.go?.main?.App?.GetAccountConfigProfile) {
+    return wire<ConfigProfile>(await App.GetAccountConfigProfile(accountID))
+  }
+  return {
+    convars: {
+      sensitivity: {
+        name: 'sensitivity',
+        value: '1.25',
+        raw_key: 'sensitivity$2',
+        version: 2,
+        source: 'autoexec',
+        source_file: 'autoexec.cfg',
+        overridden_value: '1.5',
+        overridden_source: 'user_convars',
+        overridden_by_cfg: true,
+        vcfg_value: '1.5',
+        vcfg_source: 'user_convars',
+      },
+      zoom_sensitivity_ratio: { name: 'zoom_sensitivity_ratio', value: '1', version: -1, source: 'default', overridden_by_cfg: false },
+      m_yaw: { name: 'm_yaw', value: '0.022', version: -1, source: 'default', overridden_by_cfg: false },
+      sensitivity_y_scale: { name: 'sensitivity_y_scale', value: '1', version: -1, source: 'default', overridden_by_cfg: false },
+      cl_radar_scale: { name: 'cl_radar_scale', value: '0.45', version: 2, raw_key: 'cl_radar_scale$2', source: 'user_convars', source_file: 'cs2_user_convars_0_slot0.vcfg', overridden_by_cfg: false, vcfg_value: '0.45', vcfg_source: 'user_convars' },
+      cl_hud_radar_scale: { name: 'cl_hud_radar_scale', value: '1.15', version: -1, source: 'user_convars', source_file: 'cs2_user_convars_0_slot0.vcfg', overridden_by_cfg: false, vcfg_value: '1.15', vcfg_source: 'user_convars' },
+      hud_scaling: { name: 'hud_scaling', value: '0.95', version: 3, raw_key: 'hud_scaling$3', source: 'user_convars', source_file: 'cs2_user_convars_0_slot0.vcfg', overridden_by_cfg: false, vcfg_value: '0.95', vcfg_source: 'user_convars' },
+      volume: { name: 'volume', value: '0.5', version: -1, source: 'machine_convars', source_file: 'cs2_machine_convars.vcfg', overridden_by_cfg: false, vcfg_value: '0.5', vcfg_source: 'machine_convars' },
+      fps_max: { name: 'fps_max', value: '400', version: -1, source: 'machine_convars', source_file: 'cs2_machine_convars.vcfg', overridden_by_cfg: false, vcfg_value: '400', vcfg_source: 'machine_convars' },
+      viewmodel_fov: { name: 'viewmodel_fov', value: '68', version: -1, source: 'autoexec', source_file: 'autoexec.cfg', overridden_by_cfg: false },
+      viewmodel_offset_x: { name: 'viewmodel_offset_x', value: '2.5', version: -1, source: 'autoexec', source_file: 'autoexec.cfg', overridden_by_cfg: false },
+      viewmodel_offset_y: { name: 'viewmodel_offset_y', value: '0', version: -1, source: 'autoexec', source_file: 'autoexec.cfg', overridden_by_cfg: false },
+      viewmodel_offset_z: { name: 'viewmodel_offset_z', value: '-1.5', version: -1, source: 'autoexec', source_file: 'autoexec.cfg', overridden_by_cfg: false },
+      viewmodel_presetpos: { name: 'viewmodel_presetpos', value: '0', version: -1, source: 'autoexec', source_file: 'autoexec.cfg', overridden_by_cfg: false },
+      cl_prefer_lefthanded: { name: 'cl_prefer_lefthanded', value: 'false', version: -1, source: 'default', overridden_by_cfg: false },
+    },
+    bindings: {
+      w: { key: 'w', raw_key: 'w', action: '+forward', is_unbound: false, source: 'user_keys', source_file: 'cs2_user_keys_0_slot0.vcfg', overridden_by_cfg: false, vcfg_action: '+forward', vcfg_source: 'user_keys' },
+      mouse1: { key: 'mouse1', raw_key: 'MOUSE1', action: '+attack', is_unbound: false, source: 'user_keys', source_file: 'cs2_user_keys_0_slot0.vcfg', overridden_by_cfg: false, vcfg_action: '+attack', vcfg_source: 'user_keys' },
+      scancode225: { key: 'scancode225', raw_key: 'scancode225', action: '+sprint', is_unbound: false, source: 'user_keys', source_file: 'cs2_user_keys_0_slot0.vcfg', overridden_by_cfg: false, vcfg_action: '+sprint', vcfg_source: 'user_keys' },
+    },
+    analog_bindings: {},
+    aliases: {},
+    launch_options: { raw: '-freq 240 +exec autoexec.cfg', flags: [{ name: 'freq', raw: '-freq', value: '240' }], execs: [{ target: 'autoexec.cfg' }], convars: [], has_autoexec: true },
+    files_loaded: ['cs2_machine_convars.vcfg', 'cs2_user_convars_0_slot0.vcfg', 'cs2_user_keys_0_slot0.vcfg', 'autoexec.cfg'],
+    scanned_cfg_files: [{ path: 'autoexec.cfg', has_bom: false, depth: 0, via: 'autoexec', line_count: 10 }],
+    exec_issues: [],
+    autoexec_exists: true,
+    autoexec_in_launch_options: true,
+    autoexec_missing_launch: false,
+    autoexec_has_bom: false,
+    extra_slot_files: [],
+    ignored_files: [],
+    unbind_all_seen: false,
+  }
 }
 
 /**

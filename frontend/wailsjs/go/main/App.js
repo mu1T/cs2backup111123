@@ -114,6 +114,10 @@ export function ExportViewmodelCFG(arg1, arg2) {
   return window['go']['main']['App']['ExportViewmodelCFG'](arg1, arg2);
 }
 
+export function GetAccountConfigProfile(arg1) {
+  return window['go']['main']['App']['GetAccountConfigProfile'](arg1);
+}
+
 export function GetAppInfo() {
   return window['go']['main']['App']['GetAppInfo']();
 }

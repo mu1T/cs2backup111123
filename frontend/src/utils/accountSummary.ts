@@ -47,10 +47,25 @@ export interface ViewmodelSummary {
   loading: boolean
 }
 
+/** 账号核心配置总览摘要条（灵敏度 / 雷达缩放 / 已绑定按键数 + 预留体检健康位）。 */
+export interface OverviewSummary {
+  /** 例如「1.25」。空串表示尚未读取。 */
+  sensitivityText: string
+  /** 例如「0.45」。空串表示尚未读取。 */
+  radarScaleText: string
+  /** 非 <unbound> 的已绑定按键数量。 */
+  boundKeyCount: number
+  /** autoexec.cfg 存在但启动项缺少 +exec autoexec.cfg。 */
+  autoexecMissingLaunch: boolean
+  /** 正在读取配置总览。 */
+  loading: boolean
+}
+
 export interface AccountSummary {
   video: VideoSummary
   crosshair: CrosshairSummary
   viewmodel: ViewmodelSummary
+  overview?: OverviewSummary
 }
 
 export function emptyAccountSummary(): AccountSummary {
@@ -65,6 +80,13 @@ export function emptyAccountSummary(): AccountSummary {
     },
     crosshair: { text: '', shareCode: '', toggleLabel: '', toggleOff: false },
     viewmodel: { text: '', sourceLabel: '', fromAutoexec: false, loading: false },
+    overview: {
+      sensitivityText: '',
+      radarScaleText: '',
+      boundKeyCount: 0,
+      autoexecMissingLaunch: false,
+      loading: false,
+    },
   }
 }
 

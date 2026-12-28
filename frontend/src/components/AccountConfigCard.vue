@@ -48,7 +48,10 @@ defineEmits<{
   (e: 'rollback'): void
   (e: 'open-crosshair'): void
   (e: 'open-viewmodel'): void
+  (e: 'open-overview'): void
 }>()
+
+const overviewSummary = computed(() => props.summary.overview ?? emptyAccountSummary().overview!)
 
 /**
  * 模板里只需要「有没有默认预设」和「它叫什么」。
@@ -287,6 +290,51 @@ const defaultPreset = computed(() => {
         >
           <SvgIcon name="eye" size="12" />
           <span>调整持枪视角</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- 配置总览摘要条：灵敏度 / 雷达缩放 / 已绑按键数 + 打开配置总览 -->
+    <div class="overview-summary-strip">
+      <div class="overview-summary-meta">
+        <SvgIcon name="list" size="13" class="text-accent" />
+        <template v-if="overviewSummary.loading">
+          <span class="overview-metric">正在读取账号配置总览…</span>
+        </template>
+        <template v-else-if="overviewSummary.sensitivityText || overviewSummary.radarScaleText || overviewSummary.boundKeyCount > 0">
+          <span class="overview-metric mono-font">
+            灵敏度 {{ overviewSummary.sensitivityText || '—' }}
+          </span>
+          <span class="metric-divider">·</span>
+          <span class="overview-metric mono-font">
+            雷达 {{ overviewSummary.radarScaleText || '—' }}
+          </span>
+          <span class="metric-divider">·</span>
+          <span class="overview-metric mono-font">
+            已绑 {{ overviewSummary.boundKeyCount }} 键
+          </span>
+          <span
+            v-if="overviewSummary.autoexecMissingLaunch"
+            class="overview-warn-badge"
+            title="检测到 autoexec.cfg，但当前账号启动项缺少 +exec autoexec.cfg"
+          >
+            <SvgIcon name="alert-triangle" size="11" />
+            <span>未配置 +exec autoexec</span>
+          </span>
+        </template>
+        <template v-else>
+          <span class="overview-metric">点击右侧查看四层生效配置与按键绑定</span>
+        </template>
+      </div>
+      <div class="overview-summary-actions">
+        <button
+          class="btn-chip-action"
+          :disabled="actionLoading"
+          title="打开只读配置总览：鼠标 eDPI、雷达 HUD、网络遥测、音画与按键绑定"
+          @click="$emit('open-overview')"
+        >
+          <SvgIcon name="list" size="12" />
+          <span>配置总览</span>
         </button>
       </div>
     </div>
@@ -609,6 +657,48 @@ const defaultPreset = computed(() => {
   gap: 6px;
   flex-shrink: 0;
 }
+/* 配置总览摘要条：与画质、准星、持枪视角摘要条保持同构 */
+.overview-summary-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 12px;
+  background: rgba(0, 0, 0, 0.18);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-control);
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+.overview-summary-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.overview-metric {
+  color: var(--color-text);
+  font-size: 12px;
+}
+.overview-warn-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  color: var(--level-warning);
+  background: var(--status-warning-fill);
+  border: 1px solid var(--status-warning-stroke);
+}
+.overview-summary-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
 .video-summary-meta {
   display: flex;
   align-items: center;
@@ -671,7 +761,10 @@ const defaultPreset = computed(() => {
 
 /* 矮窗口收尾覆盖：必须放在基础规则之后才能生效 */
 @media (max-height: 760px) {
-  .video-summary-strip {
+  .video-summary-strip,
+  .crosshair-summary-strip,
+  .viewmodel-summary-strip,
+  .overview-summary-strip {
     padding: 4px 10px;
   }
 

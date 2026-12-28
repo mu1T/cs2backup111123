@@ -11,6 +11,7 @@ import RestoreSourceModal from '../components/RestoreSourceModal.vue'
 import GameCfgCard from '../components/GameCfgCard.vue'
 import CfgVersionPickerModal from '../components/CfgVersionPickerModal.vue'
 import AccountConfigCard from '../components/AccountConfigCard.vue'
+import ConfigOverviewModal from '../components/ConfigOverviewModal.vue'
 import defaultAvatar from '../assets/default_avatar.jpg'
 import {
   subscribeToUserUpdates,
@@ -26,6 +27,7 @@ import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
 import { useCrosshair } from '../composables/useCrosshair'
 import { useViewmodel } from '../composables/useViewmodel'
+import { useConfigOverview } from '../composables/useConfigOverview'
 import { usePaths } from '../composables/usePaths'
 import { useSteamProcess } from '../composables/useSteamProcess'
 import { useVideoSummary } from '../composables/useVideoSummary'
@@ -98,8 +100,22 @@ const {
   logAction: (msg) => emit('log-action', msg),
 })
 
-const handleViewmodelSaved = (report: ViewmodelWriteReport) =>
-  handleViewmodelSavedRaw(report, selectedAccountId.value)
+const handleViewmodelSaved = async (report: ViewmodelWriteReport) => {
+  await handleViewmodelSavedRaw(report, selectedAccountId.value)
+  if (selectedAccountId.value && selectedAccountId.value !== 'game_cfg') {
+    await loadConfigOverview(selectedAccountId.value)
+  }
+}
+
+const {
+  modalVisible: configOverviewVisible,
+  initialTab: configOverviewInitialTab,
+  profile: configOverviewProfile,
+  summary: configOverviewSummary,
+  open: openConfigOverview,
+  close: closeConfigOverview,
+  load: loadConfigOverview,
+} = useConfigOverview()
 
 // 三个路径（Steam / 备份 / 手动 CS2 目录）与「打开资源管理器」。
 const {
@@ -126,6 +142,7 @@ const {
     await loadCrosshairSummary()
     if (selectedAccountId.value && selectedAccountId.value !== 'game_cfg') {
       await loadViewmodelSummary(selectedAccountId.value)
+      await loadConfigOverview(selectedAccountId.value)
     }
   },
 })
@@ -331,6 +348,7 @@ const backupHook = useBackup({
     await loadAccountVideoSummary(aid)
     await loadLaunchOptions(aid)
     await loadViewmodelSummary(aid)
+    await loadConfigOverview(aid)
   },
 })
 
@@ -387,6 +405,7 @@ const snaps = useSnapshots({
     await loadAccountVideoSummary(aid)
     await loadLaunchOptions(aid)
     await loadViewmodelSummary(aid)
+    await loadConfigOverview(aid)
   },
 })
 
@@ -487,6 +506,7 @@ const accounts = useAccounts({
       await loadLaunchOptions(aid)
       await loadAccountVideoSummary(aid)
       await loadViewmodelSummary(aid)
+      await loadConfigOverview(aid)
     }
   },
 })
@@ -545,6 +565,7 @@ const accountSummary = computed<AccountSummary>(() => {
       fromAutoexec: viewmodelFromAutoexec.value,
       loading: viewmodelLoading.value,
     },
+    overview: configOverviewSummary.value,
   }
 })
 
@@ -584,6 +605,7 @@ const selectUser = async (u: UserCardInfo) => {
   await loadLaunchOptions(u.account_id)
   await loadAccountVideoSummary(u.account_id)
   await loadViewmodelSummary(u.account_id)
+  await loadConfigOverview(u.account_id)
   await checkRollbackStatus()
 }
 
@@ -681,6 +703,7 @@ useHibernationGuard(
       videoModalVisible.value ||
       viewmodelModalVisible.value ||
       crosshairModalVisible.value ||
+      configOverviewVisible.value ||
       isTextEditorOpen.value ||
       editLaunchOptionsVisible.value ||
       restoreSourceModalVisible.value ||
@@ -1106,6 +1129,7 @@ onUnmounted(() => {
             @rollback="handleRollbackUser"
             @open-crosshair="openCrosshairModal"
             @open-viewmodel="openViewmodelModal"
+            @open-overview="openConfigOverview('overview')"
           />
 
           <!-- Dedicated Shared Game CFG Workbench Card (When Shared Game CFG is selected) -->
@@ -1194,6 +1218,19 @@ onUnmounted(() => {
       :crosshair="currentCrosshair"
       @close="closeViewmodelModal"
       @saved="handleViewmodelSaved"
+    />
+
+    <!-- Account Config Profile Overview Modal (Read-only) -->
+    <ConfigOverviewModal
+      :visible="configOverviewVisible"
+      :account-id="selectedAccountId"
+      :username="selectedUser?.username || ''"
+      :initial-profile="configOverviewProfile"
+      :initial-tab="configOverviewInitialTab"
+      :crosshair-summary-text="crosshairSummary"
+      @close="closeConfigOverview"
+      @open-viewmodel="openViewmodelModal"
+      @open-crosshair="openCrosshairModal"
     />
 
 

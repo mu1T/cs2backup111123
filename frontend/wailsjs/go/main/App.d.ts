@@ -6,6 +6,7 @@ import {lan} from '../models';
 import {crosshair} from '../models';
 import {logger} from '../models';
 import {viewmodel} from '../models';
+import {vcfg} from '../models';
 import {settings} from '../models';
 import {video} from '../models';
 import {steam} from '../models';
@@ -66,6 +67,8 @@ export function ExportCrosshairCFG(arg1:crosshair.Crosshair):Promise<string>;
 export function ExportPortablePackage(arg1:string,arg2:string,arg3:boolean,arg4:boolean):Promise<string>;
 
 export function ExportViewmodelCFG(arg1:viewmodel.Viewmodel,arg2:string):Promise<string>;
+
+export function GetAccountConfigProfile(arg1:string):Promise<vcfg.ConfigProfile>;
 
 export function GetAppInfo():Promise<app.AppInfo>;
 
