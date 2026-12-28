@@ -10,6 +10,7 @@ import {
   formatBindingConsoleCommand,
   formatConvarConsoleCommand,
   readSavedMouseDpi,
+  resolveOverviewViewmodel,
   saveMouseDpi,
   summarizeConfigProfile,
   translateBindAction,
@@ -117,6 +118,14 @@ describe('configOverview three-tier action translator & categorization', () => {
     expect(compound.tier).toBe('competitive')
     expect(compound.label).toContain('匕首')
     expect(compound.label).toContain('闪光')
+
+    const leftStrafe = translateBindAction('+left', aliases)
+    expect(leftStrafe.tier).toBe('competitive')
+    expect(leftStrafe.label).toBe('向左移动')
+
+    const rightStrafe = translateBindAction('+right', aliases)
+    expect(rightStrafe.tier).toBe('competitive')
+    expect(rightStrafe.label).toBe('向右移动')
   })
 
   it('uses Tier 2 alias expansion when action matches an autoexec alias', () => {
@@ -146,6 +155,8 @@ describe('configOverview three-tier action translator & categorization', () => {
       overridden_by_cfg: false,
     })
     expect(categorizeBinding(mk('+forward'), aliases)).toBe('movement')
+    expect(categorizeBinding(mk('+left'), aliases)).toBe('movement')
+    expect(categorizeBinding(mk('+right'), aliases)).toBe('movement')
     expect(categorizeBinding(mk('+attack'), aliases)).toBe('combat')
     expect(categorizeBinding(mk('slot1'), aliases)).toBe('weapons')
     expect(categorizeBinding(mk('slot7'), aliases)).toBe('grenades')
@@ -182,5 +193,46 @@ describe('configOverview console commands, sources & summary', () => {
     expect(summary.boundKeyCount).toBe(2)
     expect(summary.autoexecMissingLaunch).toBe(true)
     expect(describeConfigSource('autoexec', 'autoexec.cfg').label).toBe('autoexec.cfg')
+  })
+
+  it('resolves viewmodel_presetpos 1/2/3 accurately while honoring explicit higher/same-layer overrides', () => {
+    const classicProfile = makeEmptyProfile()
+    classicProfile.convars.viewmodel_fov = { name: 'viewmodel_fov', value: '60', version: -1, source: 'default', overridden_by_cfg: false }
+    classicProfile.convars.viewmodel_offset_x = { name: 'viewmodel_offset_x', value: '1', version: -1, source: 'default', overridden_by_cfg: false }
+    classicProfile.convars.viewmodel_offset_y = { name: 'viewmodel_offset_y', value: '1', version: -1, source: 'default', overridden_by_cfg: false }
+    classicProfile.convars.viewmodel_offset_z = { name: 'viewmodel_offset_z', value: '-1.5', version: -1, source: 'default', overridden_by_cfg: false }
+    classicProfile.convars.viewmodel_presetpos = { name: 'viewmodel_presetpos', value: '3', version: -1, source: 'user_convars', overridden_by_cfg: false }
+
+    const classic = resolveOverviewViewmodel(classicProfile)
+    expect(classic.fov).toBe('68')
+    expect(classic.offsetX).toBe('2.5')
+    expect(classic.offsetY).toBe('0')
+    expect(classic.offsetZ).toBe('-1.5')
+    expect(classic.highestEntry.source).toBe('user_convars')
+
+    // Couch preset (2) has offset_z = -2 (matching internal/viewmodel/model.go)
+    classicProfile.convars.viewmodel_presetpos.value = '2'
+    const couch = resolveOverviewViewmodel(classicProfile)
+    expect(couch.fov).toBe('54')
+    expect(couch.offsetX).toBe('0')
+    expect(couch.offsetY).toBe('0')
+    expect(couch.offsetZ).toBe('-2')
+
+    // Explicit autoexec override on offset_y wins over Classic preset
+    classicProfile.convars.viewmodel_presetpos.value = '3'
+    classicProfile.convars.viewmodel_offset_y = {
+      name: 'viewmodel_offset_y',
+      value: '2',
+      version: -1,
+      source: 'autoexec',
+      source_file: 'autoexec.cfg',
+      overridden_by_cfg: false,
+    }
+    const hybrid = resolveOverviewViewmodel(classicProfile)
+    expect(hybrid.fov).toBe('68')
+    expect(hybrid.offsetX).toBe('2.5')
+    expect(hybrid.offsetY).toBe('2')
+    expect(hybrid.offsetZ).toBe('-1.5')
+    expect(hybrid.highestEntry.source).toBe('autoexec')
   })
 })

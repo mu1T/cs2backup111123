@@ -92,8 +92,10 @@ describe('ConfigDoctorPanel', () => {
     expect(wrapper.find('[data-testid="doctor-action-cs2_running_stale_vcfg"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="doctor-action-hardware_sound_device_override"]').exists()).toBe(false)
 
-    // Zero auto-fix wording anywhere
+    // Zero auto-fix wording anywhere and zero raw emojis (ADR-0009 pure SVG)
     expect(wrapper.text()).not.toContain('一键修复')
+    expect(wrapper.text()).not.toContain('⚠️')
+    expect(wrapper.text()).not.toContain('💡')
   })
 
   it('emits refresh when rescan button is clicked', async () => {

@@ -23,6 +23,7 @@ import {
   formatConvarConsoleCommand,
   formatNumericDisplay,
   readSavedMouseDpi,
+  resolveOverviewViewmodel,
   saveMouseDpi,
   translateBindAction,
   type BindingCategory,
@@ -40,7 +41,7 @@ const props = withDefaults(
     initialProfile?: ConfigProfile | null
     /** 可选的外部预加载配置体检报告；打开弹窗时仍支持刷新。 */
     initialDoctorReport?: DoctorReport | null
-    /** 供账号卡健康状态徽标或后续 Tab 直接跳转（Ticket 04 / 05）。 */
+    /** 供账号卡健康状态徽标或入口直接跳转至指定 Tab。 */
     initialTab?: ConfigOverviewTab
     /** 来自主工作台准星摘要的可选展示文案。 */
     crosshairSummaryText?: string
@@ -70,7 +71,7 @@ const isOpen = computed(() => props.visible)
 useEscapeHandler(isOpen, () => emit('close'))
 useFocusTrap(isOpen, modalContainerRef)
 
-// Tab 壳：总览为默认页；预留 compare / doctor 扩展位给 Ticket 04 & 05 接入。
+// 当前激活的检视 Tab（总览 / 跨账号对比 / 配置体检）
 const activeTab = ref<ConfigOverviewTab>(props.initialTab)
 
 const loading = ref(false)
@@ -334,28 +335,16 @@ const audioVisualRows = computed(() => buildSectionRows(AUDIO_VISUAL_SECTION_FIE
 
 // 持枪视角与准星摘要
 const viewmodelSummaryInfo = computed(() => {
-  const fov = formatNumericDisplay(getConvar('viewmodel_fov').value || '60', 1)
-  const ox = formatNumericDisplay(getConvar('viewmodel_offset_x').value || '1', 2)
-  const oy = formatNumericDisplay(getConvar('viewmodel_offset_y').value || '1', 2)
-  const oz = formatNumericDisplay(getConvar('viewmodel_offset_z').value || '-1.5', 2)
-  const leftRaw = (getConvar('cl_prefer_lefthanded').value || 'false').toLowerCase()
-  const hand = leftRaw === 'true' || leftRaw === '1' ? '左手' : '右手'
-  const sources = [
-    getConvar('viewmodel_fov'),
-    getConvar('viewmodel_offset_x'),
-    getConvar('viewmodel_offset_y'),
-    getConvar('viewmodel_offset_z'),
-    getConvar('cl_prefer_lefthanded'),
-  ]
-  const highest =
-    sources.find((e) => e.source === 'autoexec' || e.source === 'launch_exec' || e.source === 'launch_cvar') ??
-    sources.find((e) => e.source === 'user_convars') ??
-    sources.find((e) => e.source === 'machine_convars') ??
-    sources[0]
+  const vm = resolveOverviewViewmodel(profile.value)
+  const fov = formatNumericDisplay(vm.fov, 1)
+  const ox = formatNumericDisplay(vm.offsetX, 2)
+  const oy = formatNumericDisplay(vm.offsetY, 2)
+  const oz = formatNumericDisplay(vm.offsetZ, 2)
+  const hand = vm.leftHanded ? '左手' : '右手'
   return {
     text: `FOV ${fov} · X ${ox} Y ${oy} Z ${oz} · ${hand}`,
-    badge: describeConfigSource(highest.source, highest.source_file),
-    overriddenByCfg: sources.some((e) => e.overridden_by_cfg),
+    badge: describeConfigSource(vm.highestEntry.source, vm.highestEntry.source_file),
+    overriddenByCfg: vm.overriddenByCfg,
   }
 })
 
@@ -519,7 +508,7 @@ const filteredAllConvars = computed(() => {
         </div>
       </header>
 
-      <!-- Pivot Tabs (extensible shell for Tickets 04 & 05) -->
+      <!-- Pivot Tabs -->
       <nav class="overview-tabs" role="tablist" aria-label="配置检视视图">
         <button
           role="tab"
@@ -543,7 +532,6 @@ const filteredAllConvars = computed(() => {
           <SvgIcon name="columns" size="13" />
           <span>跨账号对比</span>
         </button>
-        <slot name="extra-tabs" :active-tab="activeTab" :set-tab="(t: ConfigOverviewTab) => (activeTab = t)" />
         <button
           role="tab"
           :aria-selected="activeTab === 'doctor'"
@@ -601,6 +589,22 @@ const filteredAllConvars = computed(() => {
             <div class="alert-body">
               <strong>exec 展开提示（{{ profile.exec_issues.length }} 项）</strong>
               <p>{{ profile.exec_issues.map((i) => `${i.target} (${i.kind})`).join(' · ') }}</p>
+            </div>
+          </div>
+
+          <!-- Non-empty extra slot1..3 .vcfg informational notice -->
+          <div
+            v-if="profile.extra_slot_files && profile.extra_slot_files.length > 0"
+            class="alert-banner info extra-slot-banner"
+            data-testid="extra-slot-files-banner"
+          >
+            <SvgIcon name="info" size="15" />
+            <div class="alert-body">
+              <strong>检测到非空扩展槽位配置文件（仅解析主槽位 <code>slot0</code>）</strong>
+              <p>
+                当前总览仅解析主玩家槽位 <code>slot0</code>，以下非空分屏/扩展槽位文件未合并计入：
+                <code v-for="file in profile.extra_slot_files" :key="file" class="extra-slot-file-chip">{{ file }}</code>
+              </p>
             </div>
           </div>
 
@@ -1164,24 +1168,16 @@ const filteredAllConvars = computed(() => {
           />
         </div>
 
-        <slot
+        <ConfigDoctorPanel
           v-else-if="activeTab === 'doctor'"
-          name="tab-doctor"
-          :profile="profile"
           :account-id="accountId"
           :report="doctorReport"
           :loading="doctorLoading"
-        >
-          <ConfigDoctorPanel
-            :account-id="accountId"
-            :report="doctorReport"
-            :loading="doctorLoading"
-            :error="doctorError"
-            @refresh="fetchDoctorReport"
-            @open-cfg-file="(file) => emit('open-cfg-file', file)"
-            @focus-launch-options="emit('focus-launch-options')"
-          />
-        </slot>
+          :error="doctorError"
+          @refresh="fetchDoctorReport"
+          @open-cfg-file="(file) => emit('open-cfg-file', file)"
+          @focus-launch-options="emit('focus-launch-options')"
+        />
       </div>
     </div>
   </div>
@@ -1439,6 +1435,10 @@ const filteredAllConvars = computed(() => {
   padding: 0 4px;
   border-radius: 3px;
   background: rgba(0, 0, 0, 0.25);
+}
+
+.extra-slot-file-chip {
+  margin-right: 4px;
 }
 
 .overview-section {

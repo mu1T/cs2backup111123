@@ -222,10 +222,18 @@ func TestAppService_GetAccountConfigProfile_MissingAutoexecLaunchAndNoLocalConfi
 	}
 }
 
-func TestAppService_GetAccountConfigProfile_RejectsEmptyAccountID(t *testing.T) {
+func TestAppService_GetAccountConfigProfile_RejectsEmptyAndTraversalAccountID(t *testing.T) {
 	svc, _, _, _ := setupInspectorAppService(t, "123456789")
-	if _, err := svc.GetAccountConfigProfile("   "); err == nil {
-		t.Fatalf("expected error for empty accountID")
+	for _, badID := range []string{"", "   ", "../evil", `..\evil`, "..", ".", "123/456", `123\456`} {
+		if _, err := svc.GetAccountConfigProfile(badID); err == nil {
+			t.Fatalf("expected GetAccountConfigProfile(%q) to reject invalid accountID", badID)
+		}
+		if _, err := svc.DiagnoseAccountConfig(badID); err == nil {
+			t.Fatalf("expected DiagnoseAccountConfig(%q) to reject invalid accountID", badID)
+		}
+	}
+	if _, err := svc.CompareAccountProfiles("123456789", "../evil"); err == nil {
+		t.Fatalf("expected CompareAccountProfiles to reject traversal rightAccountID")
 	}
 }
 

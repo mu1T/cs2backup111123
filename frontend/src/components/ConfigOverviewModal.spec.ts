@@ -459,4 +459,54 @@ describe('ConfigOverviewModal', () => {
 
     expect(wrapper.text()).toContain('仅检测到当前一个本地 Steam 账号')
   })
+
+  it('applies CS2 viewmodel_presetpos=3 (Classic) in Section 5 summary instead of Desktop defaults', async () => {
+    const base = createFixtureProfile()
+    mockGetAccountConfigProfile.mockResolvedValue({
+      ...base,
+      convars: {
+        ...base.convars,
+        viewmodel_fov: { name: 'viewmodel_fov', value: '60', version: -1, source: 'default', overridden_by_cfg: false },
+        viewmodel_offset_x: { name: 'viewmodel_offset_x', value: '1', version: -1, source: 'default', overridden_by_cfg: false },
+        viewmodel_offset_y: { name: 'viewmodel_offset_y', value: '1', version: -1, source: 'default', overridden_by_cfg: false },
+        viewmodel_offset_z: { name: 'viewmodel_offset_z', value: '-1.5', version: -1, source: 'default', overridden_by_cfg: false },
+        viewmodel_presetpos: { name: 'viewmodel_presetpos', value: '3', version: -1, source: 'user_convars', overridden_by_cfg: false },
+        cl_prefer_lefthanded: { name: 'cl_prefer_lefthanded', value: 'false', version: -1, source: 'default', overridden_by_cfg: false },
+      },
+    })
+
+    const wrapper = mount(ConfigOverviewModal, {
+      props: { visible: true, accountId: '123456789', username: 'ClassicPlayer' },
+    })
+    await flushPromises()
+
+    const vmSectionText = wrapper.find('[data-testid="section-vm-ch"]').text()
+    expect(vmSectionText).toContain('FOV 68 · X 2.5 Y 0 Z -1.5 · 右手')
+    expect(vmSectionText).toContain('账号配置')
+  })
+
+  it('renders informational banner when non-empty extra_slot_files (slot1..3) are detected', async () => {
+    // Empty extra_slot_files -> banner absent
+    const wrapperEmpty = mount(ConfigOverviewModal, {
+      props: { visible: true, accountId: '123456789', username: 'MainAcc' },
+    })
+    await flushPromises()
+    expect(wrapperEmpty.find('[data-testid="extra-slot-files-banner"]').exists()).toBe(false)
+
+    // Non-empty extra_slot_files -> banner shown with filenames
+    mockGetAccountConfigProfile.mockResolvedValue(
+      createFixtureProfile({
+        extra_slot_files: ['cs2_user_convars_0_slot1.vcfg', 'cs2_user_keys_0_slot2.vcfg'],
+      }),
+    )
+    const wrapperWithSlots = mount(ConfigOverviewModal, {
+      props: { visible: true, accountId: '123456789', username: 'SplitScreenAcc' },
+    })
+    await flushPromises()
+
+    const banner = wrapperWithSlots.find('[data-testid="extra-slot-files-banner"]')
+    expect(banner.exists()).toBe(true)
+    expect(banner.text()).toContain('cs2_user_convars_0_slot1.vcfg')
+    expect(banner.text()).toContain('cs2_user_keys_0_slot2.vcfg')
+  })
 })

@@ -19,7 +19,17 @@ func (s *AppService) GetAccountConfigProfile(accountID string) (*vcfg.ConfigProf
 		return nil, fmt.Errorf("accountID 不能为空")
 	}
 
-	steamPath := s.GetSteamPath()
+	steamPath := strings.TrimSpace(s.GetSteamPath())
+	if accountID != "game_cfg" {
+		userdataRoot := "userdata"
+		if steamPath != "" {
+			userdataRoot = filepath.Join(steamPath, "userdata")
+		}
+		if _, _, err := atomicfile.ResolveSingleChild(userdataRoot, accountID); err != nil {
+			return nil, fmt.Errorf("账号 ID 非法: %w", err)
+		}
+	}
+
 	cfgDir, err := s.GetCS2CFGPath()
 	if err != nil {
 		cfgDir = ""

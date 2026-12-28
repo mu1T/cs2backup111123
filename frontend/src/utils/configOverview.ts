@@ -6,6 +6,118 @@ export const DEFAULT_MOUSE_DPI = 800
 export const MOUSE_DPI_PRESETS = [400, 800, 1600] as const
 export const DEFAULT_CS2_M_YAW = 0.022
 
+/** CS2 官方持枪视角预设参数（严格对齐 internal/viewmodel/model.go OfficialPreset）。 */
+export const OFFICIAL_VIEWMODEL_PRESETS: Record<
+  number,
+  { name: string; fov: number; x: number; y: number; z: number }
+> = {
+  1: { name: 'Desktop', fov: 60, x: 1, y: 1, z: -1.5 },
+  2: { name: 'Couch', fov: 54, x: 0, y: 0, z: -2 },
+  3: { name: 'Classic', fov: 68, x: 2.5, y: 0, z: -1.5 },
+}
+
+const CONVAR_SOURCE_RANK: Record<string, number> = {
+  default: 0,
+  machine_convars: 1,
+  user_convars: 2,
+  autoexec: 3,
+  launch_exec: 4,
+  launch_cvar: 5,
+}
+
+export interface ResolvedOverviewViewmodel {
+  fov: string
+  offsetX: string
+  offsetY: string
+  offsetZ: string
+  presetPos: number
+  leftHanded: boolean
+  highestEntry: ConvarEntry
+  overriddenByCfg: boolean
+}
+
+function getConvarOrDefault(profile: ConfigProfile | null | undefined, key: string): ConvarEntry {
+  const found = profile?.convars?.[key]
+  if (found) return found
+  return {
+    name: key,
+    value: '',
+    version: -1,
+    source: 'default',
+    overridden_by_cfg: false,
+  }
+}
+
+function convarSourceRank(source: string | undefined): number {
+  return CONVAR_SOURCE_RANK[source ?? 'default'] ?? 0
+}
+
+/**
+ * 解析总览弹窗「持枪视角摘要」的生效参数。
+ *
+ * 对齐 `internal/viewmodel/reader.go` 的 CS2 引擎语义：
+ * - 当 `viewmodel_presetpos` 为官方预设 `1/2/3`（Desktop/Couch/Classic）时，
+ *   以预设值覆盖来源层级更低（或默认）的 `viewmodel_fov` 与三轴偏移；
+ * - 若同层级或更高非默认层级（例如同 `.vcfg` 或 `autoexec.cfg`）显式设置了
+ *   某字段，则保留该显式覆盖值。
+ */
+export function resolveOverviewViewmodel(
+  profile: ConfigProfile | null | undefined,
+): ResolvedOverviewViewmodel {
+  const presetEntry = getConvarOrDefault(profile, 'viewmodel_presetpos')
+  const fovEntry = getConvarOrDefault(profile, 'viewmodel_fov')
+  const oxEntry = getConvarOrDefault(profile, 'viewmodel_offset_x')
+  const oyEntry = getConvarOrDefault(profile, 'viewmodel_offset_y')
+  const ozEntry = getConvarOrDefault(profile, 'viewmodel_offset_z')
+  const leftEntry = getConvarOrDefault(profile, 'cl_prefer_lefthanded')
+
+  const parsedPreset = Math.trunc(Number(String(presetEntry.value ?? '').trim()))
+  const officialPreset = Number.isFinite(parsedPreset)
+    ? OFFICIAL_VIEWMODEL_PRESETS[parsedPreset]
+    : undefined
+  const presetRank = convarSourceRank(presetEntry.source)
+
+  const pickField = (
+    entry: ConvarEntry,
+    presetVal: number | undefined,
+    fallback: string,
+  ): string => {
+    const entryRank = convarSourceRank(entry.source)
+    if (officialPreset && presetVal !== undefined) {
+      // 显式字段必须来自非默认层且层级 >= presetpos 所在层才覆盖官方预设
+      if (entry.value !== '' && entryRank > 0 && entryRank >= presetRank) {
+        return entry.value
+      }
+      return String(presetVal)
+    }
+    return entry.value || fallback
+  }
+
+  const fov = pickField(fovEntry, officialPreset?.fov, '60')
+  const offsetX = pickField(oxEntry, officialPreset?.x, '1')
+  const offsetY = pickField(oyEntry, officialPreset?.y, '1')
+  const offsetZ = pickField(ozEntry, officialPreset?.z, '-1.5')
+
+  const leftRaw = (leftEntry.value || 'false').trim().toLowerCase()
+  const leftHanded = leftRaw === 'true' || leftRaw === '1'
+
+  const tracked = [presetEntry, fovEntry, oxEntry, oyEntry, ozEntry, leftEntry]
+  const highestEntry = tracked.reduce((best, cur) =>
+    convarSourceRank(cur.source) > convarSourceRank(best.source) ? cur : best,
+  )
+
+  return {
+    fov,
+    offsetX,
+    offsetY,
+    offsetZ,
+    presetPos: Number.isFinite(parsedPreset) ? parsedPreset : 1,
+    leftHanded,
+    highestEntry,
+    overriddenByCfg: tracked.some((e) => e.overridden_by_cfg),
+  }
+}
+
 export interface MouseMetrics {
   dpi: number
   sensitivity: number
@@ -386,6 +498,8 @@ export function formatBindKeyLabel(rawKey: string): BindKeyDisplay {
 const COMPETITIVE_ACTION_MAP: Record<string, string> = {
   '+forward': '向前移动',
   '+back': '向后移动',
+  '+left': '向左移动',
+  '+right': '向右移动',
   '+moveleft': '向左平移',
   '+moveright': '向右平移',
   '+jump': '跳跃',
@@ -599,7 +713,7 @@ export function categorizeBinding(
   const aliasTarget = aliases[entry.action]?.body?.toLowerCase() ?? ''
   const haystack = `${rawAction} ${aliasTarget}`
 
-  if (/(?:^|[\s;])\+(?:forward|back|moveleft|moveright|jump|duck|sprint|speed|walk)\b/.test(haystack)) {
+  if (/(?:^|[\s;])\+(?:forward|back|left|right|moveleft|moveright|jump|duck|sprint|speed|walk)\b/.test(haystack)) {
     return 'movement'
   }
   if (/(?:^|[\s;])\+(?:attack|attack2|reload|use)\b/.test(haystack)) {

@@ -27,6 +27,27 @@ const findings = computed<DoctorFinding[]>(() => props.report?.findings ?? [])
 const warnings = computed(() => findings.value.filter((f) => f.severity === 'warning'))
 const suggestions = computed(() => findings.value.filter((f) => f.severity === 'suggestion'))
 
+const severityGroups = computed(() =>
+  [
+    {
+      severity: 'warning' as const,
+      testId: 'doctor-warnings-group',
+      icon: 'alert-triangle',
+      heading: '警告',
+      subtitle: '可能导致配置失效、读取滞后或对局合规风险',
+      items: warnings.value,
+    },
+    {
+      severity: 'suggestion' as const,
+      testId: 'doctor-suggestions-group',
+      icon: 'info',
+      heading: '建议',
+      subtitle: '清理 CS:GO 遗留参数与跨设备迁移提示',
+      items: suggestions.value,
+    },
+  ].filter((group) => group.items.length > 0),
+)
+
 function handleAction(finding: DoctorFinding) {
   if (finding.action_kind === 'open_cfg' && finding.action_target) {
     emit('open-cfg-file', finding.action_target)
@@ -120,68 +141,28 @@ function hasAction(finding: DoctorFinding): boolean {
 
     <!-- Findings grouped by severity -->
     <template v-else-if="report">
-      <!-- Warnings Group -->
       <section
-        v-if="warnings.length > 0"
+        v-for="group in severityGroups"
+        :key="group.severity"
         class="doctor-group"
-        data-testid="doctor-warnings-group"
+        :data-testid="group.testId"
       >
-        <div class="doctor-group-header warning">
-          <SvgIcon name="alert-triangle" size="14" />
-          <h4>⚠️ 警告（{{ warnings.length }}）</h4>
-          <span class="group-subtitle">可能导致配置失效、读取滞后或对局合规风险</span>
+        <div class="doctor-group-header" :class="group.severity">
+          <SvgIcon :name="group.icon" size="14" />
+          <h4>{{ group.heading }}（{{ group.items.length }}）</h4>
+          <span class="group-subtitle">{{ group.subtitle }}</span>
         </div>
 
         <div class="doctor-cards-stack">
           <article
-            v-for="item in warnings"
+            v-for="item in group.items"
             :key="item.id"
-            class="doctor-finding-card warning"
+            class="doctor-finding-card"
+            :class="group.severity"
           >
             <div class="finding-main">
               <div class="finding-title-row">
-                <span class="finding-severity-dot warning"></span>
-                <h5 class="finding-title">{{ item.title }}</h5>
-              </div>
-              <p class="finding-detail">{{ item.detail }}</p>
-            </div>
-            <div v-if="hasAction(item)" class="finding-actions">
-              <button
-                type="button"
-                class="btn-finding-nav"
-                :data-testid="`doctor-action-${item.id}`"
-                @click="handleAction(item)"
-              >
-                <SvgIcon :name="item.action_kind === 'open_cfg' ? 'file-text' : 'terminal'" size="12" />
-                <span>{{ actionLabel(item) }}</span>
-                <SvgIcon name="chevron-right" size="11" />
-              </button>
-            </div>
-          </article>
-        </div>
-      </section>
-
-      <!-- Suggestions Group -->
-      <section
-        v-if="suggestions.length > 0"
-        class="doctor-group"
-        data-testid="doctor-suggestions-group"
-      >
-        <div class="doctor-group-header suggestion">
-          <SvgIcon name="info" size="14" />
-          <h4>💡 建议（{{ suggestions.length }}）</h4>
-          <span class="group-subtitle">清理 CS:GO 遗留参数与跨设备迁移提示</span>
-        </div>
-
-        <div class="doctor-cards-stack">
-          <article
-            v-for="item in suggestions"
-            :key="item.id"
-            class="doctor-finding-card suggestion"
-          >
-            <div class="finding-main">
-              <div class="finding-title-row">
-                <span class="finding-severity-dot suggestion"></span>
+                <span class="finding-severity-dot" :class="group.severity"></span>
                 <h5 class="finding-title">{{ item.title }}</h5>
               </div>
               <p class="finding-detail">{{ item.detail }}</p>
@@ -236,7 +217,7 @@ function hasAction(finding: DoctorFinding): boolean {
   align-items: center;
   gap: 5px;
   font-size: 12px;
-  color: var(--text-secondary);
+  color: var(--color-text-secondary);
 }
 
 .doctor-count-pill {
@@ -244,27 +225,27 @@ function hasAction(finding: DoctorFinding): boolean {
   align-items: center;
   gap: 4px;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   font-size: 11px;
   font-weight: 600;
 }
 
 .doctor-count-pill.warning {
-  background: rgba(255, 185, 0, 0.14);
-  border: 1px solid rgba(255, 185, 0, 0.36);
-  color: #ffd35c;
+  background: var(--status-warning-fill);
+  border: 1px solid var(--status-warning-stroke);
+  color: var(--level-warning);
 }
 
 .doctor-count-pill.suggestion {
-  background: rgba(96, 205, 255, 0.14);
-  border: 1px solid rgba(96, 205, 255, 0.34);
+  background: var(--tone-info-weak);
+  border: 1px solid var(--tone-info-stroke);
   color: var(--accent-light);
 }
 
 .doctor-count-pill.healthy {
-  background: rgba(16, 185, 129, 0.14);
-  border: 1px solid rgba(16, 185, 129, 0.36);
-  color: #6ee7b7;
+  background: var(--status-success-fill);
+  border: 1px solid var(--status-success-stroke);
+  color: var(--level-success);
 }
 
 .btn-doctor-refresh {
@@ -272,17 +253,18 @@ function hasAction(finding: DoctorFinding): boolean {
   align-items: center;
   gap: 5px;
   padding: 4px 10px;
-  border-radius: 5px;
-  border: 1px solid var(--stroke-2);
-  background: var(--bg-card);
-  color: var(--text-primary);
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-control);
+  background: var(--bg-control);
+  color: var(--color-text);
   font-size: 12px;
   cursor: pointer;
   transition: var(--transition-fast);
 }
 
 .btn-doctor-refresh:hover:not(:disabled) {
-  border-color: var(--accent-color);
+  background: var(--bg-control-hover);
+  border-color: var(--accent);
   color: var(--accent-light);
 }
 
@@ -297,17 +279,17 @@ function hasAction(finding: DoctorFinding): boolean {
   justify-content: center;
   gap: 8px;
   padding: 36px 16px;
-  border-radius: 8px;
+  border-radius: var(--radius-card);
   background: var(--bg-surface-alt);
   border: 1px solid var(--divider);
-  color: var(--text-secondary);
+  color: var(--color-text-secondary);
   font-size: 13px;
 }
 
 .doctor-state-box.error {
-  color: #fca5a5;
-  border-color: rgba(239, 68, 68, 0.35);
-  background: rgba(239, 68, 68, 0.08);
+  color: var(--level-error);
+  border-color: var(--status-error-stroke);
+  background: var(--status-error-fill);
 }
 
 .doctor-healthy-card {
@@ -315,17 +297,17 @@ function hasAction(finding: DoctorFinding): boolean {
   align-items: center;
   gap: 16px;
   padding: 20px 18px;
-  border-radius: 8px;
-  background: rgba(16, 185, 129, 0.08);
-  border: 1px solid rgba(16, 185, 129, 0.32);
+  border-radius: var(--radius-card);
+  background: var(--status-success-fill);
+  border: 1px solid var(--status-success-stroke);
 }
 
 .healthy-icon-circle {
   width: 42px;
   height: 42px;
-  border-radius: 50%;
-  background: rgba(16, 185, 129, 0.18);
-  color: #34d399;
+  border-radius: var(--radius-pill);
+  background: var(--tone-success-weak);
+  color: var(--level-success);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -336,23 +318,23 @@ function hasAction(finding: DoctorFinding): boolean {
   margin: 0 0 4px;
   font-size: 15px;
   font-weight: 600;
-  color: #6ee7b7;
+  color: var(--level-success);
 }
 
 .healthy-body p {
   margin: 0;
   font-size: 12.5px;
   line-height: 1.55;
-  color: var(--text-secondary);
+  color: var(--color-text-secondary);
 }
 
 .healthy-body code {
   font-family: var(--font-mono);
   font-size: 11.5px;
   padding: 1px 4px;
-  border-radius: 3px;
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--text-primary);
+  border-radius: var(--radius-control);
+  background: var(--surface-3);
+  color: var(--color-text);
 }
 
 .doctor-group {
@@ -375,7 +357,7 @@ function hasAction(finding: DoctorFinding): boolean {
 }
 
 .doctor-group-header.warning {
-  color: #ffd35c;
+  color: var(--level-warning);
 }
 
 .doctor-group-header.suggestion {
@@ -384,7 +366,7 @@ function hasAction(finding: DoctorFinding): boolean {
 
 .group-subtitle {
   font-size: 11.5px;
-  color: var(--text-tertiary);
+  color: var(--color-text-muted);
   margin-left: 4px;
 }
 
@@ -400,20 +382,20 @@ function hasAction(finding: DoctorFinding): boolean {
   justify-content: space-between;
   gap: 14px;
   padding: 12px 14px;
-  border-radius: 7px;
+  border-radius: var(--radius-card);
   background: var(--bg-surface-alt);
   border: 1px solid var(--divider);
   border-left-width: 3px;
 }
 
 .doctor-finding-card.warning {
-  border-left-color: #f59e0b;
-  background: rgba(245, 158, 11, 0.05);
+  border-left-color: var(--level-warning);
+  background: var(--status-warning-fill);
 }
 
 .doctor-finding-card.suggestion {
-  border-left-color: #38bdf8;
-  background: rgba(56, 189, 248, 0.05);
+  border-left-color: var(--level-info);
+  background: var(--tone-info-weak);
 }
 
 .finding-main {
@@ -431,23 +413,23 @@ function hasAction(finding: DoctorFinding): boolean {
 .finding-severity-dot {
   width: 7px;
   height: 7px;
-  border-radius: 50%;
+  border-radius: var(--radius-pill);
   flex-shrink: 0;
 }
 
 .finding-severity-dot.warning {
-  background: #f59e0b;
+  background: var(--level-warning);
 }
 
 .finding-severity-dot.suggestion {
-  background: #38bdf8;
+  background: var(--level-info);
 }
 
 .finding-title {
   margin: 0;
   font-size: 13px;
   font-weight: 600;
-  color: var(--text-primary);
+  color: var(--color-text);
   line-height: 1.4;
 }
 
@@ -455,7 +437,7 @@ function hasAction(finding: DoctorFinding): boolean {
   margin: 0;
   font-size: 12px;
   line-height: 1.55;
-  color: var(--text-secondary);
+  color: var(--color-text-secondary);
   word-break: break-word;
 }
 
@@ -470,10 +452,10 @@ function hasAction(finding: DoctorFinding): boolean {
   align-items: center;
   gap: 5px;
   padding: 5px 10px;
-  border-radius: 5px;
-  border: 1px solid var(--stroke-2);
-  background: var(--bg-card);
-  color: var(--text-primary);
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-control);
+  background: var(--bg-control);
+  color: var(--color-text);
   font-size: 12px;
   cursor: pointer;
   white-space: nowrap;
@@ -481,8 +463,8 @@ function hasAction(finding: DoctorFinding): boolean {
 }
 
 .btn-finding-nav:hover {
-  border-color: var(--accent-color);
+  border-color: var(--accent);
   color: var(--accent-light);
-  background: rgba(96, 205, 255, 0.08);
+  background: var(--accent-subtle);
 }
 </style>

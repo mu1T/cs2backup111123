@@ -359,3 +359,17 @@ func TestServiceSaveNeverMutatesVCFGFiles(t *testing.T) {
 		t.Errorf("Length = %d, want 12", st.Parsed.Crosshair.Length)
 	}
 }
+
+func TestServiceLoadEffective_RejectsTraversalAccountID(t *testing.T) {
+	steamDir, _, gameCfgDir := setupLiveCrosshairFixture(t, "123456789")
+	svc := NewService(gameCfgDir)
+
+	for _, badID := range []string{"../evil", `..\evil`, "..", ".", "123/456", `123\456`} {
+		if _, err := svc.LoadEffective(steamDir, badID); err == nil {
+			t.Fatalf("expected LoadEffective(steamDir, %q) to reject path traversal accountID", badID)
+		}
+		if _, err := svc.LoadEffective("", badID); err == nil {
+			t.Fatalf("expected LoadEffective(\"\", %q) to reject path traversal accountID", badID)
+		}
+	}
+}

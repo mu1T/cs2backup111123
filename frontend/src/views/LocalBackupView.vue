@@ -80,8 +80,12 @@ const {
   logAction: (msg) => emit('log-action', msg),
 })
 
-const handleCrosshairSaved = (result: CrosshairSaveResult) =>
-  handleCrosshairSavedRaw(result, selectedAccountId.value)
+const handleCrosshairSaved = async (result: CrosshairSaveResult) => {
+  await handleCrosshairSavedRaw(result, selectedAccountId.value)
+  if (selectedAccountId.value && selectedAccountId.value !== 'game_cfg') {
+    await loadConfigOverview(selectedAccountId.value)
+  }
+}
 
 // 持枪视角工坊弹窗采用异步懒加载，确保 Three.js 拆入独立 chunk 不影响首屏。
 const ViewmodelModal = defineAsyncComponent(() => import('../components/ViewmodelModal.vue'))
@@ -255,6 +259,11 @@ const {
   afterRestore: async () => {
     await checkRollbackStatus()
     await loadGameCFGVersions()
+    await loadCrosshairSummary(selectedAccountId.value)
+    if (selectedAccountId.value && selectedAccountId.value !== 'game_cfg') {
+      await loadViewmodelSummary(selectedAccountId.value)
+      await loadConfigOverview(selectedAccountId.value)
+    }
   },
 })
 

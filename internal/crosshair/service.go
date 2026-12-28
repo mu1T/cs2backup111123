@@ -102,8 +102,18 @@ func (s *Service) LoadEffective(steamPath, accountID string) (*State, error) {
 	}
 
 	localCFGDir := ""
-	if hasAccount {
-		localCFGDir = filepath.Join(steamPath, "userdata", accountID, "730", "local", "cfg")
+	if accountID != "" && accountID != "game_cfg" {
+		userdataRoot := "userdata"
+		if steamPath != "" {
+			userdataRoot = filepath.Join(steamPath, "userdata")
+		}
+		accountDir, _, err := atomicfile.ResolveSingleChild(userdataRoot, accountID)
+		if err != nil {
+			return nil, fmt.Errorf("账号 ID 非法: %w", err)
+		}
+		if hasAccount {
+			localCFGDir = filepath.Join(accountDir, "730", "local", "cfg")
+		}
 	}
 
 	profile, err := vcfg.ResolveProfile(vcfg.ResolveOptions{
