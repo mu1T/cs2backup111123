@@ -1232,6 +1232,7 @@ onUnmounted(() => {
       :visible="configOverviewVisible"
       :account-id="selectedAccountId"
       :username="selectedUser?.username || ''"
+      :accounts="users"
       :initial-profile="configOverviewProfile"
       :initial-tab="configOverviewInitialTab"
       :crosshair-summary-text="crosshairSummary"

@@ -506,3 +506,86 @@ export interface ConfigProfile {
   ignored_files: string[]
   unbind_all_seen: boolean
 }
+
+export type SemanticDiffMode = 'cross_account' | 'snapshot_live' | 'snapshot_pair'
+export type SemanticStatus = 'added' | 'removed' | 'modified' | 'same'
+
+export interface SemanticConvarDiff {
+  name: string
+  status: SemanticStatus | string
+  left_value: string
+  right_value: string
+  left_source: ConfigSource | string
+  right_source: ConfigSource | string
+  left_source_file?: string
+  right_source_file?: string
+  left_vcfg_value?: string
+  right_vcfg_value?: string
+  left_vcfg_source?: string
+  right_vcfg_source?: string
+  shared_autoexec_override: boolean
+  underlying_vcfg_differs: boolean
+}
+
+export interface SemanticBindingDiff {
+  key: string
+  raw_key: string
+  status: SemanticStatus | string
+  left_action: string
+  right_action: string
+  left_is_unbound: boolean
+  right_is_unbound: boolean
+  left_source: ConfigSource | string
+  right_source: ConfigSource | string
+  left_source_file?: string
+  right_source_file?: string
+  left_vcfg_action?: string
+  right_vcfg_action?: string
+  left_vcfg_source?: string
+  right_vcfg_source?: string
+  shared_autoexec_override: boolean
+  underlying_vcfg_differs: boolean
+}
+
+export interface SemanticLaunchOptionDiff {
+  key: string
+  kind: 'flag' | 'exec' | 'convar' | string
+  status: SemanticStatus | string
+  left_value: string
+  right_value: string
+}
+
+export interface SemanticDiffSummary {
+  convar_total: number
+  convar_changed: number
+  convar_added: number
+  convar_removed: number
+  convar_modified: number
+  convar_same: number
+  binding_total: number
+  binding_changed: number
+  binding_added: number
+  binding_removed: number
+  binding_modified: number
+  binding_same: number
+  launch_option_total: number
+  launch_option_changed: number
+  shared_autoexec_overrides: number
+  underlying_vcfg_diff_count: number
+}
+
+export interface SemanticDiffReport {
+  mode: SemanticDiffMode | string
+  left_label: string
+  right_label: string
+  live_autoexec_exists: boolean
+  autoexec_notice?: string
+  left_launch_options_raw?: string
+  right_launch_options_raw?: string
+  left_aliases: Record<string, AliasEntry>
+  right_aliases: Record<string, AliasEntry>
+  convars: SemanticConvarDiff[]
+  bindings: SemanticBindingDiff[]
+  launch_options: SemanticLaunchOptionDiff[]
+  summary: SemanticDiffSummary
+}

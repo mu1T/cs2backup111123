@@ -52,6 +52,11 @@ import type {
   LaunchConvar,
   ParsedLaunchOptions,
   ConfigProfile,
+  SemanticConvarDiff,
+  SemanticBindingDiff,
+  SemanticLaunchOptionDiff,
+  SemanticDiffSummary,
+  SemanticDiffReport,
 } from './index'
 
 /** 只取数据字段，把方法剔掉。 */
@@ -98,6 +103,11 @@ assertCovers<Covers<LaunchExec, vcfg.LaunchExec>>()
 assertCovers<Covers<LaunchConvar, vcfg.LaunchConvar>>()
 assertCovers<Covers<ParsedLaunchOptions, vcfg.ParsedLaunchOptions>>()
 assertCovers<Covers<ConfigProfile, vcfg.ConfigProfile>>()
+assertCovers<Covers<SemanticConvarDiff, vcfg.SemanticConvarDiff>>()
+assertCovers<Covers<SemanticBindingDiff, vcfg.SemanticBindingDiff>>()
+assertCovers<Covers<SemanticLaunchOptionDiff, vcfg.SemanticLaunchOptionDiff>>()
+assertCovers<Covers<SemanticDiffSummary, vcfg.SemanticDiffSummary>>()
+assertCovers<Covers<SemanticDiffReport, vcfg.SemanticDiffReport>>()
 
 // 引用一下，避免被判为未使用。
 void assertCovers

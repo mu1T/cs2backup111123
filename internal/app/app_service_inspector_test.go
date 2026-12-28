@@ -227,3 +227,159 @@ func TestAppService_GetAccountConfigProfile_RejectsEmptyAccountID(t *testing.T) 
 		t.Fatalf("expected error for empty accountID")
 	}
 }
+
+func TestAppService_CompareAccountProfiles_CrossAccountAndSharedAutoexec(t *testing.T) {
+	const leftID = "111111"
+	const rightID = "222222"
+	svc, steamDir, cs2CfgDir, leftUserCfgDir := setupInspectorAppService(t, leftID)
+
+	rightUserCfgDir := filepath.Join(steamDir, "userdata", rightID, "730", "local", "cfg")
+	rightUserConfigDir := filepath.Join(steamDir, "userdata", rightID, "config")
+	for _, dir := range []string{rightUserCfgDir, rightUserConfigDir} {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatalf("mkdir %s: %v", dir, err)
+		}
+	}
+
+	leftConvars := `"config" { "convars" { "sensitivity" "1.5" "cl_radar_scale" "0.4" } }`
+	rightConvars := `"config" { "convars" { "sensitivity" "2.1" "cl_radar_scale" "0.55" } }`
+	leftKeys := `"config" { "bindings" { "mouse4" "slot7" "f" "+lookatweapon" } }`
+	rightKeys := `"config" { "bindings" { "mouse4" "slot8" "f" "drop" } }`
+
+	if err := os.WriteFile(filepath.Join(leftUserCfgDir, vcfg.UserConvarsFileName), []byte(leftConvars), 0644); err != nil {
+		t.Fatalf("write left convars: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(rightUserCfgDir, vcfg.UserConvarsFileName), []byte(rightConvars), 0644); err != nil {
+		t.Fatalf("write right convars: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(leftUserCfgDir, vcfg.UserKeysFileName), []byte(leftKeys), 0644); err != nil {
+		t.Fatalf("write left keys: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(rightUserCfgDir, vcfg.UserKeysFileName), []byte(rightKeys), 0644); err != nil {
+		t.Fatalf("write right keys: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(cs2CfgDir, vcfg.AutoexecFileName), []byte("sensitivity 1.8\nbind \"f\" \"+jump\"\n"), 0644); err != nil {
+		t.Fatalf("write autoexec: %v", err)
+	}
+	writeAccountLaunchOptionsVDF(t, steamDir, leftID, "-freq 240 +exec autoexec.cfg")
+	writeAccountLaunchOptionsVDF(t, steamDir, rightID, "-freq 144 +exec autoexec.cfg")
+
+	report, err := svc.CompareAccountProfiles(leftID, rightID)
+	if err != nil {
+		t.Fatalf("CompareAccountProfiles failed: %v", err)
+	}
+	if report.Mode != vcfg.SemanticDiffModeCrossAccount {
+		t.Fatalf("expected cross_account mode, got %q", report.Mode)
+	}
+
+	var foundRadar, foundSens bool
+	for _, c := range report.Convars {
+		if c.Name == "cl_radar_scale" {
+			foundRadar = true
+			if c.Status != vcfg.SemanticStatusModified || c.LeftValue != "0.4" || c.RightValue != "0.55" {
+				t.Fatalf("unexpected cl_radar_scale diff: %+v", c)
+			}
+		}
+		if c.Name == "sensitivity" {
+			foundSens = true
+			if !c.SharedAutoexecOverride || !c.UnderlyingVCFGDiffers || c.LeftVCFGValue != "1.5" || c.RightVCFGValue != "2.1" {
+				t.Fatalf("unexpected shared autoexec sensitivity diff: %+v", c)
+			}
+		}
+	}
+	if !foundRadar || !foundSens {
+		t.Fatalf("missing expected convar diffs: radar=%v sens=%v", foundRadar, foundSens)
+	}
+	if report.Summary.LaunchOptionChanged == 0 {
+		t.Fatalf("expected launch option diff for -freq 240 vs 144")
+	}
+	if _, err := svc.CompareAccountProfiles("", rightID); err == nil {
+		t.Fatalf("expected error for empty leftAccountID")
+	}
+	if _, err := svc.CompareAccountProfiles(leftID, "game_cfg"); err == nil {
+		t.Fatalf("expected error for game_cfg accountID")
+	}
+}
+
+func TestAppService_CompareSnapshotSemanticDiff_LiveAndPair_VCFGOnly(t *testing.T) {
+	const accountID = "333333"
+	svc, _, cs2CfgDir, userCfgDir := setupInspectorAppService(t, accountID)
+	backupDir := filepath.Join(testutil.TempDir(t), "backups")
+	if err := svc.SetBackupPath(backupDir); err != nil {
+		t.Fatalf("SetBackupPath failed: %v", err)
+	}
+
+	// Snapshot 1 state
+	if err := os.WriteFile(filepath.Join(userCfgDir, vcfg.UserConvarsFileName), []byte(`"config" { "convars" { "sensitivity" "1.4" "cl_radar_scale" "0.4" } }`), 0644); err != nil {
+		t.Fatalf("write snap1 convars: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(userCfgDir, vcfg.UserKeysFileName), []byte(`"config" { "bindings" { "q" "lastinv" } }`), 0644); err != nil {
+		t.Fatalf("write snap1 keys: %v", err)
+	}
+	snap1, err := svc.CreateSnapshot(accountID, "snap1")
+	if err != nil {
+		t.Fatalf("CreateSnapshot 1 failed: %v", err)
+	}
+
+	// Modify live .vcfg AND write a live autoexec.cfg with conflicting sensitivity 9.9
+	if err := os.WriteFile(filepath.Join(userCfgDir, vcfg.UserConvarsFileName), []byte(`"config" { "convars" { "sensitivity" "2.0" "cl_radar_scale" "0.4" } }`), 0644); err != nil {
+		t.Fatalf("write live convars: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(userCfgDir, vcfg.UserKeysFileName), []byte(`"config" { "bindings" { "q" "slot3" } }`), 0644); err != nil {
+		t.Fatalf("write live keys: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(cs2CfgDir, vcfg.AutoexecFileName), []byte("sensitivity 9.9\n"), 0644); err != nil {
+		t.Fatalf("write autoexec: %v", err)
+	}
+
+	// 1. Snapshot vs Live: must NOT be masked by live autoexec.cfg (9.9), must report live .vcfg (2.0) + LiveAutoexecExists=true
+	liveReport, err := svc.CompareSnapshotSemanticDiff(accountID, snap1.ID, "")
+	if err != nil {
+		t.Fatalf("CompareSnapshotSemanticDiff (live) failed: %v", err)
+	}
+	if liveReport.Mode != vcfg.SemanticDiffModeSnapshotLive {
+		t.Fatalf("expected snapshot_live mode, got %q", liveReport.Mode)
+	}
+	if !liveReport.LiveAutoexecExists || liveReport.AutoexecNotice == "" {
+		t.Fatalf("expected live_autoexec_exists=true and notice, got %+v", liveReport)
+	}
+	foundSens := false
+	for _, c := range liveReport.Convars {
+		if c.Name == "sensitivity" {
+			foundSens = true
+			if c.Status != vcfg.SemanticStatusModified || c.LeftValue != "1.4" || c.RightValue != "2.0" {
+				t.Fatalf("expected sensitivity 1.4 -> 2.0 (strictly .vcfg), got %+v", c)
+			}
+		}
+	}
+	if !foundSens {
+		t.Fatalf("sensitivity diff not found in snapshot_live report")
+	}
+
+	// Create Snapshot 2 and compare Snapshot 1 vs Snapshot 2
+	snap2, err := svc.CreateSnapshot(accountID, "snap2")
+	if err != nil {
+		t.Fatalf("CreateSnapshot 2 failed: %v", err)
+	}
+	pairReport, err := svc.CompareSnapshotSemanticDiff(accountID, snap1.ID, snap2.ID)
+	if err != nil {
+		t.Fatalf("CompareSnapshotSemanticDiff (pair) failed: %v", err)
+	}
+	if pairReport.Mode != vcfg.SemanticDiffModeSnapshotPair {
+		t.Fatalf("expected snapshot_pair mode, got %q", pairReport.Mode)
+	}
+	if pairReport.LeftLabel != snap1.ID || pairReport.RightLabel != snap2.ID {
+		t.Fatalf("unexpected pair labels: %q vs %q", pairReport.LeftLabel, pairReport.RightLabel)
+	}
+	if pairReport.Summary.BindingChanged != 1 {
+		t.Fatalf("expected 1 binding change (q), got %d", pairReport.Summary.BindingChanged)
+	}
+
+	// Reject traversal / missing snapshot
+	if _, err := svc.CompareSnapshotSemanticDiff(accountID, "../escape", ""); err == nil {
+		t.Fatalf("expected path traversal rejection for snapshotID")
+	}
+	if _, err := svc.CompareSnapshotSemanticDiff(accountID, snap1.ID, "nonexistent_snap"); err == nil {
+		t.Fatalf("expected error for nonexistent targetSnapshotID")
+	}
+}

@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
 import SvgIcon from './SvgIcon.vue'
-import type { BindingEntry, ConfigProfile, ConvarEntry } from '../types'
-import { getAccountConfigProfile } from '../utils/wails'
+import SemanticDiffPanel from './SemanticDiffPanel.vue'
+import type { BindingEntry, ConfigProfile, ConvarEntry, SemanticDiffReport, UserCardInfo } from '../types'
+import { compareAccountProfiles, getAccountConfigProfile } from '../utils/wails'
 import { findCommand } from '../utils/cfgCommands'
 import { useEscapeHandler } from '../utils/modalStack'
 import { useFocusTrap } from '../utils/a11y'
@@ -40,12 +41,15 @@ const props = withDefaults(
     initialTab?: ConfigOverviewTab
     /** 来自主工作台准星摘要的可选展示文案。 */
     crosshairSummaryText?: string
+    /** 已扫描的本地 Steam 账号列表，供「跨账号对比」选择右侧对比目标。 */
+    accounts?: UserCardInfo[]
   }>(),
   {
     username: '',
     initialProfile: null,
     initialTab: 'overview',
     crosshairSummaryText: '',
+    accounts: () => [],
   },
 )
 
@@ -66,6 +70,65 @@ const activeTab = ref<ConfigOverviewTab>(props.initialTab)
 const loading = ref(false)
 const loadError = ref('')
 const profile = ref<ConfigProfile | null>(props.initialProfile ?? null)
+
+// 跨账号语义对比状态（左侧固定为当前账号，右侧可选任意其他本地 Steam 账号）
+const compareTargetId = ref('')
+const compareLoading = ref(false)
+const compareError = ref('')
+const compareReport = ref<SemanticDiffReport | null>(null)
+let compareSeq = 0
+
+const otherAccounts = computed(() =>
+  (props.accounts ?? []).filter(
+    (u) => u.account_id && u.account_id !== props.accountId && u.account_id !== 'game_cfg',
+  ),
+)
+
+const compareTargetAccount = computed(() =>
+  otherAccounts.value.find((u) => u.account_id === compareTargetId.value) ?? null,
+)
+
+const compareLeftTitle = computed(() =>
+  props.username ? `${props.username} (${props.accountId})` : props.accountId,
+)
+
+const compareRightTitle = computed(() => {
+  const target = compareTargetAccount.value
+  if (!target) return compareTargetId.value
+  return target.username ? `${target.username} (${target.account_id})` : target.account_id
+})
+
+async function fetchCrossAccountDiff() {
+  if (!props.accountId || props.accountId === 'game_cfg' || !compareTargetId.value) {
+    compareReport.value = null
+    compareError.value = ''
+    return
+  }
+  const reqId = ++compareSeq
+  compareLoading.value = true
+  compareError.value = ''
+  try {
+    const res = await compareAccountProfiles(props.accountId, compareTargetId.value)
+    if (reqId !== compareSeq) return
+    compareReport.value = res
+  } catch (err) {
+    if (reqId !== compareSeq) return
+    compareReport.value = null
+    compareError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    if (reqId === compareSeq) {
+      compareLoading.value = false
+    }
+  }
+}
+
+function handleRefreshActiveTab() {
+  if (activeTab.value === 'compare') {
+    void fetchCrossAccountDiff()
+    return
+  }
+  void fetchProfile()
+}
 
 // 鼠标 DPI（仅存 localStorage，不写任何 CS2/后端文件）
 const mouseDpi = ref<number>(readSavedMouseDpi())
@@ -138,6 +201,30 @@ watch(
   (next) => {
     if (next && !loading.value) {
       profile.value = next
+    }
+  },
+)
+
+watch(
+  [otherAccounts, () => props.accountId],
+  ([list]) => {
+    if (list.length === 0) {
+      compareTargetId.value = ''
+      compareReport.value = null
+      return
+    }
+    if (!list.some((u) => u.account_id === compareTargetId.value)) {
+      compareTargetId.value = list[0].account_id
+    }
+  },
+  { immediate: true },
+)
+
+watch(
+  [() => props.visible, activeTab, () => props.accountId, compareTargetId],
+  ([vis, tab, leftId, rightId]) => {
+    if (vis && tab === 'compare' && leftId && rightId) {
+      void fetchCrossAccountDiff()
     }
   },
 )
@@ -377,9 +464,9 @@ const filteredAllConvars = computed(() => {
         <div class="overview-header-right">
           <button
             class="btn-winui-subtle"
-            :disabled="loading"
-            title="重新读取四层配置"
-            @click="fetchProfile"
+            :disabled="activeTab === 'compare' ? compareLoading : loading"
+            :title="activeTab === 'compare' ? '重新比对两个账号的语义配置差异' : '重新读取四层配置'"
+            @click="handleRefreshActiveTab"
           >
             <SvgIcon name="refresh" size="13" />
             <span>刷新</span>
@@ -397,21 +484,33 @@ const filteredAllConvars = computed(() => {
           :aria-selected="activeTab === 'overview'"
           class="overview-tab-btn"
           :class="{ active: activeTab === 'overview' }"
+          data-testid="tab-overview"
           @click="activeTab = 'overview'"
         >
           <SvgIcon name="list" size="13" />
           <span>总览</span>
+        </button>
+        <button
+          role="tab"
+          :aria-selected="activeTab === 'compare'"
+          class="overview-tab-btn"
+          :class="{ active: activeTab === 'compare' }"
+          data-testid="tab-compare"
+          @click="activeTab = 'compare'"
+        >
+          <SvgIcon name="columns" size="13" />
+          <span>跨账号对比</span>
         </button>
         <slot name="extra-tabs" :active-tab="activeTab" :set-tab="(t: ConfigOverviewTab) => (activeTab = t)" />
       </nav>
 
       <!-- Body -->
       <div class="overview-body">
-        <div v-if="loading && !profile" class="overview-state-box">
+        <div v-if="activeTab === 'overview' && loading && !profile" class="overview-state-box">
           <span class="state-text">正在聚合读取四层配置（默认 &lt; 本机 &lt; 账号 &lt; autoexec / 启动项）…</span>
         </div>
 
-        <div v-else-if="loadError" class="overview-state-box error">
+        <div v-else-if="activeTab === 'overview' && loadError" class="overview-state-box error">
           <SvgIcon name="alert-triangle" size="16" />
           <span>读取配置总览失败：{{ loadError }}</span>
         </div>
@@ -952,12 +1051,48 @@ const filteredAllConvars = computed(() => {
           </section>
         </template>
 
-        <slot
-          v-else-if="activeTab === 'compare'"
-          name="tab-compare"
-          :profile="profile"
-          :account-id="accountId"
-        />
+        <div v-else-if="activeTab === 'compare'" class="compare-tab-pane" data-testid="compare-tab-pane">
+          <div class="compare-picker-bar">
+            <div class="compare-side-chip">
+              <span class="compare-side-label">当前账号</span>
+              <span class="compare-side-value mono-font">{{ compareLeftTitle }}</span>
+            </div>
+            <span class="compare-vs-badge">VS</span>
+            <div class="compare-target-wrap">
+              <label class="compare-side-label" for="compare-target-account">对比账号</label>
+              <select
+                id="compare-target-account"
+                v-model="compareTargetId"
+                data-testid="compare-target-select"
+                class="compare-target-select"
+                :disabled="otherAccounts.length === 0"
+              >
+                <option v-if="otherAccounts.length === 0" value="">暂无其他本地账号</option>
+                <option
+                  v-for="acct in otherAccounts"
+                  :key="acct.account_id"
+                  :value="acct.account_id"
+                >
+                  {{ acct.username ? `${acct.username} (${acct.account_id})` : acct.account_id }}
+                </option>
+              </select>
+            </div>
+          </div>
+
+          <div v-if="otherAccounts.length === 0" class="overview-state-box">
+            <SvgIcon name="info" size="15" />
+            <span>仅检测到当前一个本地 Steam 账号，登录或扫描其他本地账号后即可在此进行跨账号语义对比。</span>
+          </div>
+
+          <SemanticDiffPanel
+            v-else
+            :report="compareReport"
+            :loading="compareLoading"
+            :error="compareError"
+            :left-title="compareLeftTitle"
+            :right-title="compareRightTitle"
+          />
+        </div>
 
         <slot
           v-else-if="activeTab === 'doctor'"
@@ -1817,6 +1952,77 @@ const filteredAllConvars = computed(() => {
 
 .text-accent {
   color: var(--accent-light);
+}
+
+.compare-tab-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.compare-picker-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle, #2f3542);
+  background: var(--bg-surface, #1d2129);
+}
+
+.compare-side-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.compare-side-label {
+  font-size: 11.5px;
+  color: var(--color-text-secondary);
+}
+
+.compare-side-value {
+  font-size: 12px;
+  color: var(--color-text-primary);
+  font-weight: 500;
+}
+
+.compare-vs-badge {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent-light);
+  letter-spacing: 0.06em;
+}
+
+.compare-target-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 220px;
+}
+
+.compare-target-select {
+  height: 28px;
+  min-width: 200px;
+  max-width: 340px;
+  flex: 1;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle, #343b48);
+  background: var(--bg-input, #161920);
+  color: var(--color-text-primary, #f3f4f6);
+  font-size: 12px;
+  outline: none;
+}
+
+.compare-target-select:focus {
+  border-color: rgba(96, 205, 255, 0.6);
 }
 
 @media (max-width: 860px) {

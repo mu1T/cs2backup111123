@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
-import type { FileDiffItem, DiffResult } from '../types'
+import { ref, computed, watch } from 'vue'
+import type { FileDiffItem, DiffResult, SemanticDiffReport } from '../types'
+import { compareSnapshotSemanticDiff } from '../utils/wails'
 import SvgIcon from './SvgIcon.vue'
+import SemanticDiffPanel from './SemanticDiffPanel.vue'
 import { useFocusTrap } from '../utils/a11y'
 import { useEscapeHandler } from '../utils/modalStack'
 
@@ -28,7 +30,80 @@ useFocusTrap(
 )
 
 const selectedFileIndex = ref(0)
-const viewMode = ref<'side-by-side' | 'unified'>('side-by-side')
+const viewMode = ref<'side-by-side' | 'unified' | 'semantic'>('side-by-side')
+
+// 语义对比状态（按 accountId + snapshotId + targetSnapshotId 懒加载并缓存）
+const semanticReport = ref<SemanticDiffReport | null>(null)
+const semanticLoading = ref(false)
+const semanticError = ref('')
+const semanticCacheKey = ref('')
+let semanticSeq = 0
+
+const currentSemanticKey = computed(
+  () => `${props.accountId}|${props.snapshotId}|${props.targetSnapshotId || ''}`,
+)
+
+const semanticLeftTitle = computed(() =>
+  isPairMode.value ? `基准快照 (${props.snapshotId})` : `历史备份 (${props.snapshotId})`,
+)
+
+const semanticRightTitle = computed(() =>
+  isPairMode.value ? `目标快照 (${props.targetSnapshotId})` : '本地配置 (.vcfg)',
+)
+
+async function loadSemanticDiff(force = false) {
+  if (!props.visible || !props.accountId || !props.snapshotId) return
+  if (props.accountId === 'game_cfg') {
+    semanticReport.value = null
+    semanticError.value = '语义对比仅支持 Steam 账号快照（.vcfg 层）。'
+    return
+  }
+  const key = currentSemanticKey.value
+  if (!force && semanticCacheKey.value === key && semanticReport.value) {
+    return
+  }
+  const reqId = ++semanticSeq
+  semanticLoading.value = true
+  semanticError.value = ''
+  try {
+    const res = await compareSnapshotSemanticDiff(
+      props.accountId,
+      props.snapshotId,
+      props.targetSnapshotId || '',
+    )
+    if (reqId !== semanticSeq) return
+    semanticReport.value = res
+    semanticCacheKey.value = key
+  } catch (err) {
+    if (reqId !== semanticSeq) return
+    semanticReport.value = null
+    semanticError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    if (reqId === semanticSeq) {
+      semanticLoading.value = false
+    }
+  }
+}
+
+watch(
+  [() => props.visible, viewMode, currentSemanticKey],
+  ([vis, mode, key]) => {
+    if (!vis) {
+      semanticCacheKey.value = ''
+      semanticReport.value = null
+      semanticError.value = ''
+      return
+    }
+    if (semanticCacheKey.value && semanticCacheKey.value !== key) {
+      semanticReport.value = null
+      semanticCacheKey.value = ''
+    }
+    if (mode === 'semantic') {
+      void loadSemanticDiff()
+    }
+  },
+  { immediate: true },
+)
 
 // Watch for items change and reset selection
 watch(
@@ -127,6 +202,7 @@ const getStatusBadge = (status: string) => {
             <button
               class="toggle-btn"
               :class="{ active: viewMode === 'side-by-side' }"
+              data-testid="btn-mode-side-by-side"
               title="双栏对比模式"
               @click="viewMode = 'side-by-side'"
             >
@@ -135,10 +211,20 @@ const getStatusBadge = (status: string) => {
             <button
               class="toggle-btn"
               :class="{ active: viewMode === 'unified' }"
+              data-testid="btn-mode-unified"
               title="单栏对比模式"
               @click="viewMode = 'unified'"
             >
               <SvgIcon name="list" :size="13" /> 单栏对比
+            </button>
+            <button
+              class="toggle-btn"
+              :class="{ active: viewMode === 'semantic' }"
+              data-testid="btn-mode-semantic"
+              title="语义对比模式（仅比对有效 ConVars 与按键绑定）"
+              @click="viewMode = 'semantic'"
+            >
+              <SvgIcon name="sliders" :size="13" /> 语义对比
             </button>
           </div>
 
@@ -148,8 +234,8 @@ const getStatusBadge = (status: string) => {
         </div>
       </div>
 
-      <!-- File Navigation & Stats Toolbar -->
-      <div class="diff-toolbar">
+      <!-- File Navigation & Stats Toolbar (Raw diff modes only) -->
+      <div v-if="viewMode !== 'semantic'" class="diff-toolbar">
         <div class="file-selector-group">
           <label class="file-label">对比文件:</label>
           <select v-model="selectedFileIndex" class="file-select font-mono">
@@ -198,8 +284,19 @@ const getStatusBadge = (status: string) => {
 
       <!-- Diff Content Area -->
       <div class="diff-body">
+        <!-- Semantic Diff View -->
+        <div v-if="viewMode === 'semantic'" class="diff-semantic-body" data-testid="diff-semantic-body">
+          <SemanticDiffPanel
+            :report="semanticReport"
+            :loading="semanticLoading"
+            :error="semanticError"
+            :left-title="semanticLeftTitle"
+            :right-title="semanticRightTitle"
+          />
+        </div>
+
         <!-- Empty / No file -->
-        <div v-if="!currentFile" class="diff-empty">
+        <div v-else-if="!currentFile" class="diff-empty">
           <p>暂无文件对比数据</p>
         </div>
 
@@ -341,10 +438,16 @@ const getStatusBadge = (status: string) => {
 
       <!-- Modal Footer -->
       <div class="diff-modal-footer">
-        <span class="footer-hint">提示：绿色为新增参数，红色为已删除参数，黄色为修改参数。点击【在软件内编辑】可直接修改。</span>
+        <span class="footer-hint">
+          {{
+            viewMode === 'semantic'
+              ? '提示：语义对比仅评估两端 .vcfg 层，过滤行号与格式噪点；点击上方按钮可将右侧差异复制为只读控制台指令。'
+              : '提示：绿色为新增参数，红色为已删除参数，黄色为修改参数。点击【在软件内编辑】可直接修改。'
+          }}
+        </span>
         <div class="footer-buttons">
           <button
-            v-if="currentFile"
+            v-if="currentFile && viewMode !== 'semantic'"
             class="btn btn-secondary btn-sm"
             @click="handleOpenEditor"
           >
@@ -815,5 +918,12 @@ const getStatusBadge = (status: string) => {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.diff-semantic-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 18px;
 }
 </style>

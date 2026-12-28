@@ -2,8 +2,11 @@ package app
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
+	"cs2backup/internal/atomicfile"
 	"cs2backup/internal/vcfg"
 )
 
@@ -35,4 +38,129 @@ func (s *AppService) GetAccountConfigProfile(accountID string) (*vcfg.ConfigProf
 		return nil, err
 	}
 	return profile, nil
+}
+
+// CompareAccountProfiles computes a strictly read-only cross-account Semantic Diff
+// between two locally scanned Steam accounts, highlighting account-specific .vcfg and
+// launch-option differences while annotating settings uniformly overridden by shared autoexec.cfg.
+func (s *AppService) CompareAccountProfiles(leftAccountID, rightAccountID string) (*vcfg.SemanticDiffReport, error) {
+	leftID := strings.TrimSpace(leftAccountID)
+	rightID := strings.TrimSpace(rightAccountID)
+	if leftID == "" || rightID == "" {
+		return nil, fmt.Errorf("对比的两个账号 ID 不能为空")
+	}
+	if leftID == "game_cfg" || rightID == "game_cfg" {
+		return nil, fmt.Errorf("跨账号对比仅支持本地 Steam 账号")
+	}
+
+	leftProfile, err := s.GetAccountConfigProfile(leftID)
+	if err != nil {
+		return nil, fmt.Errorf("读取左侧账号 [%s] 配置失败: %w", leftID, err)
+	}
+	rightProfile, err := s.GetAccountConfigProfile(rightID)
+	if err != nil {
+		return nil, fmt.Errorf("读取右侧账号 [%s] 配置失败: %w", rightID, err)
+	}
+
+	return vcfg.BuildSemanticDiff(leftProfile, rightProfile, vcfg.SemanticDiffOptions{
+		Mode:               vcfg.SemanticDiffModeCrossAccount,
+		LeftLabel:          leftID,
+		RightLabel:         rightID,
+		LiveAutoexecExists: leftProfile.AutoexecExists || rightProfile.AutoexecExists,
+	}), nil
+}
+
+// CompareSnapshotSemanticDiff computes a strictly .vcfg-only Semantic Diff for an account's
+// snapshot against live local userdata (when targetSnapshotID == "") or against another snapshot
+// (when targetSnapshotID != ""). Live autoexec.cfg is never merged into either side; instead,
+// LiveAutoexecExists and AutoexecNotice indicate whether live autoexec.cfg may override values in-game.
+func (s *AppService) CompareSnapshotSemanticDiff(accountID, snapshotID, targetSnapshotID string) (*vcfg.SemanticDiffReport, error) {
+	acctID := strings.TrimSpace(accountID)
+	baseID := strings.TrimSpace(snapshotID)
+	targetID := strings.TrimSpace(targetSnapshotID)
+
+	if acctID == "" || acctID == "game_cfg" {
+		return nil, fmt.Errorf("账号 ID 无效")
+	}
+	if baseID == "" {
+		return nil, fmt.Errorf("基准快照 ID 不能为空")
+	}
+
+	backupPath := strings.TrimSpace(s.GetBackupPath())
+	if backupPath == "" {
+		return nil, fmt.Errorf("备份仓库路径未配置")
+	}
+
+	snapshotsRoot := filepath.Join(backupPath, "snapshots")
+	accountSnapsDir, _, err := atomicfile.ResolveSingleChild(snapshotsRoot, acctID)
+	if err != nil {
+		return nil, fmt.Errorf("账号 ID 非法: %w", err)
+	}
+	leftSnapDir, _, err := atomicfile.ResolveSingleChild(accountSnapsDir, baseID)
+	if err != nil {
+		return nil, fmt.Errorf("基准快照 ID 非法: %w", err)
+	}
+	if fi, statErr := os.Stat(leftSnapDir); statErr != nil || !fi.IsDir() {
+		return nil, fmt.Errorf("基准快照目录不存在: %s", leftSnapDir)
+	}
+
+	leftProfile, err := vcfg.ResolveSnapshotProfile(leftSnapDir)
+	if err != nil {
+		return nil, fmt.Errorf("解析基准快照 [%s] 失败: %w", baseID, err)
+	}
+
+	var (
+		rightProfile *vcfg.ConfigProfile
+		mode         string
+		rightLabel   string
+	)
+	if targetID == "" {
+		steamPath := strings.TrimSpace(s.GetSteamPath())
+		if steamPath == "" {
+			return nil, fmt.Errorf("Steam 路径未配置")
+		}
+		userdataRoot := filepath.Join(steamPath, "userdata")
+		accountUserdataDir, _, err := atomicfile.ResolveSingleChild(userdataRoot, acctID)
+		if err != nil {
+			return nil, fmt.Errorf("账号目录非法: %w", err)
+		}
+		liveDir := filepath.Join(accountUserdataDir, "730")
+		rightProfile, err = vcfg.ResolveSnapshotProfile(liveDir)
+		if err != nil {
+			return nil, fmt.Errorf("解析本地实时 .vcfg 失败: %w", err)
+		}
+		mode = vcfg.SemanticDiffModeSnapshotLive
+		rightLabel = "本地配置"
+	} else {
+		rightSnapDir, _, err := atomicfile.ResolveSingleChild(accountSnapsDir, targetID)
+		if err != nil {
+			return nil, fmt.Errorf("目标快照 ID 非法: %w", err)
+		}
+		if fi, statErr := os.Stat(rightSnapDir); statErr != nil || !fi.IsDir() {
+			return nil, fmt.Errorf("目标快照目录不存在: %s", rightSnapDir)
+		}
+		rightProfile, err = vcfg.ResolveSnapshotProfile(rightSnapDir)
+		if err != nil {
+			return nil, fmt.Errorf("解析目标快照 [%s] 失败: %w", targetID, err)
+		}
+		mode = vcfg.SemanticDiffModeSnapshotPair
+		rightLabel = targetID
+	}
+
+	liveAutoexecExists := false
+	if cfgDir, cfgErr := s.GetCS2CFGPath(); cfgErr == nil {
+		resolvedCFG := vcfg.ResolveGameCFGDir(cfgDir)
+		if resolvedCFG != "" {
+			if fi, statErr := os.Stat(filepath.Join(resolvedCFG, vcfg.AutoexecFileName)); statErr == nil && !fi.IsDir() {
+				liveAutoexecExists = true
+			}
+		}
+	}
+
+	return vcfg.BuildSemanticDiff(leftProfile, rightProfile, vcfg.SemanticDiffOptions{
+		Mode:               mode,
+		LeftLabel:          baseID,
+		RightLabel:         rightLabel,
+		LiveAutoexecExists: liveAutoexecExists,
+	}), nil
 }

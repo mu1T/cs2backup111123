@@ -34,6 +34,7 @@ import type {
   ViewmodelWriteReport,
   ViewmodelPreset,
   ConfigProfile,
+  SemanticDiffReport,
 } from './index'
 
 export interface AppBindings {
@@ -146,6 +147,8 @@ export interface AppBindings {
   RestoreBuiltinViewmodelPresets: () => Promise<void>
   ListHiddenBuiltinViewmodelPresets: () => Promise<ViewmodelPreset[]>
   GetAccountConfigProfile: (accountID: string) => Promise<ConfigProfile>
+  CompareAccountProfiles: (leftAccountID: string, rightAccountID: string) => Promise<SemanticDiffReport>
+  CompareSnapshotSemanticDiff: (accountID: string, snapshotID: string, targetSnapshotID: string) => Promise<SemanticDiffReport>
   SetLANRateLimit: (bytesPerSec: number) => Promise<void>
   SetLANBindAddress: (addr: string) => Promise<void>
   GetBackupRetention: () => Promise<number>
