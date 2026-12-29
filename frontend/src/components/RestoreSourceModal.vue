@@ -778,7 +778,7 @@ useEscapeHandler(
 .scope-error-hint {
   margin: 0;
   font-size: 12px;
-  color: var(--color-danger, #e5534b);
+  color: var(--level-error);
 }
 
 .scope-selective-hint {

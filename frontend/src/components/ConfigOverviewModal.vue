@@ -2081,8 +2081,8 @@ const filteredAllConvars = computed(() => {
   flex-wrap: wrap;
   padding: 10px 12px;
   border-radius: 6px;
-  border: 1px solid var(--border-subtle, #2f3542);
-  background: var(--bg-surface, #1d2129);
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface);
 }
 
 .compare-side-chip {
@@ -2102,7 +2102,7 @@ const filteredAllConvars = computed(() => {
 
 .compare-side-value {
   font-size: 12px;
-  color: var(--color-text-primary);
+  color: var(--color-text);
   font-weight: 500;
 }
 
@@ -2128,9 +2128,9 @@ const filteredAllConvars = computed(() => {
   flex: 1;
   padding: 0 8px;
   border-radius: 5px;
-  border: 1px solid var(--border-subtle, #343b48);
-  background: var(--bg-input, #161920);
-  color: var(--color-text-primary, #f3f4f6);
+  border: 1px solid var(--border-control);
+  background: var(--bg-control);
+  color: var(--color-text);
   font-size: 12px;
   outline: none;
 }
