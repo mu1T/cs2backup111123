@@ -154,7 +154,7 @@ useEscapeHandler(
           </label>
 
           <p v-if="versions.length === 0" class="picker-empty">
-            还没有历史版本。先「全量备份」一次再还原。
+            还没有历史版本。先「备份全部」一次再还原。
           </p>
         </div>
 

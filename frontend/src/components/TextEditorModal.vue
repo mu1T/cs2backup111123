@@ -142,7 +142,7 @@ const charCount = computed(() => {
 const loadFile = async (showSuccessNotice = false) => {
   const targetPath = currentRelPath.value
   if (!targetPath) {
-    showToast('请输入有效的配置文件相对路径', 'error')
+    showToast('请选择要打开的配置文件', 'error')
     return
   }
 
@@ -187,7 +187,7 @@ const handleSave = async () => {
   if (saving.value || saveConfirmPending) return
   const targetPath = currentRelPath.value
   if (!targetPath) {
-    showToast('请输入有效的配置文件相对路径', 'error')
+    showToast('请选择要打开的配置文件', 'error')
     return
   }
 
@@ -245,7 +245,7 @@ const askConfirmDiscard = (message: string, action: () => void) => {
   showConfirm({
     title: '未保存的修改',
     message,
-    detail: '放弃后，当前文件所做的编辑修改将丢失，不会写入本地磁盘。',
+    detail: '放弃后，刚才没保存的改动会丢失。',
     icon: 'warning',
     confirmText: '放弃修改',
     cancelText: '继续编辑',
@@ -291,7 +291,7 @@ const loadAvailableFiles = async (): Promise<GameCFGFile[]> => {
 const switchScope = async (scope: 'user' | 'game') => {
   if (currentScope.value === scope) return
 
-  askConfirmDiscard('当前文件有未保存的修改，切换作用域将放弃修改，是否继续？', async () => {
+  askConfirmDiscard('当前文件还有没保存的改动，切换目录会放弃这些改动，确定继续吗？', async () => {
     currentScope.value = scope
     const list = await loadAvailableFiles()
     if (list.length > 0) {
@@ -574,7 +574,7 @@ onUnmounted(() => {
             type="button"
             class="scope-btn"
             :class="{ active: currentScope === 'user' }"
-            title="查看或修改当前登录 Steam 账号的 730/local/cfg 配置"
+            title="查看或修改当前账号配置 (730/local/cfg)"
             @click="switchScope('user')"
           >
             <SvgIcon name="user" :size="13" />
@@ -584,7 +584,7 @@ onUnmounted(() => {
             type="button"
             class="scope-btn"
             :class="{ active: currentScope === 'game' }"
-            title="查看或修改 CS2 根目录下的 game/csgo/cfg 通用配置"
+            title="查看或修改游戏通用配置 (game/csgo/cfg)"
             @click="switchScope('game')"
           >
             <SvgIcon name="gamepad" :size="13" />
@@ -706,7 +706,7 @@ onUnmounted(() => {
             v-if="currentFileReadOnly"
             class="readonly-restore-toggle"
             data-testid="readonly-restore-toggle"
-            title="勾选后，保存修改完成将自动重新加上系统只读属性，防止 CS2 覆盖该文件"
+            title="保存后自动恢复只读，防止游戏重置这个文件"
           >
             <input
               v-model="restoreReadOnly"
@@ -715,13 +715,13 @@ onUnmounted(() => {
               data-testid="readonly-restore-checkbox"
             />
             <SvgIcon :name="restoreReadOnly ? 'lock' : 'unlock'" :size="12" />
-            <span>保存后恢复只读锁定</span>
+            <span>保存后恢复只读</span>
           </label>
 
           <button
             class="btn btn-secondary"
             :disabled="loading || saving || !isDirty"
-            title="从本地磁盘重新载入文件，放弃当前编辑器内的所有修改"
+            title="重新读取文件，放弃当前改动"
             @click="() => loadFile(true)"
           >
             <SvgIcon name="refresh" :size="13" />
@@ -738,7 +738,7 @@ onUnmounted(() => {
           <button
             class="btn btn-primary"
             :disabled="loading || saving || !isDirty"
-            title="保存修改至本地磁盘文件 (Ctrl+S)"
+            title="保存修改 (Ctrl+S)"
             @click="handleSave"
           >
             <SvgIcon v-if="!saving" name="check" :size="14" />
@@ -781,10 +781,10 @@ onUnmounted(() => {
 .text-editor-dialog {
   display: flex;
   flex-direction: column;
-  width: 980px;
-  max-width: 96vw;
-  height: 85vh;
-  max-height: 850px;
+  width: clamp(920px, 90vw, 1680px);
+  max-width: calc(100vw - 32px);
+  height: clamp(580px, 90vh, 1200px);
+  max-height: calc(100vh - 32px);
   background-color: var(--bg-surface);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-lg);

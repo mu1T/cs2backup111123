@@ -30,6 +30,15 @@ import type {
   ConfigProfile,
   DoctorReport,
   SemanticDiffReport,
+  ManagedKeybindEntry,
+  ManagedKeybindsState,
+  ManagedKeybindMutation,
+  ManagedKeybindWriteReport,
+  ManagedScript,
+  ManagedScriptsState,
+  ManagedScriptMutation,
+  ManagedScriptDeleteRequest,
+  ManagedScriptWriteReport,
 } from '../types'
 import {
   mockUsers,
@@ -1339,6 +1348,27 @@ export const mockGetAccountConfigProfile = (): ConfigProfile => ({
     w: { key: 'w', raw_key: 'w', action: '+forward', is_unbound: false, source: 'user_keys', source_file: 'cs2_user_keys_0_slot0.vcfg', overridden_by_cfg: false, vcfg_action: '+forward', vcfg_source: 'user_keys' },
     mouse1: { key: 'mouse1', raw_key: 'MOUSE1', action: '+attack', is_unbound: false, source: 'user_keys', source_file: 'cs2_user_keys_0_slot0.vcfg', overridden_by_cfg: false, vcfg_action: '+attack', vcfg_source: 'user_keys' },
     scancode225: { key: 'scancode225', raw_key: 'scancode225', action: '+sprint', is_unbound: false, source: 'user_keys', source_file: 'cs2_user_keys_0_slot0.vcfg', overridden_by_cfg: false, vcfg_action: '+sprint', vcfg_source: 'user_keys' },
+    c: {
+      key: 'c',
+      raw_key: 'c',
+      action: 'toggle cl_radar_scale 0.4 0.85',
+      is_unbound: false,
+      source: 'autoexec',
+      source_file: 'autoexec.cfg',
+      overridden_by_cfg: false,
+      logic: {
+        kind: 'toggle',
+        summary: '循环切换 cl_radar_scale（0.4 → 0.85）',
+        convar: 'cl_radar_scale',
+        values: ['0.4', '0.85'],
+        is_cyclic: true,
+        steps: [
+          { label: '状态 1', commands: ['cl_radar_scale 0.4'], next_target: '状态 2' },
+          { label: '状态 2', commands: ['cl_radar_scale 0.85'], next_target: '状态 1' },
+        ],
+        source_files: ['autoexec.cfg'],
+      },
+    },
   },
   analog_bindings: {},
   aliases: {},
@@ -1358,8 +1388,20 @@ export const mockGetAccountConfigProfile = (): ConfigProfile => ({
 export const mockDiagnoseAccountConfig = (): DoctorReport => ({
   warning_count: 0,
   suggestion_count: 0,
+  passed_count: 9,
   healthy: true,
   findings: [],
+  checks: [
+    { id: 'double_ext_cfg', category: 'files', name: '配置文件扩展名（.cfg.txt）', status: 'pass', summary: '未发现误保存为 .cfg.txt 的配置文件', evidence: [], action_kind: '', action_target: '' },
+    { id: 'utf8_bom', category: 'files', name: 'UTF-8 无 BOM 编码', status: 'pass', summary: '已扫描 CFG 文件均未包含 UTF-8 BOM 头', evidence: [], action_kind: '', action_target: '' },
+    { id: 'missing_autoexec_launch', category: 'launch', name: '启动项 +exec autoexec.cfg', status: 'pass', summary: '已配置 +exec autoexec.cfg，进游戏自动加载', evidence: [], action_kind: '', action_target: '' },
+    { id: 'deprecated_launch_flags', category: 'launch', name: 'CS:GO 过时启动参数', status: 'pass', summary: '未检测到 -tickrate / -threads / -high / -novid 等旧参数', evidence: [], action_kind: '', action_target: '' },
+    { id: 'restricted_multi_input', category: 'compliance', name: '多输入自动化绑定合规（跳投等）', status: 'pass', summary: '未检测到 +jump 与 -attack/-attack2 组合多输入链', evidence: [], action_kind: '', action_target: '' },
+    { id: 'restricted_socd', category: 'compliance', name: '反方向急停 / SOCD（Null-Bind）合规', status: 'pass', summary: '未检测到 SOCD / Null-Bind 急停抵消链', evidence: [], action_kind: '', action_target: '' },
+    { id: 'removed_csgo_convars', category: 'compliance', name: '已移除 CS:GO 废弃指令', status: 'pass', summary: '未检测到 net_graph / cl_righthand / cl_interp 等废弃指令', evidence: [], action_kind: '', action_target: '' },
+    { id: 'cs2_running_stale_vcfg', category: 'environment', name: 'CS2 运行与磁盘 .vcfg 同步状态', status: 'pass', summary: 'CS2 未运行，本地磁盘 .vcfg 为最新落盘状态', evidence: [], action_kind: '', action_target: '' },
+    { id: 'hardware_sound_device_override', category: 'environment', name: '音频设备硬件 GUID 跨机兼容', status: 'pass', summary: '音频输出跟随系统默认设备，无本机硬件 GUID 绑定', evidence: [], action_kind: '', action_target: '' },
+  ],
 })
 
 export const mockCompareAccountProfiles = (
@@ -1456,7 +1498,7 @@ export const mockCompareSnapshotSemanticDiff = (
     left_label: snapshotID,
     right_label: isPair ? targetSnapshotID : '本地配置',
     live_autoexec_exists: true,
-    autoexec_notice: '当前游戏目录存在 autoexec.cfg：快照语义对比仅评估两端 .vcfg 层，进游戏时本地 autoexec.cfg 可能会覆盖同名参数或按键。',
+    autoexec_notice: '你本地有 autoexec.cfg，这里只对比两份快照本身，进游戏时 autoexec.cfg 可能会覆盖同名设置。',
     left_aliases: {},
     right_aliases: {},
     convars: [
@@ -1505,5 +1547,240 @@ export const mockCompareSnapshotSemanticDiff = (
       shared_autoexec_overrides: 0,
       underlying_vcfg_diff_count: 0,
     },
+  }
+}
+
+// Managed Keybinds browser-preview mocks
+const MANAGED_KEYBINDS_MOCK_KEY = 'cs2_mock_managed_keybinds'
+const MOCK_AUTOEXEC_PATH =
+  'C:\\Steam\\steamapps\\common\\Counter-Strike Global Offensive\\game\\csgo\\cfg\\autoexec.cfg'
+
+const readMockManagedKeybindEntries = (): ManagedKeybindEntry[] => {
+  try {
+    const raw = localStorage.getItem(MANAGED_KEYBINDS_MOCK_KEY)
+    return raw ? (JSON.parse(raw) as ManagedKeybindEntry[]) : []
+  } catch {
+    return []
+  }
+}
+
+export const mockGetManagedKeybinds = (): ManagedKeybindsState => {
+  const entries = readMockManagedKeybindEntries()
+  return {
+    autoexec_path: MOCK_AUTOEXEC_PATH,
+    autoexec_exists: true,
+    has_managed_block: entries.length > 0,
+    malformed_block: false,
+    autoexec_in_launch_options: true,
+    entries,
+    conflicts: [],
+    handwritten_binds: [],
+  }
+}
+
+export const mockSaveManagedKeybind = (
+  req: ManagedKeybindMutation
+): ManagedKeybindWriteReport => {
+  const normKey = req.key.trim().toLowerCase()
+  const prevNorm = req.previous_key.trim().toLowerCase()
+  let entries = readMockManagedKeybindEntries()
+
+  if (req.mode === 'upsert' && prevNorm && prevNorm !== normKey) {
+    if (req.unbind_previous_key) {
+      entries = entries.filter((e) => e.key !== prevNorm)
+      entries.push({
+        key: prevNorm,
+        raw_key: req.previous_key.trim(),
+        action: '<unbound>',
+        is_unbound: true,
+        line: entries.length + 2,
+      })
+    } else {
+      entries = entries.filter((e) => e.key !== prevNorm)
+    }
+  }
+
+  entries = entries.filter((e) => e.key !== normKey)
+  if (req.mode === 'upsert') {
+    entries.push({
+      key: normKey,
+      raw_key: req.key.trim(),
+      action: req.action.trim(),
+      is_unbound: false,
+      line: entries.length + 2,
+    })
+  } else if (req.mode === 'unbind') {
+    entries.push({
+      key: normKey,
+      raw_key: req.key.trim(),
+      action: '<unbound>',
+      is_unbound: true,
+      line: entries.length + 2,
+    })
+  }
+
+  localStorage.setItem(MANAGED_KEYBINDS_MOCK_KEY, JSON.stringify(entries))
+  return {
+    autoexec_path: MOCK_AUTOEXEC_PATH,
+    created: false,
+    entry_count: entries.length,
+    removed_block: entries.length === 0,
+    entries,
+    conflicts: [],
+    changes: [],
+  }
+}
+
+export const mockClearManagedKeybinds = (): ManagedKeybindWriteReport => {
+  const prev = readMockManagedKeybindEntries()
+  localStorage.removeItem(MANAGED_KEYBINDS_MOCK_KEY)
+  return {
+    autoexec_path: MOCK_AUTOEXEC_PATH,
+    created: false,
+    entry_count: 0,
+    removed_block: prev.length > 0,
+    entries: [],
+    conflicts: [],
+    changes: [],
+  }
+}
+
+// Managed Scripts browser-preview mocks
+const MANAGED_SCRIPTS_MOCK_KEY = 'cs2_mock_managed_scripts'
+
+const readMockManagedScripts = (): ManagedScript[] => {
+  try {
+    const raw = localStorage.getItem(MANAGED_SCRIPTS_MOCK_KEY)
+    return raw ? (JSON.parse(raw) as ManagedScript[]) : []
+  } catch {
+    return []
+  }
+}
+
+export const mockGetManagedScripts = (): ManagedScriptsState => {
+  const scripts = readMockManagedScripts()
+  return {
+    autoexec_path: MOCK_AUTOEXEC_PATH,
+    autoexec_exists: true,
+    has_managed_block: scripts.length > 0,
+    malformed_block: false,
+    autoexec_in_launch_options: true,
+    scripts,
+    conflicts: [],
+    handwritten_aliases: [],
+  }
+}
+
+export const mockSaveManagedScript = (
+  req: ManagedScriptMutation
+): ManagedScriptWriteReport => {
+  let scripts = readMockManagedScripts()
+  const prevId = (req.previous_id || req.script.id).trim().toLowerCase()
+  const entryAction =
+    req.script.kind === 'hold_release' ? `+${req.script.id.trim()}` : req.script.id.trim()
+  const saved: ManagedScript = {
+    ...req.script,
+    id: req.script.id.trim(),
+    title: req.script.title.trim() || req.script.id.trim(),
+    entry_action: entryAction,
+    generated_aliases:
+      req.script.kind === 'hold_release'
+        ? [`+${req.script.id.trim()}`, `-${req.script.id.trim()}`]
+        : [req.script.id.trim()],
+    line: scripts.length + 2,
+  }
+  scripts = scripts.filter(
+    (s) => s.id.toLowerCase() !== prevId && s.id.toLowerCase() !== saved.id.toLowerCase()
+  )
+  scripts.push(saved)
+  localStorage.setItem(MANAGED_SCRIPTS_MOCK_KEY, JSON.stringify(scripts))
+
+  const boundAffected: string[] = []
+  if (req.bind_key?.trim()) {
+    mockSaveManagedKeybind({
+      mode: 'upsert',
+      key: req.bind_key.trim(),
+      action: saved.entry_action,
+      previous_key: req.unbind_old_key?.trim() || '',
+      unbind_previous_key: Boolean(req.unbind_old_key?.trim()),
+    })
+    boundAffected.push(req.bind_key.trim())
+  }
+
+  return {
+    autoexec_path: MOCK_AUTOEXEC_PATH,
+    created: false,
+    script_count: scripts.length,
+    removed_block: scripts.length === 0,
+    scripts,
+    conflicts: [],
+    diagnostics: [],
+    bound_keys_affected: boundAffected,
+    changes: [],
+  }
+}
+
+export const mockDeleteManagedScript = (
+  req: ManagedScriptDeleteRequest
+): ManagedScriptWriteReport => {
+  const prev = readMockManagedScripts()
+  const target = prev.find((s) => s.id.toLowerCase() === req.id.trim().toLowerCase())
+  const next = prev.filter((s) => s.id.toLowerCase() !== req.id.trim().toLowerCase())
+  localStorage.setItem(MANAGED_SCRIPTS_MOCK_KEY, JSON.stringify(next))
+
+  const boundAffected: string[] = []
+  if (req.remove_bound_keybinds && target) {
+    const kbs = readMockManagedKeybindEntries()
+    const remaining = kbs.filter(
+      (k) => k.action.toLowerCase() !== target.entry_action.toLowerCase()
+    )
+    for (const k of kbs) {
+      if (k.action.toLowerCase() === target.entry_action.toLowerCase()) {
+        boundAffected.push(k.raw_key)
+      }
+    }
+    localStorage.setItem(MANAGED_KEYBINDS_MOCK_KEY, JSON.stringify(remaining))
+  }
+
+  return {
+    autoexec_path: MOCK_AUTOEXEC_PATH,
+    created: false,
+    script_count: next.length,
+    removed_block: next.length === 0,
+    scripts: next,
+    conflicts: [],
+    diagnostics: [],
+    bound_keys_affected: boundAffected,
+    changes: [],
+  }
+}
+
+export const mockClearManagedScripts = (
+  removeBoundKeybinds = false
+): ManagedScriptWriteReport => {
+  const prev = readMockManagedScripts()
+  localStorage.removeItem(MANAGED_SCRIPTS_MOCK_KEY)
+  const boundAffected: string[] = []
+  if (removeBoundKeybinds && prev.length > 0) {
+    const actions = new Set(prev.map((s) => s.entry_action.toLowerCase()))
+    const kbs = readMockManagedKeybindEntries()
+    const remaining = kbs.filter((k) => !actions.has(k.action.toLowerCase()))
+    for (const k of kbs) {
+      if (actions.has(k.action.toLowerCase())) {
+        boundAffected.push(k.raw_key)
+      }
+    }
+    localStorage.setItem(MANAGED_KEYBINDS_MOCK_KEY, JSON.stringify(remaining))
+  }
+  return {
+    autoexec_path: MOCK_AUTOEXEC_PATH,
+    created: false,
+    script_count: 0,
+    removed_block: prev.length > 0,
+    scripts: [],
+    conflicts: [],
+    diagnostics: [],
+    bound_keys_affected: boundAffected,
+    changes: [],
   }
 }

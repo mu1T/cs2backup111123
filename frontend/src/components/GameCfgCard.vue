@@ -55,7 +55,7 @@ defineEmits<{
       </div>
       <div class="card-header-right">
         <span class="cfg-path-indicator mono-font" :title="cs2CfgPath || '未检测到 CS2 路径'">
-          {{ cs2CfgPath ? '已挂载' : '未检测到' }}
+          {{ cs2CfgPath ? '已就绪' : '未检测到' }}
         </span>
       </div>
     </div>
@@ -64,7 +64,7 @@ defineEmits<{
       <button
         class="btn-winui-standard"
         :disabled="actionLoading || !cs2CfgPath"
-        title="全量备份 game/csgo/cfg 全部文件"
+        title="备份 game/csgo/cfg 里的全部文件"
         @click="$emit('backup-all')"
       >
         <SvgIcon name="archive" size="14" />
@@ -73,7 +73,7 @@ defineEmits<{
       <button
         class="btn-winui-standard"
         :disabled="actionLoading || !cs2CfgPath"
-        title="剔除 Valve 默认配置，仅备份自定义 CFG 脚本"
+        title="跳过游戏默认文件，只备份你自己写的 CFG"
         @click="$emit('backup-custom')"
       >
         <SvgIcon name="zap" size="14" />

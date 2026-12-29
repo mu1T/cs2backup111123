@@ -479,3 +479,192 @@ func TestAppService_CompareSnapshotSemanticDiff_LiveAndPair_VCFGOnly(t *testing.
 		t.Fatalf("expected error for nonexistent targetSnapshotID")
 	}
 }
+
+func TestAppService_ManagedKeybinds_LifecycleAndZeroVCFGMutation(t *testing.T) {
+	const accountID = "444444"
+	svc, steamDir, cs2CfgDir, userCfgDir := setupInspectorAppService(t, accountID)
+
+	userKeysPath := filepath.Join(userCfgDir, vcfg.UserKeysFileName)
+	userKeysOriginal := `"config"
+{
+	"bindings"
+	{
+		"v" "+voicerecord"
+		"f" "+lookatweapon"
+	}
+}
+`
+	if err := os.WriteFile(userKeysPath, []byte(userKeysOriginal), 0644); err != nil {
+		t.Fatalf("write user keys: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(cs2CfgDir, vcfg.AutoexecFileName), []byte("sensitivity 1.5\nbind \"v\" \"+voicerecord\"\n"), 0644); err != nil {
+		t.Fatalf("write autoexec: %v", err)
+	}
+	writeAccountLaunchOptionsVDF(t, steamDir, accountID, "-freq 240 +exec autoexec.cfg")
+
+	// 1. Initial inspect
+	state0, err := svc.GetManagedKeybinds(accountID)
+	if err != nil {
+		t.Fatalf("GetManagedKeybinds: %v", err)
+	}
+	if !state0.AutoexecExists || state0.HasManagedBlock || !state0.AutoexecInLaunchOptions || len(state0.HandwrittenBinds) != 1 {
+		t.Fatalf("unexpected initial state: %+v", state0)
+	}
+
+	// 2. Rebind v -> mouse5 with UnbindPreviousKey=true
+	saveRep, err := svc.SaveManagedKeybind(vcfg.ManagedKeybindMutation{
+		Mode:              vcfg.ManagedKeybindModeUpsert,
+		Key:               "mouse5",
+		Action:            "+voicerecord",
+		PreviousKey:       "v",
+		UnbindPreviousKey: true,
+	})
+	if err != nil {
+		t.Fatalf("SaveManagedKeybind: %v", err)
+	}
+	if saveRep.EntryCount != 2 || len(saveRep.Conflicts) != 1 {
+		t.Fatalf("expected 2 entries and 1 handwritten conflict on v, got %+v", saveRep)
+	}
+
+	// Profile reflects updated autoexec managed binds while preserving .vcfg untouched
+	profile, err := svc.GetAccountConfigProfile(accountID)
+	if err != nil {
+		t.Fatalf("GetAccountConfigProfile after save: %v", err)
+	}
+	if !profile.Bindings["v"].IsUnbound || profile.Bindings["mouse5"].Action != "+voicerecord" {
+		t.Fatalf("unexpected effective bindings after save: v=%+v mouse5=%+v", profile.Bindings["v"], profile.Bindings["mouse5"])
+	}
+
+	// 3. Clear managed bind block
+	clearRep, err := svc.ClearManagedKeybinds()
+	if err != nil {
+		t.Fatalf("ClearManagedKeybinds: %v", err)
+	}
+	if !clearRep.RemovedBlock || clearRep.EntryCount != 0 {
+		t.Fatalf("unexpected clear report: %+v", clearRep)
+	}
+
+	// Verify .vcfg remained 100% untouched throughout
+	afterVCFG, err := os.ReadFile(userKeysPath)
+	if err != nil {
+		t.Fatalf("read back user keys: %v", err)
+	}
+	if string(afterVCFG) != userKeysOriginal {
+		t.Fatalf("read-only .vcfg invariant violated!")
+	}
+
+	// Reject traversal accountID on GetManagedKeybinds
+	if _, err := svc.GetManagedKeybinds("../evil"); err == nil {
+		t.Fatalf("expected error on traversal accountID")
+	}
+}
+
+func TestAppService_ManagedScripts_LifecycleAndZeroVCFGMutation(t *testing.T) {
+	const accountID = "555555"
+	svc, steamDir, cs2CfgDir, userCfgDir := setupInspectorAppService(t, accountID)
+
+	userKeysPath := filepath.Join(userCfgDir, vcfg.UserKeysFileName)
+	userKeysOriginal := `"config"
+{
+	"bindings"
+	{
+		"f" "+lookatweapon"
+	}
+}
+`
+	if err := os.WriteFile(userKeysPath, []byte(userKeysOriginal), 0644); err != nil {
+		t.Fatalf("write user keys: %v", err)
+	}
+	writeAccountLaunchOptionsVDF(t, steamDir, accountID, "-freq 240 +exec autoexec.cfg")
+
+	// 1. Initial inspect
+	state0, err := svc.GetManagedScripts(accountID)
+	if err != nil {
+		t.Fatalf("GetManagedScripts: %v", err)
+	}
+	if state0.HasManagedBlock || !state0.AutoexecInLaunchOptions {
+		t.Fatalf("unexpected initial scripts state: %+v", state0)
+	}
+
+	// 2. Restricted jump-throw script blocked unless AllowOfflineRestricted=true
+	if _, err := svc.SaveManagedScript(vcfg.ManagedScriptMutation{
+		Script: vcfg.ManagedScript{
+			ID:       "cs2b_jt",
+			Title:    "跳投",
+			Kind:     vcfg.ScriptKindMacro,
+			Commands: []string{"+jump", "-attack"},
+		},
+	}); err == nil {
+		t.Fatalf("expected restricted multi-input script to be blocked by default")
+	}
+
+	// 3. Save hold_release radar script + bind to alt atomically
+	saveRep, err := svc.SaveManagedScript(vcfg.ManagedScriptMutation{
+		Script: vcfg.ManagedScript{
+			ID:              "cs2b_radar",
+			Title:           "按住放大雷达",
+			Kind:            vcfg.ScriptKindHoldRelease,
+			PressCommands:   []string{"cl_radar_scale 0.35"},
+			ReleaseCommands: []string{"cl_radar_scale 0.7"},
+		},
+		BindKey: "alt",
+	})
+	if err != nil {
+		t.Fatalf("SaveManagedScript: %v", err)
+	}
+	if saveRep.ScriptCount != 1 || len(saveRep.BoundKeysAffected) != 1 || saveRep.BoundKeysAffected[0] != "alt" {
+		t.Fatalf("unexpected save report: %+v", saveRep)
+	}
+
+	// Profile reflects both aliases and structured hold_release binding logic
+	profile, err := svc.GetAccountConfigProfile(accountID)
+	if err != nil {
+		t.Fatalf("GetAccountConfigProfile: %v", err)
+	}
+	if profile.Bindings["alt"].Logic == nil || profile.Bindings["alt"].Logic.Kind != vcfg.LogicKindHoldRelease {
+		t.Fatalf("expected hold_release logic on alt bind, got %+v", profile.Bindings["alt"])
+	}
+
+	// 4. Delete script with RemoveBoundKeybinds=true
+	delRep, err := svc.DeleteManagedScript(vcfg.ManagedScriptDeleteRequest{
+		ID:                  "cs2b_radar",
+		RemoveBoundKeybinds: true,
+	})
+	if err != nil {
+		t.Fatalf("DeleteManagedScript: %v", err)
+	}
+	if !delRep.RemovedBlock || len(delRep.BoundKeysAffected) != 1 {
+		t.Fatalf("unexpected delete report: %+v", delRep)
+	}
+
+	// 5. Save again + ClearManagedScripts(true)
+	if _, err := svc.SaveManagedScript(vcfg.ManagedScriptMutation{
+		Script: vcfg.ManagedScript{
+			ID:     "cs2b_vol",
+			Title:  "音量切换",
+			Kind:   vcfg.ScriptKindToggle,
+			Convar: "volume",
+			Values: []string{"0.2", "0.6"},
+		},
+		BindKey: "p",
+	}); err != nil {
+		t.Fatalf("second SaveManagedScript: %v", err)
+	}
+	clearRep, err := svc.ClearManagedScripts(true)
+	if err != nil {
+		t.Fatalf("ClearManagedScripts: %v", err)
+	}
+	if !clearRep.RemovedBlock || len(clearRep.BoundKeysAffected) != 1 {
+		t.Fatalf("unexpected clear report: %+v", clearRep)
+	}
+
+	// Verify .vcfg strictly untouched & autoexec.cfg preserved cleanly
+	afterVCFG, err := os.ReadFile(userKeysPath)
+	if err != nil || string(afterVCFG) != userKeysOriginal {
+		t.Fatalf("read-only .vcfg invariant violated! err=%v", err)
+	}
+	if _, err := svc.GetManagedScripts("../evil"); err == nil {
+		t.Fatalf("expected traversal rejection on GetManagedScripts")
+	}
+	_ = cs2CfgDir
+}

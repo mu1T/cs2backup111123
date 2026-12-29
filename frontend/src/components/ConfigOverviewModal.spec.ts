@@ -1,18 +1,42 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import ConfigOverviewModal from './ConfigOverviewModal.vue'
-import type { ConfigProfile, DoctorReport, SemanticDiffReport, UserCardInfo } from '../types'
+import type {
+  ConfigProfile,
+  DoctorReport,
+  ManagedKeybindsState,
+  ManagedScriptsState,
+  SemanticDiffReport,
+  UserCardInfo,
+} from '../types'
 import { MOUSE_DPI_STORAGE_KEY } from '../utils/configOverview'
 import { resetEscapeStackForTesting } from '../utils/modalStack'
+import { resetHibernationLocks } from '../utils/hibernation'
 
 const mockGetAccountConfigProfile = vi.fn()
 const mockDiagnoseAccountConfig = vi.fn()
 const mockCompareAccountProfiles = vi.fn()
+const mockGetManagedKeybinds = vi.fn()
+const mockSaveManagedKeybind = vi.fn()
+const mockClearManagedKeybinds = vi.fn()
+const mockGetManagedScripts = vi.fn()
+const mockSaveManagedScript = vi.fn()
+const mockDeleteManagedScript = vi.fn()
+const mockClearManagedScripts = vi.fn()
+const mockIsCS2Running = vi.fn()
 
 vi.mock('../utils/wails', () => ({
   getAccountConfigProfile: (...args: unknown[]) => mockGetAccountConfigProfile(...args),
   diagnoseAccountConfig: (...args: unknown[]) => mockDiagnoseAccountConfig(...args),
   compareAccountProfiles: (...args: unknown[]) => mockCompareAccountProfiles(...args),
+  getManagedKeybinds: (...args: unknown[]) => mockGetManagedKeybinds(...args),
+  saveManagedKeybind: (...args: unknown[]) => mockSaveManagedKeybind(...args),
+  clearManagedKeybinds: (...args: unknown[]) => mockClearManagedKeybinds(...args),
+  getManagedScripts: (...args: unknown[]) => mockGetManagedScripts(...args),
+  saveManagedScript: (...args: unknown[]) => mockSaveManagedScript(...args),
+  deleteManagedScript: (...args: unknown[]) => mockDeleteManagedScript(...args),
+  clearManagedScripts: (...args: unknown[]) => mockClearManagedScripts(...args),
+  isCS2Running: (...args: unknown[]) => mockIsCS2Running(...args),
 }))
 
 function createFixtureProfile(overrides: Partial<ConfigProfile> = {}): ConfigProfile {
@@ -138,6 +162,7 @@ describe('ConfigOverviewModal', () => {
 
   beforeEach(() => {
     resetEscapeStackForTesting()
+    resetHibernationLocks()
     localStorage.removeItem(MOUSE_DPI_STORAGE_KEY)
     mockGetAccountConfigProfile.mockReset()
     mockGetAccountConfigProfile.mockResolvedValue(createFixtureProfile())
@@ -149,6 +174,86 @@ describe('ConfigOverviewModal', () => {
       findings: [],
     } satisfies DoctorReport)
     mockCompareAccountProfiles.mockReset()
+    mockGetManagedKeybinds.mockReset()
+    mockGetManagedKeybinds.mockResolvedValue({
+      autoexec_path: 'C:\\cs2\\game\\csgo\\cfg\\autoexec.cfg',
+      autoexec_exists: true,
+      has_managed_block: false,
+      malformed_block: false,
+      autoexec_in_launch_options: false,
+      entries: [],
+      conflicts: [],
+      handwritten_binds: [],
+    } satisfies ManagedKeybindsState)
+    mockSaveManagedKeybind.mockReset()
+    mockSaveManagedKeybind.mockResolvedValue({
+      autoexec_path: 'C:\\cs2\\game\\csgo\\cfg\\autoexec.cfg',
+      created: false,
+      entry_count: 1,
+      removed_block: false,
+      entries: [],
+      conflicts: [],
+      changes: [],
+    })
+    mockClearManagedKeybinds.mockReset()
+    mockClearManagedKeybinds.mockResolvedValue({
+      autoexec_path: 'C:\\cs2\\game\\csgo\\cfg\\autoexec.cfg',
+      created: false,
+      entry_count: 0,
+      removed_block: true,
+      entries: [],
+      conflicts: [],
+      changes: [],
+    })
+    mockGetManagedScripts.mockReset()
+    mockGetManagedScripts.mockResolvedValue({
+      autoexec_path: 'C:\\cs2\\game\\csgo\\cfg\\autoexec.cfg',
+      autoexec_exists: true,
+      has_managed_block: false,
+      malformed_block: false,
+      autoexec_in_launch_options: true,
+      scripts: [],
+      conflicts: [],
+      handwritten_aliases: [],
+    } satisfies ManagedScriptsState)
+    mockSaveManagedScript.mockReset()
+    mockSaveManagedScript.mockResolvedValue({
+      autoexec_path: 'C:\\cs2\\game\\csgo\\cfg\\autoexec.cfg',
+      created: false,
+      script_count: 1,
+      removed_block: false,
+      scripts: [],
+      conflicts: [],
+      diagnostics: [],
+      bound_keys_affected: ['alt'],
+      changes: [],
+    })
+    mockDeleteManagedScript.mockReset()
+    mockDeleteManagedScript.mockResolvedValue({
+      autoexec_path: 'C:\\cs2\\game\\csgo\\cfg\\autoexec.cfg',
+      created: false,
+      script_count: 0,
+      removed_block: true,
+      scripts: [],
+      conflicts: [],
+      diagnostics: [],
+      bound_keys_affected: [],
+      changes: [],
+    })
+    mockClearManagedScripts.mockReset()
+    mockClearManagedScripts.mockResolvedValue({
+      autoexec_path: 'C:\\cs2\\game\\csgo\\cfg\\autoexec.cfg',
+      created: false,
+      script_count: 0,
+      removed_block: true,
+      scripts: [],
+      conflicts: [],
+      diagnostics: [],
+      bound_keys_affected: [],
+      changes: [],
+    })
+    mockIsCS2Running.mockReset()
+    mockIsCS2Running.mockResolvedValue(false)
     writeTextMock.mockClear()
     Object.defineProperty(navigator, 'clipboard', {
       value: { writeText: writeTextMock },
@@ -158,9 +263,10 @@ describe('ConfigOverviewModal', () => {
 
   afterEach(() => {
     resetEscapeStackForTesting()
+    resetHibernationLocks()
   })
 
-  it('renders 6 core sections, missing +exec autoexec alert, override highlight, and live DPI/eDPI/m_yaw', async () => {
+  it('renders 5 parameter sections, keybind summary jump card, missing +exec autoexec alert, override highlight, and live DPI/eDPI/m_yaw', async () => {
     const wrapper = mount(ConfigOverviewModal, {
       props: { visible: true, accountId: '123456789', username: 'ZywOo_CS2' },
     })
@@ -169,13 +275,12 @@ describe('ConfigOverviewModal', () => {
     expect(mockGetAccountConfigProfile).toHaveBeenCalledWith('123456789')
 
     const text = wrapper.text()
-    // 6 sections present
+    // 5 clean parameter sections + keybind summary jump card
     expect(text).toContain('鼠标与灵敏度')
     expect(text).toContain('雷达与 HUD')
-    expect(text).toContain('网络与遥测')
+    expect(text).toContain('网络与帧率显示')
     expect(text).toContain('音频与视觉')
-    expect(text).toContain('持枪视角与准星')
-    expect(text).toContain('按键绑定')
+    expect(text).toContain('持枪视角、准星与按键摘要')
 
     // Missing +exec autoexec.cfg warning
     expect(wrapper.find('.autoexec-missing-banner').exists()).toBe(true)
@@ -195,11 +300,15 @@ describe('ConfigOverviewModal', () => {
 
     // Autoexec override highlight shows overridden .vcfg value 1.5
     expect(text).toContain('1.5')
+
+    // Clicking keybind summary jump switches directly to Keybinds & Scripts tab
+    await wrapper.get('[data-testid="jump-keybinds-tab"]').trigger('click')
+    expect(wrapper.find('[data-testid="keybinds-scripts-tab"]').exists()).toBe(true)
   })
 
-  it('renders scancode & alias bindings, hides <unbound> and analogbindings by default, and toggles them open', async () => {
+  it('decouples plain bindings, alias/toggle scripts, and <unbound>/analog lists inside the Keybinds & Scripts tab', async () => {
     const wrapper = mount(ConfigOverviewModal, {
-      props: { visible: true, accountId: '123456789', username: 'ZywOo_CS2' },
+      props: { visible: true, accountId: '123456789', username: 'ZywOo_CS2', initialTab: 'keybinds' },
     })
     await flushPromises()
 
@@ -207,9 +316,9 @@ describe('ConfigOverviewModal', () => {
     // Physical scancode readable label + raw key preserved
     expect(bindingsText).toContain('左 Shift')
     expect(bindingsText).toContain('scancode225')
-    // Alias translation & expansion
+    // Plain alias shown cleanly with jump pill to Scripts sub-view
     expect(bindingsText).toContain('+my_inspect')
-    expect(bindingsText).toContain('自定义别名')
+    expect(bindingsText).toContain('alias · 查看定义')
     // <unbound> and analogbindings collapsed by default
     expect(wrapper.find('[data-testid="unbound-list"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="analog-list"]').exists()).toBe(false)
@@ -217,11 +326,15 @@ describe('ConfigOverviewModal', () => {
     // Toggle open <unbound> and analogbindings
     await wrapper.find('[data-testid="toggle-unbound"]').trigger('click')
     expect(wrapper.find('[data-testid="unbound-list"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="unbound-list"]').text()).toContain('<unbound>')
+    expect(wrapper.find('[data-testid="unbound-list"]').text()).toContain('已解绑')
 
     await wrapper.find('[data-testid="toggle-analog"]').trigger('click')
     expect(wrapper.find('[data-testid="analog-list"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="analog-list"]').text()).toContain('X_AXIS')
+
+    // Switch to Scripts & Logic sub-view -> standalone alias definition rendered cleanly
+    await wrapper.get('[data-testid="subtab-scripts"]').trigger('click')
+    expect(wrapper.find('[data-testid="plain-aliases-group"]').text()).toContain('+lookatweapon; r_cleardecals')
   })
 
   it('supports quick-jump to Viewmodel/Crosshair, collapsible full ConVars search, copy command, and Escape dismissal', async () => {
@@ -252,50 +365,49 @@ describe('ConfigOverviewModal', () => {
     expect(wrapper.emitted('close')).toHaveLength(1)
   })
 
-  it('filters bindings by category/search, expands alias body, and updates custom DPI live', async () => {
+  it('filters bindings by search in Keybinds tab and updates custom DPI live in Overview tab', async () => {
     const wrapper = mount(ConfigOverviewModal, {
       props: { visible: true, accountId: '123456789', username: 'ZywOo_CS2' },
     })
     await flushPromises()
 
-    // Expand alias body inline
-    const aliasBtn = wrapper.find('.btn-alias-expand')
-    expect(aliasBtn.exists()).toBe(true)
-    expect(wrapper.find('.alias-body-box').exists()).toBe(false)
-    await aliasBtn.trigger('click')
-    expect(wrapper.find('.alias-body-box').text()).toContain('+lookatweapon; r_cleardecals')
-
-    // Filter by search term matching scancode label
-    await wrapper.find('[data-testid="binding-search"]').setValue('scancode225')
-    const rows = wrapper.findAll('.binding-row')
-    expect(rows).toHaveLength(1)
-    expect(rows[0].text()).toContain('左 Shift')
-
     // Custom DPI input updates eDPI & persists to localStorage
     await wrapper.find('[data-testid="dpi-custom-input"]').setValue('1000')
     expect(wrapper.find('[data-testid="edpi-value"]').text()).toBe('2000')
     expect(localStorage.getItem(MOUSE_DPI_STORAGE_KEY)).toBe('1000')
+
+    // Switch to Keybinds tab and filter by search term matching scancode label
+    await wrapper.get('[data-testid="tab-btn-keybinds"]').trigger('click')
+    await wrapper.find('[data-testid="binding-search"]').setValue('scancode225')
+    const rows = wrapper.findAll('.clean-bind-row')
+    expect(rows).toHaveLength(1)
+    expect(rows[0].text()).toContain('左 Shift')
   })
 
-  it('opens Config Doctor tab via initialTab="doctor", displays grouped findings, and forwards read-only navigation emits', async () => {
+  it('opens Config Doctor tab via initialTab="doctor", displays structured checklist categories, and forwards read-only navigation emits', async () => {
     const doctorFixture: DoctorReport = {
       warning_count: 1,
       suggestion_count: 1,
+      passed_count: 7,
       healthy: false,
       findings: [
         {
           id: 'utf8_bom:autoexec.cfg',
           severity: 'warning',
+          category: 'files',
           title: '配置文件包含 UTF-8 BOM 头：autoexec.cfg',
           detail: '建议另存为无 BOM UTF-8。',
+          evidence: ['autoexec.cfg'],
           action_kind: 'open_cfg',
           action_target: 'autoexec.cfg',
         },
         {
           id: 'deprecated_launch_flags',
           severity: 'suggestion',
+          category: 'launch',
           title: '启动项包含过时参数（-high）',
           detail: '建议清理旧参数。',
+          evidence: ['-high'],
           action_kind: 'launch_options',
           action_target: '',
         },
@@ -316,8 +428,8 @@ describe('ConfigOverviewModal', () => {
     expect(mockDiagnoseAccountConfig).toHaveBeenCalledWith('123456789')
     expect(wrapper.find('[data-testid="tab-btn-doctor"]').attributes('aria-selected')).toBe('true')
     expect(wrapper.find('[data-testid="config-doctor-panel"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="doctor-warnings-group"]').text()).toContain('UTF-8 BOM')
-    expect(wrapper.find('[data-testid="doctor-suggestions-group"]').text()).toContain('-high')
+    expect(wrapper.find('[data-testid="doctor-category-files"]').text()).toContain('UTF-8 BOM')
+    expect(wrapper.find('[data-testid="doctor-category-launch"]').text()).toContain('-high')
 
     await wrapper.find('[data-testid="doctor-action-utf8_bom:autoexec.cfg"]').trigger('click')
     expect(wrapper.emitted('open-cfg-file')?.[0]).toEqual(['autoexec.cfg'])
@@ -432,7 +544,7 @@ describe('ConfigOverviewModal', () => {
 
     expect(mockCompareAccountProfiles).toHaveBeenCalledWith('123456789', '987654321')
     expect(wrapper.text()).toContain('cl_radar_scale')
-    expect(wrapper.text()).toContain('共享 autoexec 覆盖')
+    expect(wrapper.text()).toContain('共用 autoexec 覆盖')
     expect(wrapper.text()).toContain('-freq')
 
     // Switching right-side account triggers a fresh cross-account diff
@@ -457,7 +569,7 @@ describe('ConfigOverviewModal', () => {
     await wrapper.get('[data-testid="tab-compare"]').trigger('click')
     await flushPromises()
 
-    expect(wrapper.text()).toContain('仅检测到当前一个本地 Steam 账号')
+    expect(wrapper.text()).toContain('目前只有一个本地 Steam 账号')
   })
 
   it('applies CS2 viewmodel_presetpos=3 (Classic) in Section 5 summary instead of Desktop defaults', async () => {
@@ -508,5 +620,257 @@ describe('ConfigOverviewModal', () => {
     expect(banner.exists()).toBe(true)
     expect(banner.text()).toContain('cs2_user_convars_0_slot1.vcfg')
     expect(banner.text()).toContain('cs2_user_keys_0_slot2.vcfg')
+  })
+
+  it('renders structured BindingLogicCard, filters logic bindings, and executes managed autoexec keybind edit & clear flows', async () => {
+    const base = createFixtureProfile()
+    mockGetAccountConfigProfile.mockResolvedValue({
+      ...base,
+      bindings: {
+        ...base.bindings,
+        c: {
+          key: 'c',
+          raw_key: 'c',
+          action: 'toggle cl_radar_scale 0.4 0.85',
+          is_unbound: false,
+          source: 'autoexec',
+          source_file: 'autoexec.cfg',
+          overridden_by_cfg: false,
+          logic: {
+            kind: 'toggle',
+            summary: '循环切换 cl_radar_scale（0.4 → 0.85）',
+            convar: 'cl_radar_scale',
+            values: ['0.4', '0.85'],
+            is_cyclic: true,
+            steps: [
+              { label: '状态 1', commands: ['cl_radar_scale 0.4'], next_target: '状态 2' },
+              { label: '状态 2', commands: ['cl_radar_scale 0.85'], next_target: '状态 1' },
+            ],
+          },
+        },
+      },
+    })
+    mockGetManagedKeybinds.mockResolvedValue({
+      autoexec_path: 'C:\\cs2\\game\\csgo\\cfg\\autoexec.cfg',
+      autoexec_exists: true,
+      has_managed_block: true,
+      malformed_block: false,
+      autoexec_in_launch_options: true,
+      entries: [
+        { key: 'c', raw_key: 'c', action: 'toggle cl_radar_scale 0.4 0.85', is_unbound: false, line: 20 },
+      ],
+      conflicts: [
+        {
+          key: 'c',
+          raw_key: 'c',
+          kind: 'bind',
+          action: 'slot6',
+          source_file: 'autoexec.cfg',
+          line: 4,
+          raw: 'bind "c" "slot6"',
+          position: 'before_block',
+          overrides: false,
+        },
+      ],
+      handwritten_binds: [],
+    } satisfies ManagedKeybindsState)
+
+    const wrapper = mount(ConfigOverviewModal, {
+      props: { visible: true, accountId: '123456789', username: 'ZywOo_CS2', initialTab: 'keybinds' },
+      global: { stubs: { Teleport: true } },
+    })
+    await flushPromises()
+
+    // In Keybinds sub-view: compact jump pill shown instead of giant inline card
+    expect(wrapper.find('[data-testid="jump-logic-c"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="binding-logic-card-toggle"]').exists()).toBe(false)
+
+    // Clicking jump pill switches cleanly to Scripts & Logic sub-view showing structured BindingLogicCard
+    await wrapper.get('[data-testid="jump-logic-c"]').trigger('click')
+    expect(wrapper.find('[data-testid="binding-logic-card-toggle"]').exists()).toBe(true)
+
+    // Edit c via slide-over drawer -> save calls saveManagedKeybind & emits keybinds-changed
+    await wrapper.get('[data-testid="tab-btn-keybinds"]').trigger('click')
+    await wrapper.get('[data-testid="edit-bind-c"]').trigger('click')
+    expect(wrapper.find('[data-testid="keybind-editor-panel"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="keybind-action-input"]').setValue('slot7')
+    await wrapper.get('[data-testid="keybind-submit-btn"]').trigger('click')
+    await flushPromises()
+
+    expect(mockSaveManagedKeybind).toHaveBeenCalledWith({
+      mode: 'upsert',
+      key: 'c',
+      action: 'slot7',
+      previous_key: 'c',
+      unbind_previous_key: false,
+    })
+    expect(wrapper.emitted('keybinds-changed')).toHaveLength(1)
+
+    // Managed keybinds are fused directly into the Keybinds view (no separate 3rd sub-tab)
+    expect(wrapper.find('[data-testid="subtab-managed"]').exists()).toBe(false)
+
+    // Collapsible handwritten conflict pill expands conflicts details on demand
+    expect(wrapper.find('[data-testid="managed-conflicts-banner"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="toggle-managed-conflicts"]').trigger('click')
+    expect(wrapper.find('[data-testid="managed-conflicts-banner"]').text()).toContain('autoexec.cfg:4')
+
+    // Native 「已改写」 filter chip narrows to managed entries with inline 还原 action
+    await wrapper.get('[data-testid="filter-managed-bindings"]').trigger('click')
+    expect(wrapper.find('[data-testid="remove-managed-c"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="remove-managed-c"]').trigger('click')
+    await flushPromises()
+    expect(mockSaveManagedKeybind).toHaveBeenLastCalledWith({
+      mode: 'remove',
+      key: 'c',
+      action: '',
+      previous_key: '',
+      unbind_previous_key: false,
+    })
+
+    // Re-open editor drawer, then trigger one-click clear directly from status strip -> confirms & closes stale drawer
+    await wrapper.get('[data-testid="btn-add-keybind"]').trigger('click')
+    expect(wrapper.find('[data-testid="keybind-editor-panel"]').exists()).toBe(true)
+
+    await wrapper.get('[data-testid="btn-clear-managed-keybinds"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.confirm-modal-box').exists()).toBe(true)
+    await wrapper.get('.confirm-modal-box .btn-danger').trigger('click')
+    await flushPromises()
+
+    expect(mockClearManagedKeybinds).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-testid="keybind-editor-panel"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('guards managed keybind saves with confirmIfCS2Running and cancels stale ConfirmModal when closing modal', async () => {
+    mockIsCS2Running.mockResolvedValue(true)
+
+    const wrapper = mount(ConfigOverviewModal, {
+      props: { visible: true, accountId: '123456789', username: 'ZywOo_CS2', initialTab: 'keybinds' },
+      global: { stubs: { Teleport: true } },
+    })
+    await flushPromises()
+
+    await wrapper.get('[data-testid="btn-add-keybind"]').trigger('click')
+    await wrapper.get('[data-testid="keybind-key-input"]').setValue('mouse4')
+    await wrapper.get('[data-testid="keybind-action-input"]').setValue('slot7')
+    await wrapper.get('[data-testid="keybind-submit-btn"]').trigger('click')
+    await flushPromises()
+
+    // Confirm modal shown, save not yet called
+    expect(wrapper.find('.confirm-modal-box').text()).toContain('检测到 CS2 正在运行')
+    expect(mockSaveManagedKeybind).not.toHaveBeenCalled()
+
+    // Closing parent modal dismisses stale confirm state cleanly
+    await wrapper.setProps({ visible: false })
+    await flushPromises()
+    await wrapper.setProps({ visible: true })
+    await flushPromises()
+    expect(wrapper.find('.confirm-modal-box').exists()).toBe(false)
+
+    // Trigger unbind while CS2 running and confirm -> executes saveManagedKeybind(mode='unbind')
+    await wrapper.get('[data-testid="unbind-bind-w"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.confirm-modal-box').text()).toContain('检测到 CS2 正在运行')
+    await wrapper.get('.confirm-modal-box .btn-primary').trigger('click')
+    await flushPromises()
+    expect(mockSaveManagedKeybind).toHaveBeenCalledWith({
+      mode: 'unbind',
+      key: 'w',
+      action: '',
+      previous_key: '',
+      unbind_previous_key: false,
+    })
+    wrapper.unmount()
+  })
+
+  it('supports creating, deleting, and clearing managed custom alias scripts inside Scripts & Logic sub-view', async () => {
+    mockGetManagedScripts.mockResolvedValue({
+      autoexec_path: 'C:\\cs2\\game\\csgo\\cfg\\autoexec.cfg',
+      autoexec_exists: true,
+      has_managed_block: true,
+      malformed_block: false,
+      autoexec_in_launch_options: true,
+      scripts: [
+        {
+          id: 'cs2b_radar',
+          title: '按住放大雷达',
+          kind: 'hold_release',
+          press_commands: ['cl_radar_scale 0.35'],
+          release_commands: ['cl_radar_scale 0.7'],
+          entry_action: '+cs2b_radar',
+          generated_aliases: ['+cs2b_radar', '-cs2b_radar'],
+          line: 10,
+        },
+      ],
+      conflicts: [],
+      handwritten_aliases: [],
+    } satisfies ManagedScriptsState)
+
+    const wrapper = mount(ConfigOverviewModal, {
+      props: { visible: true, accountId: '123456789', username: 'ZywOo_CS2', initialTab: 'keybinds' },
+      global: { stubs: { Teleport: true } },
+    })
+    await flushPromises()
+
+    await wrapper.get('[data-testid="subtab-scripts"]').trigger('click')
+    expect(wrapper.find('[data-testid="managed-script-card-cs2b_radar"]').text()).toContain('按住放大雷达')
+
+    // Create new script via ScriptEditorDrawer
+    await wrapper.get('[data-testid="btn-add-script"]').trigger('click')
+    expect(wrapper.find('[data-testid="script-editor-panel"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="script-preset-preset-volume-cycle"]').trigger('click')
+    await wrapper.get('[data-testid="script-bind-key-input"]').setValue('p')
+    await wrapper.get('[data-testid="script-submit-btn"]').trigger('click')
+    await flushPromises()
+
+    expect(mockSaveManagedScript).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-testid="script-editor-panel"]').exists()).toBe(false)
+
+    // Delete managed script -> confirm modal -> calls deleteManagedScript
+    await wrapper.get('[data-testid="delete-managed-script-cs2b_radar"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.confirm-modal-box').exists()).toBe(true)
+    await wrapper.get('.confirm-modal-box .btn-danger').trigger('click')
+    await flushPromises()
+    expect(mockDeleteManagedScript).toHaveBeenCalledWith({
+      id: 'cs2b_radar',
+      remove_bound_keybinds: false,
+    })
+
+    // Clear all managed scripts -> confirm modal -> calls clearManagedScripts(true)
+    await wrapper.get('[data-testid="btn-clear-managed-scripts"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('.confirm-modal-box .btn-danger').trigger('click')
+    await flushPromises()
+    expect(mockClearManagedScripts).toHaveBeenCalledWith(true)
+
+    wrapper.unmount()
+  })
+
+  it('refreshes managed keybinds and scripts live when initialProfile updates while modal stays open underneath a child modal', async () => {
+    const baseProfile = createFixtureProfile()
+    const wrapper = mount(ConfigOverviewModal, {
+      props: { visible: true, accountId: '123456789', username: 'ZywOo_CS2', initialProfile: baseProfile },
+    })
+    await flushPromises()
+
+    const kbCallsBefore = mockGetManagedKeybinds.mock.calls.length
+    const scCallsBefore = mockGetManagedScripts.mock.calls.length
+
+    // Opening autoexec.cfg emits open-cfg-file without emitting close
+    await wrapper.get('[data-testid="btn-open-autoexec-cfg"]').trigger('click')
+    expect(wrapper.emitted('open-cfg-file')?.[0]).toEqual(['autoexec.cfg'])
+    expect(wrapper.emitted('close')).toBeUndefined()
+
+    // Child modal saves and parent LocalBackupView pushes refreshed initialProfile
+    await wrapper.setProps({
+      initialProfile: { ...baseProfile, autoexec_in_launch_options: true, autoexec_missing_launch: false },
+    })
+    await flushPromises()
+
+    expect(mockGetManagedKeybinds.mock.calls.length).toBeGreaterThan(kbCallsBefore)
+    expect(mockGetManagedScripts.mock.calls.length).toBeGreaterThan(scCallsBefore)
+    wrapper.unmount()
   })
 })

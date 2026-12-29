@@ -323,7 +323,7 @@ const onConfirmImportName = async (name?: string) => {
     }
     showToast(`已成功导入预设: ${p.name}`)
     if (shouldMirrorBackendLog()) {
-      emit('log-action', `已导入视频预设模板 [${p.name}]`)
+      emit('log-action', `已导入画质预设 [${p.name}]`)
     }
   } catch (err: any) {
     showToast(`导入预设失败: ${err?.message || err}`, 'error')
@@ -386,9 +386,9 @@ const handleSetDefaultPreset = async () => {
     await loadPresets()
     selectedPresetId.value = preset.id
     emit('saved')
-    showToast(`已将预设 [${preset.name}] 设为全局默认`)
+    showToast(`已将预设 [${preset.name}] 设为默认`)
     if (shouldMirrorBackendLog()) {
-      emit('log-action', `已将视频预设 [${preset.name}] 设为全局默认`)
+      emit('log-action', `已将画质预设 [${preset.name}] 设为默认`)
     }
   } catch (err: any) {
     showToast(`设置默认预设失败: ${err?.message || err}`, 'error')
@@ -404,11 +404,11 @@ const handleDeletePreset = () => {
   const preset = selectedPreset.value
   if (!preset) return
   showConfirm({
-    title: '删除视频预设',
+    title: '删除画质预设',
     message: `确认删除预设 [${preset.name}] 吗？`,
     detail: preset.is_default
-      ? '该预设当前为全局默认预设，删除后需重新指定默认预设。此操作不可撤销。'
-      : '此操作将永久删除该预设模板文件，无法撤销。',
+      ? '这是当前默认预设，删除后需要重新指定默认预设，无法恢复。'
+      : '删除后无法恢复。',
     icon: 'danger',
     confirmText: '确认删除',
     isDanger: true,
@@ -517,7 +517,7 @@ useEscapeHandler(
             <button
               type="button"
               class="btn-aux"
-              title="从本地 .txt 格式文件导入预设"
+              title="从本地 .txt 文件导入画质预设"
               @click="handleImportPreset"
             >
               <SvgIcon name="download" :size="12" />
@@ -526,7 +526,7 @@ useEscapeHandler(
             <button
               type="button"
               class="btn-aux"
-              title="将当前各项设置存为新预设模板"
+              title="把当前画质存为新预设"
               @click="isSavingPreset = !isSavingPreset"
             >
               <SvgIcon name="plus" :size="12" />
@@ -549,7 +549,7 @@ useEscapeHandler(
               class="btn-aux btn-aux-accent"
               data-testid="set-default-preset-btn"
               :disabled="loading"
-              title="将当前选中的预设设为全局默认预设"
+              title="把选中的预设设为默认"
               @click="handleSetDefaultPreset"
             >
               <SvgIcon name="pin" :size="12" />
@@ -559,7 +559,7 @@ useEscapeHandler(
               v-else-if="selectedPreset?.is_default"
               class="preset-default-badge"
               data-testid="preset-default-badge"
-              title="该预设已设为全局默认画质预设"
+              title="当前默认画质预设"
             >
               <SvgIcon name="check" :size="11" />
               <span>当前默认</span>
@@ -570,7 +570,7 @@ useEscapeHandler(
               class="btn-aux btn-aux-danger"
               data-testid="delete-preset-btn"
               :disabled="loading"
-              title="删除当前选中的预设模板"
+              title="删除选中的预设"
               @click="handleDeletePreset"
             >
               <SvgIcon name="trash" :size="12" />
@@ -610,7 +610,7 @@ useEscapeHandler(
       <div class="winui-dialog-body">
         <div v-if="loading && !filePath" class="dialog-loading">
           <div class="spinner"></div>
-          <p>正在读取目标账号 CS2 视频参数...</p>
+          <p>正在读取画质配置...</p>
         </div>
 
         <div v-else class="settings-cards-list">
@@ -1023,8 +1023,8 @@ useEscapeHandler(
     <!-- WinUI 3 Import Preset Name Prompt Modal -->
     <ConfirmModal
       :visible="importPromptVisible"
-      title="导入视频预设模板"
-      message="请输入该导入配置的显示名称："
+      title="导入画质预设"
+      message="给这个预设起个名字："
       icon="info"
       confirm-text="确认导入"
       cancel-text="取消"
@@ -1067,10 +1067,10 @@ useEscapeHandler(
 .winui-dialog {
   display: flex;
   flex-direction: column;
-  width: 860px;
-  max-width: 95vw;
-  height: 86vh;
-  max-height: 840px;
+  width: clamp(860px, 78vw, 1280px);
+  max-width: calc(100vw - 32px);
+  height: clamp(580px, 88vh, 1120px);
+  max-height: calc(100vh - 32px);
   background-color: var(--bg-surface, #262626);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-lg, 8px);

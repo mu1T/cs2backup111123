@@ -41,14 +41,17 @@ defineEmits<{
   (e: 'copy-account-id', accountId: string): void
   (e: 'copy-steam64', steam64: string): void
   (e: 'copy-launch-options'): void
+  (e: 'open-launch-options'): void
   (e: 'toggle-readonly'): void
   (e: 'apply-default-preset'): void
+  (e: 'open-video'): void
   (e: 'backup'): void
   (e: 'restore'): void
   (e: 'rollback'): void
   (e: 'open-crosshair'): void
   (e: 'open-viewmodel'): void
   (e: 'open-overview'): void
+  (e: 'open-keybinds'): void
   (e: 'open-doctor'): void
 }>()
 
@@ -63,20 +66,20 @@ const doctorHealthBadge = computed(() => {
     return {
       tone: 'warning' as const,
       text: `${warnings} 项警告`,
-      title: `配置体检发现 ${warnings} 项警告${suggestions > 0 ? `、${suggestions} 项建议` : ''}，点击直达「配置体检」`,
+      title: `配置检查发现 ${warnings} 项警告${suggestions > 0 ? `、${suggestions} 项建议` : ''}，点击查看`,
     }
   }
   if (suggestions > 0) {
     return {
       tone: 'suggestion' as const,
       text: `${suggestions} 项建议`,
-      title: `配置体检发现 ${suggestions} 项优化建议，点击直达「配置体检」`,
+      title: `配置检查发现 ${suggestions} 项建议，点击查看`,
     }
   }
   return {
     tone: 'healthy' as const,
-    text: '配置健康',
-    title: '配置体检未发现异常，点击查看「配置体检」',
+    text: '配置正常',
+    title: '配置检查没发现问题，点击查看',
   }
 })
 
@@ -103,7 +106,7 @@ const defaultPreset = computed(() => {
       <div class="card-header-right">
         <span v-if="isBackedUp" class="badge-status-pill badge-backed" title="本地已有该账号备份">
           <SvgIcon name="check" size="11" />
-          <span>已备份就绪</span>
+          <span>已备份</span>
         </span>
         <span v-else class="badge-status-pill badge-unbacked" title="本地尚未建立备份">
           <SvgIcon name="alert-triangle" size="11" />
@@ -133,7 +136,7 @@ const defaultPreset = computed(() => {
             v-else
             class="btn-switch-pill"
             :class="{ 'btn-switch-quick': user.remember_password }"
-            :title="user.remember_password ? '已在本地记住密码凭据，点击一键免密直接启动切换' : '切换 Steam 登录为此账号'"
+            :title="user.remember_password ? 'Steam 已记住密码，可直接切换登录' : '切换 Steam 登录此账号'"
             @click="$emit('switch-account')"
           >
             <SvgIcon :name="user.remember_password ? 'zap' : 'user'" size="12" />
@@ -142,10 +145,10 @@ const defaultPreset = computed(() => {
           <span
             v-if="user.remember_password"
             class="badge-remember-pill"
-            title="loginusers.vdf 中已记住密码"
+            title="Steam 本地已记住此账号登录状态"
           >
             <SvgIcon name="key" size="11" />
-            <span>存有登录凭据</span>
+            <span>已记住密码</span>
           </span>
         </div>
         <div class="profile-ids-line">
@@ -194,6 +197,16 @@ const defaultPreset = computed(() => {
         >
           <SvgIcon :name="copyOptionsSuccess ? 'check' : 'copy'" size="12" />
           <span>{{ copyOptionsSuccess ? '已复制' : '复制' }}</span>
+        </button>
+        <button
+          class="btn-chip-action"
+          data-testid="btn-open-launch-options"
+          :disabled="actionLoading"
+          title="修改 CS2 启动项参数"
+          @click="$emit('open-launch-options')"
+        >
+          <SvgIcon name="terminal" size="12" />
+          <span>修改启动项</span>
         </button>
       </div>
     </div>
@@ -244,6 +257,16 @@ const defaultPreset = computed(() => {
           <SvgIcon name="download" size="12" />
           <span>套用默认预设</span>
         </button>
+        <button
+          class="btn-chip-action"
+          data-testid="btn-open-video"
+          :disabled="actionLoading"
+          title="调整画质、分辨率与 4:3 比例"
+          @click="$emit('open-video')"
+        >
+          <SvgIcon name="monitor" size="12" />
+          <span>画质设置</span>
+        </button>
       </div>
     </div>
 
@@ -264,7 +287,7 @@ const defaultPreset = computed(() => {
         <span
           class="crosshair-toggle-badge"
           :class="{ off: summary.crosshair.toggleOff }"
-          :title="'准星显示开关 crosshair 由 autoexec.cfg 决定，工具只读取不改写'"
+          :title="'只读取 autoexec.cfg 里的准星开关，不会改动它'"
         >
           <SvgIcon :name="summary.crosshair.toggleOff ? 'eye' : 'check'" size="11" />
           <span>{{ summary.crosshair.toggleLabel }}</span>
@@ -301,7 +324,7 @@ const defaultPreset = computed(() => {
           :title="
             summary.viewmodel.fromAutoexec
               ? '当前持枪视角由 autoexec.cfg 覆盖生效'
-              : '当前持枪视角来自 CS2 本地配置或引擎默认'
+              : '来自游戏配置或默认值'
           "
         >
           <SvgIcon :name="summary.viewmodel.fromAutoexec ? 'check' : 'info'" size="11" />
@@ -312,7 +335,7 @@ const defaultPreset = computed(() => {
         <button
           class="btn-chip-action"
           :disabled="actionLoading"
-          title="打开持枪视角工坊：1:1 实时预览、预设管理、一键写入 autoexec.cfg"
+          title="调整持枪视角，支持实时预览和一键写入 autoexec.cfg"
           @click="$emit('open-viewmodel')"
         >
           <SvgIcon name="eye" size="12" />
@@ -343,14 +366,14 @@ const defaultPreset = computed(() => {
           <span
             v-if="overviewSummary.autoexecMissingLaunch"
             class="overview-warn-badge"
-            title="检测到 autoexec.cfg，但当前账号启动项缺少 +exec autoexec.cfg"
+            title="已有 autoexec.cfg，但启动项里还没加 +exec autoexec.cfg"
           >
             <SvgIcon name="alert-triangle" size="11" />
             <span>未配置 +exec autoexec</span>
           </span>
         </template>
         <template v-else>
-          <span class="overview-metric">点击右侧查看四层生效配置与按键绑定</span>
+          <span class="overview-metric">点右侧查看鼠标、雷达、画质和按键设置</span>
         </template>
       </div>
       <div class="overview-summary-actions">
@@ -369,12 +392,23 @@ const defaultPreset = computed(() => {
         </button>
         <button
           class="btn-chip-action"
+          data-testid="btn-open-overview"
           :disabled="actionLoading"
-          title="打开只读配置总览：鼠标 eDPI、雷达 HUD、网络遥测、音画与按键绑定"
+          title="查看鼠标、雷达、网络、音画和跨账号对比"
           @click="$emit('open-overview')"
         >
           <SvgIcon name="list" size="12" />
           <span>配置总览</span>
+        </button>
+        <button
+          class="btn-chip-action"
+          data-testid="btn-open-keybinds"
+          :disabled="actionLoading"
+          title="查看按键、自定义脚本和改键"
+          @click="$emit('open-keybinds')"
+        >
+          <SvgIcon name="key" size="12" />
+          <span>按键与脚本</span>
         </button>
       </div>
     </div>
@@ -384,7 +418,7 @@ const defaultPreset = computed(() => {
       <button
         class="btn-winui-primary btn-action-prominent"
         :disabled="actionLoading"
-        title="一键流式备份当前选中账号配置"
+        title="备份这个账号的全部配置"
         @click="$emit('backup')"
       >
         <SvgIcon name="backup" size="18" />
@@ -393,7 +427,7 @@ const defaultPreset = computed(() => {
       <button
         class="btn-winui-secondary btn-action-prominent"
         :disabled="actionLoading"
-        title="选择还原来源（当前账号备份、跨账号克隆、历史快照恢复）"
+        title="选择还原来源（本号备份、其他账号配置或历史快照）"
         @click="$emit('restore')"
       >
         <SvgIcon name="restore" size="18" />
@@ -403,7 +437,7 @@ const defaultPreset = computed(() => {
         v-if="canRollback"
         class="btn-winui-danger-subtle btn-action-prominent"
         :disabled="actionLoading"
-        title="撤销上一次还原，回退至还原前自动备份的原始状态"
+        title="撤销上次还原，恢复到还原前的配置"
         @click="$emit('rollback')"
       >
         <SvgIcon name="refresh" size="16" />

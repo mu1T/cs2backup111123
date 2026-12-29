@@ -149,9 +149,9 @@ func (s *AppService) ToggleSnapshotPin(accountID, snapshotID string) (*backup.Sn
 		return nil, err
 	}
 	if updated.Pinned {
-		s.LogSuccess(fmt.Sprintf("已将账号 [%s] 快照 [%s] 设为置顶快照（豁免自动清理）", accountID, snapshotID))
+		s.LogSuccess(fmt.Sprintf("已置顶账号 [%s] 的快照 [%s]（自动清理时跳过）", accountID, snapshotID))
 	} else {
-		s.LogSuccess(fmt.Sprintf("已取消账号 [%s] 快照 [%s] 的置顶状态", accountID, snapshotID))
+		s.LogSuccess(fmt.Sprintf("已取消账号 [%s] 快照 [%s] 的置顶", accountID, snapshotID))
 	}
 	return updated, nil
 }

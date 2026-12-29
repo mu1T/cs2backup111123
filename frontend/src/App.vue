@@ -335,9 +335,9 @@ onMounted(async () => {
     appInfo.value = await getAppInfo()
     appSettings.value = await getAppSettings()
     logs.value = await getLogs()
-    addLog(`系统初始化完成: ${appInfo.value.name} v${appInfo.value.version}`)
+    addLog(`已启动: ${appInfo.value.name} v${appInfo.value.version}`)
   } catch (e: any) {
-    addLog(`获取系统信息失败: ${e?.message || e}`, 'error')
+    addLog(`读取程序信息失败: ${e?.message || e}`, 'error')
   }
 
   if (unmounted || isWindowHidden.value) return

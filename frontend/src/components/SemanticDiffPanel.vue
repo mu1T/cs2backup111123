@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref } from 'vue'
 import SvgIcon from './SvgIcon.vue'
+import BindingLogicCard from './BindingLogicCard.vue'
 import type { SemanticDiffReport } from '../types'
 import {
   describeConfigSource,
@@ -30,7 +31,7 @@ const props = withDefaults(
     error: '',
     leftTitle: '',
     rightTitle: '',
-    emptyHint: '暂无语义对比数据',
+    emptyHint: '暂无对比数据',
   },
 )
 
@@ -146,7 +147,11 @@ const filteredBindings = computed(() => {
         item.left_action.toLowerCase().includes(q) ||
         item.right_action.toLowerCase().includes(q) ||
         (leftTrans?.label.toLowerCase().includes(q) ?? false) ||
-        (rightTrans?.label.toLowerCase().includes(q) ?? false)
+        (rightTrans?.label.toLowerCase().includes(q) ?? false) ||
+        (item.left_logic?.summary.toLowerCase().includes(q) ?? false) ||
+        (item.right_logic?.summary.toLowerCase().includes(q) ?? false) ||
+        (item.left_logic?.convar?.toLowerCase().includes(q) ?? false) ||
+        (item.right_logic?.convar?.toLowerCase().includes(q) ?? false)
       )
     })
 })
@@ -167,12 +172,12 @@ function formatLaunchValue(value: string, present: boolean): string {
 <template>
   <div class="semantic-diff-panel">
     <div v-if="loading" class="semantic-state-box">
-      <span class="state-text">正在解析两份 Config Profile 并计算语义差异…</span>
+      <span class="state-text">正在比对两份配置…</span>
     </div>
 
     <div v-else-if="error" class="semantic-state-box error">
       <SvgIcon name="alert-triangle" :size="15" />
-      <span>语义对比失败：{{ error }}</span>
+      <span>配置对比失败：{{ error }}</span>
     </div>
 
     <div v-else-if="!report" class="semantic-state-box">
@@ -199,10 +204,10 @@ function formatLaunchValue(value: string, present: boolean): string {
       >
         <SvgIcon name="info" :size="14" />
         <span>
-          共享 <code>autoexec.cfg</code> 统一覆盖了
-          <strong>{{ report.summary.shared_autoexec_overrides }}</strong> 项设置
+          两号共用 <code>autoexec.cfg</code>，已把
+          <strong>{{ report.summary.shared_autoexec_overrides }}</strong> 项盖成了一样的值
           <template v-if="report.summary.underlying_vcfg_diff_count > 0">
-            （其中 <strong>{{ report.summary.underlying_vcfg_diff_count }}</strong> 项底层 <code>.vcfg</code> 存在账号差异，已在下方标注）
+            （其中 <strong>{{ report.summary.underlying_vcfg_diff_count }}</strong> 项原账号配置其实不同，已在下面标出）
           </template>
         </span>
       </div>
@@ -232,7 +237,7 @@ function formatLaunchValue(value: string, present: boolean): string {
           </div>
 
           <div class="summary-pills">
-            <span class="summary-pill">ConVars 差异 {{ report.summary.convar_changed }}</span>
+            <span class="summary-pill">参数差异 {{ report.summary.convar_changed }}</span>
             <span class="summary-pill">按键差异 {{ report.summary.binding_changed }}</span>
             <span v-if="isCrossAccount" class="summary-pill">
               启动项差异 {{ report.summary.launch_option_changed }}
@@ -245,21 +250,21 @@ function formatLaunchValue(value: string, present: boolean): string {
           data-testid="btn-copy-right-commands"
           class="btn-copy-all"
           :disabled="rightCommands.length === 0"
-          :title="rightCommands.length > 0 ? `复制 ${rightCommands.length} 条右侧差异为只读 CS2 控制台指令` : '右侧无可复制的新增或变更指令'"
+          :title="rightCommands.length > 0 ? `把右侧的 ${rightCommands.length} 条差异复制为控制台指令` : '右侧没有可复制的差异'"
           @click="copyRightCommands"
         >
           <SvgIcon :name="copiedCount > 0 ? 'check' : 'copy'" :size="13" />
           <span v-if="copiedCount > 0">已复制 {{ copiedCount }} 条指令</span>
-          <span v-else>复制右侧差异为控制台指令</span>
+          <span v-else>复制右侧差异指令</span>
         </button>
       </div>
 
       <!-- Empty / Identical notice -->
       <div v-if="!hasAnyVisibleRow" class="semantic-empty-box">
         <SvgIcon name="check" :size="24" class="empty-check-icon" />
-        <p v-if="searchQuery.trim()">未找到匹配「{{ searchQuery.trim() }}」的对比项。</p>
+        <p v-if="searchQuery.trim()">没找到匹配「{{ searchQuery.trim() }}」的项目。</p>
         <template v-else-if="onlyChanged">
-          <p>两端有效配置完全一致，没有检测到语义差异。</p>
+          <p>两边配置完全一样，没有差异。</p>
           <button type="button" class="btn-show-all-inline" @click="onlyChanged = false">
             查看全部 {{ report.summary.convar_total + report.summary.binding_total }} 项
           </button>
@@ -273,7 +278,7 @@ function formatLaunchValue(value: string, present: boolean): string {
           <header class="group-header">
             <div class="group-title-wrap">
               <SvgIcon name="terminal" :size="13" />
-              <h4>启动项差异 (LaunchOptions)</h4>
+              <h4>启动项</h4>
               <span class="group-count">{{ filteredLaunchOptions.length }}</span>
             </div>
           </header>
@@ -318,7 +323,7 @@ function formatLaunchValue(value: string, present: boolean): string {
           <header class="group-header">
             <div class="group-title-wrap">
               <SvgIcon name="sliders" :size="13" />
-              <h4>ConVars 参数</h4>
+              <h4>游戏参数</h4>
               <span class="group-count">{{ filteredConvars.length }}</span>
             </div>
           </header>
@@ -347,9 +352,9 @@ function formatLaunchValue(value: string, present: boolean): string {
                       <span
                         v-if="row.item.shared_autoexec_override"
                         class="shared-autoexec-pill"
-                        title="两端均被共享的 autoexec.cfg 统一覆盖为相同生效值"
+                        title="两个账号都被 autoexec.cfg 覆盖成了相同的值"
                       >
-                        共享 autoexec 覆盖
+                        共用 autoexec 覆盖
                       </span>
                     </div>
                     <div v-if="row.desc" class="param-desc">{{ row.desc }}</div>
@@ -372,7 +377,7 @@ function formatLaunchValue(value: string, present: boolean): string {
                       v-if="row.item.shared_autoexec_override && row.item.underlying_vcfg_differs"
                       class="underlying-vcfg-note mono-font"
                     >
-                      底层 .vcfg: {{ row.item.left_vcfg_value || '未设置' }}
+                      账号原值: {{ row.item.left_vcfg_value || '未设置' }}
                     </div>
                   </td>
                   <td class="col-side">
@@ -393,7 +398,7 @@ function formatLaunchValue(value: string, present: boolean): string {
                       v-if="row.item.shared_autoexec_override && row.item.underlying_vcfg_differs"
                       class="underlying-vcfg-note mono-font"
                     >
-                      底层 .vcfg: {{ row.item.right_vcfg_value || '未设置' }}
+                      账号原值: {{ row.item.right_vcfg_value || '未设置' }}
                     </div>
                   </td>
                   <td class="col-status">
@@ -444,9 +449,9 @@ function formatLaunchValue(value: string, present: boolean): string {
                       <span
                         v-if="row.item.shared_autoexec_override"
                         class="shared-autoexec-pill"
-                        title="两端均被共享的 autoexec.cfg 统一覆盖"
+                        title="两个账号都被 autoexec.cfg 覆盖成了相同绑定"
                       >
-                        共享 autoexec 覆盖
+                        共用 autoexec 覆盖
                       </span>
                     </div>
                   </td>
@@ -457,7 +462,7 @@ function formatLaunchValue(value: string, present: boolean): string {
                     <template v-else>
                       <div class="val-line">
                         <span class="val-text mono-font" :class="{ 'is-unbound': row.item.left_is_unbound }">
-                          {{ row.item.left_is_unbound ? '<unbound>' : row.item.left_action }}
+                          {{ row.item.left_is_unbound ? '已解绑' : row.item.left_action }}
                         </span>
                         <span
                           v-if="row.leftBadge"
@@ -471,11 +476,16 @@ function formatLaunchValue(value: string, present: boolean): string {
                       <div v-if="row.leftTrans?.label" class="param-desc">
                         {{ row.leftTrans.label }}
                       </div>
+                      <BindingLogicCard
+                        v-if="row.item.left_logic"
+                        :logic="row.item.left_logic"
+                        compact
+                      />
                       <div
                         v-if="row.item.shared_autoexec_override && row.item.underlying_vcfg_differs"
                         class="underlying-vcfg-note mono-font"
                       >
-                        底层 .vcfg: {{ row.item.left_vcfg_action || '未绑定' }}
+                        账号原值: {{ row.item.left_vcfg_action || '未绑定' }}
                       </div>
                     </template>
                   </td>
@@ -486,7 +496,7 @@ function formatLaunchValue(value: string, present: boolean): string {
                     <template v-else>
                       <div class="val-line">
                         <span class="val-text mono-font" :class="{ 'is-unbound': row.item.right_is_unbound }">
-                          {{ row.item.right_is_unbound ? '<unbound>' : row.item.right_action }}
+                          {{ row.item.right_is_unbound ? '已解绑' : row.item.right_action }}
                         </span>
                         <span
                           v-if="row.rightBadge"
@@ -500,11 +510,16 @@ function formatLaunchValue(value: string, present: boolean): string {
                       <div v-if="row.rightTrans?.label" class="param-desc">
                         {{ row.rightTrans.label }}
                       </div>
+                      <BindingLogicCard
+                        v-if="row.item.right_logic"
+                        :logic="row.item.right_logic"
+                        compact
+                      />
                       <div
                         v-if="row.item.shared_autoexec_override && row.item.underlying_vcfg_differs"
                         class="underlying-vcfg-note mono-font"
                       >
-                        底层 .vcfg: {{ row.item.right_vcfg_action || '未绑定' }}
+                        账号原值: {{ row.item.right_vcfg_action || '未绑定' }}
                       </div>
                     </template>
                   </td>
@@ -915,39 +930,32 @@ function formatLaunchValue(value: string, present: boolean): string {
   align-items: center;
   padding: 1px 5px;
   border-radius: var(--radius-control);
-  font-size: 10px;
+  font-size: 10.5px;
   line-height: 1.3;
   white-space: nowrap;
+  background: var(--surface-2);
+  color: var(--color-text-muted);
+  border: 1px solid var(--stroke-1);
 }
 
 .source-badge.tone-autoexec {
-  background: rgba(168, 85, 247, 0.18);
-  color: #d8b4fe;
-  border: 1px solid rgba(168, 85, 247, 0.35);
+  background: var(--status-success-fill);
+  color: var(--level-success);
+  border-color: var(--status-success-stroke);
 }
 
 .source-badge.tone-launch {
-  background: rgba(249, 115, 22, 0.18);
-  color: #fdba74;
-  border: 1px solid rgba(249, 115, 22, 0.35);
-}
-
-.source-badge.tone-user {
   background: var(--tone-info-weak);
   color: var(--accent-light);
-  border: 1px solid var(--tone-info-stroke);
+  border-color: var(--tone-info-stroke);
 }
 
-.source-badge.tone-machine {
-  background: var(--status-success-fill);
-  color: var(--level-success);
-  border: 1px solid var(--status-success-stroke);
-}
-
+.source-badge.tone-user,
+.source-badge.tone-machine,
 .source-badge.tone-default {
-  background: var(--surface-3);
+  background: var(--surface-2);
   color: var(--color-text-muted);
-  border: 1px solid var(--stroke-1);
+  border-color: var(--stroke-1);
 }
 
 .status-badge {

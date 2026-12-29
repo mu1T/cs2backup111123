@@ -28,13 +28,13 @@ const emit = defineEmits<{
       <div class="mgmt-header">
         <div class="header-title">
           <SvgIcon name="folder" :size="18" class="card-icon" />
-          <h3>本地账号备份共享 (实时打包)</h3>
+          <h3>本地账号配置（实时打包）</h3>
         </div>
         <span class="count-badge">{{ sharedAccountIds.length }} 个勾选</span>
       </div>
 
       <div class="mgmt-body">
-        <p class="section-hint">勾选本地已备份账号，外部访问端可直接下载对应的独立安装包：</p>
+        <p class="section-hint">勾选本地已备份账号，队友就能直接下载：</p>
 
         <div v-if="availableUsers.length === 0" class="empty-list">
           未发现本地账号备份
@@ -52,7 +52,7 @@ const emit = defineEmits<{
               <input
                 type="checkbox"
                 :checked="sharedAccountIds.includes(user.account_id)"
-                :title="sharedAccountIds.includes(user.account_id) ? '取消共享后，外部访问端将看不到这个账号' : '勾选后把该账号的配置实时打包共享出去'"
+                :title="sharedAccountIds.includes(user.account_id) ? '取消共享后，队友将看不到这个账号' : '勾选后把该账号的配置实时打包共享给队友'"
                 @click.stop
                 @change="emit('toggle-account-share', user.account_id)"
               />
@@ -92,10 +92,10 @@ const emit = defineEmits<{
       </div>
 
       <div class="mgmt-body">
-        <p class="section-hint">已生成的标准 ZIP 分发包列表，可直接提供局域网一键下载：</p>
+        <p class="section-hint">已生成的共享压缩包，局域网里的队友可以直接下载：</p>
 
         <div v-if="packages.length === 0" class="empty-list">
-          暂无已生成的 LAN Package，点击右上角快速创建
+          还没有生成共享压缩包，点右上角创建一个
         </div>
 
         <div v-else class="package-list">

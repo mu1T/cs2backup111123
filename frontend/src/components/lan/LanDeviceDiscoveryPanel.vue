@@ -80,9 +80,9 @@ const isSelected = (dev: DiscoveredDevice) =>
           <div class="empty-icon">
             <SvgIcon name="wifi" :size="36" />
           </div>
-          <div class="empty-title">当前局域网暂未搜索到其他设备</div>
+          <div class="empty-title">没找到其他在线设备</div>
           <div class="empty-sub">
-            请确认同一局域网（同一 Wi-Fi 或交换机）下的对方设备已开启共享服务；亦可在右侧手动输入对方 IP 直接连接。
+            确认对方和你在同一个局域网里且开启了共享服务；也可以在右侧直接填对方 IP 连接。
           </div>
         </div>
 
@@ -146,18 +146,17 @@ const isSelected = (dev: DiscoveredDevice) =>
           <SvgIcon name="plus" :size="18" class="card-icon" />
           <div>
             <h3>手动添加局域网设备</h3>
-            <span class="sub-caption">适用于局域网路由器阻断 UDP 广播场景</span>
+            <span class="sub-caption">路由器隔离或网吧搜不到设备时，可以直接填对方 IP</span>
           </div>
         </div>
       </div>
 
       <div class="card-body">
         <p class="pin-desc">
-          若由于路由器 AP 隔离、网吧交换机策略导致无法自动广播发现，可直接在此输入目标主机的局域网 IP 与端口进行直连。
+          如果因为路由器隔离或网吧网络限制搜不到对方，可以直接在下面填对方电脑的局域网 IP 和端口。
         </p>
         <p class="field-hint">
-          用 ZeroTier / Tailscale 这类内网穿透工具时，<strong>自动发现一定不会工作</strong>——UDP 广播过不了路由器，虚拟网段收不到。
-          这种情况请用上面的方式手动填对方在虚拟网段里的 IP。
+          用 ZeroTier / Tailscale 这类异地组网工具时，<strong>自动发现不会生效</strong>，直接在下面填对方虚拟网段的 IP 就行。
         </p>
 
         <div class="form-grid">

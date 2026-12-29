@@ -7,8 +7,6 @@ defineProps<{
 }>()
 
 const emit = defineEmits<{
-  (e: 'open-video'): void
-  (e: 'open-launch-options'): void
   (e: 'open-text-editor'): void
   (e: 'open-snapshots'): void
 }>()
@@ -17,26 +15,6 @@ const emit = defineEmits<{
 <template>
   <!-- Top WinUI 3 CommandBar -->
   <div class="winui-command-bar">
-    <button
-      class="command-bar-btn"
-      :disabled="!hasSelectedUser"
-      title="打开 CS2 画质精细调校与 4:3 比例控制"
-      @click="emit('open-video')"
-    >
-      <SvgIcon name="monitor" size="14" />
-      <span>画质设置</span>
-    </button>
-
-    <button
-      class="command-bar-btn"
-      :disabled="!hasSelectedUser"
-      title="修改 CS2 命令行启动项参数"
-      @click="emit('open-launch-options')"
-    >
-      <SvgIcon name="terminal" size="14" />
-      <span>修改启动项</span>
-    </button>
-
     <button
       class="command-bar-btn"
       :disabled="!hasSelectedUser"
@@ -50,7 +28,7 @@ const emit = defineEmits<{
     <button
       class="command-bar-btn"
       :disabled="!hasSelectedUser"
-      title="查看历史备份快照时间线与差异比对"
+      title="查看历史快照与配置对比"
       @click="emit('open-snapshots')"
     >
       <SvgIcon name="clock" size="14" />

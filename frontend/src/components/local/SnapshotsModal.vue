@@ -150,12 +150,12 @@ useEscapeHandler(
       <div class="snapshots-modal-body">
         <div v-if="snapshotsLoading" class="snapshot-loading-box">
           <div class="spinner-small"></div>
-          <span>正在读取历史快照时间线...</span>
+          <span>正在读取历史快照...</span>
         </div>
         <div v-else-if="snapshots.length === 0" class="snapshot-empty-box">
           <SvgIcon name="clock" size="28" class="text-muted" />
-          <h5>暂无历史快照节点</h5>
-          <p>在上方输入备注并点击「创建新快照」，随时可保存历史配置版本。</p>
+          <h5>还没有历史快照</h5>
+          <p>在上面填个备注，点「创建新快照」就能留存一版配置。</p>
         </div>
         <div v-else class="snapshots-list">
           <div
@@ -167,7 +167,7 @@ useEscapeHandler(
             <div class="snap-info-col">
               <div class="snap-id-line">
                 <span class="snap-id-badge mono-font">{{ snap.id }}</span>
-                <span v-if="snap.pinned" class="snap-pinned-badge" title="置顶快照：自动清理时额外豁免保留">
+                <span v-if="snap.pinned" class="snap-pinned-badge" title="置顶：自动清理时跳过这个快照">
                   <SvgIcon name="pin" size="11" />
                   置顶
                 </span>
@@ -218,7 +218,7 @@ useEscapeHandler(
                 class="btn-winui-ctrl btn-sm"
                 :class="{ 'btn-pin-active': snap.pinned }"
                 :disabled="actionLoading"
-                :title="snap.pinned ? '取消置顶（恢复参与自动清理）' : '设为置顶快照（豁免自动清理）'"
+                :title="snap.pinned ? '取消置顶（会参与自动清理）' : '置顶（自动清理时跳过）'"
                 @click="emit('toggle-pin', snap)"
               >
                 <SvgIcon name="pin" size="12" />
@@ -238,7 +238,7 @@ useEscapeHandler(
               <button
                 class="btn-winui-ctrl btn-sm"
                 :disabled="actionLoading || diffLoading"
-                title="与本地实时配置比对差异"
+                title="和当前本地配置对比"
                 @click="emit('open-diff', snap)"
               >
                 <SvgIcon name="columns" size="12" />
@@ -293,8 +293,9 @@ useEscapeHandler(
 }
 
 .snapshots-modal-container {
-  width: 92%;
-  max-width: 820px;
+  width: clamp(800px, 82vw, 1320px);
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 36px);
   background: #2c2c2c;
   border: 1px solid rgba(255, 255, 255, 0.09);
   border-radius: var(--radius-card);
@@ -429,7 +430,8 @@ useEscapeHandler(
 
 .snapshots-modal-body {
   padding: 14px 18px;
-  max-height: 400px;
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
 }
 

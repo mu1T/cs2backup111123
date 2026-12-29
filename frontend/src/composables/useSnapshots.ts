@@ -92,9 +92,9 @@ export function useSnapshots(opts: UseSnapshotsOptions) {
       note.value = ''
       await load(accountID)
       await opts.reloadBackedUpAccounts()
-      opts.showMessage(`成功为账号 [${accountID}] 创建快照 [${snap.id}]！`)
+      opts.showMessage(`已为账号 [${accountID}] 创建快照 [${snap.id}]`)
       if (shouldMirrorBackendLog()) {
-        opts.logAction(`快照 [${snap.id}] 创建成功 (哈希去重已应用)`)
+        opts.logAction(`快照 [${snap.id}] 已创建`)
       }
     } catch (err) {
       opts.showMessage(`创建快照失败: ${(err as Error)?.message || err}`, true)
@@ -110,7 +110,7 @@ export function useSnapshots(opts: UseSnapshotsOptions) {
     opts.confirm({
       title: '还原快照版本',
       message: `确认将快照 [${snap.id}] (${snap.note || '无备注'}) 还原至本地账号 [${accountID}] 吗？`,
-      detail: '还原前系统将自动备份当前配置至 restore_originals 目录。',
+      detail: '还原前会自动备份当前配置，随时可以撤销。',
       icon: 'restore',
       confirmText: '确认还原',
       onConfirm: async () => {
@@ -146,7 +146,7 @@ export function useSnapshots(opts: UseSnapshotsOptions) {
     opts.confirm({
       title: '删除快照',
       message: `确认删除快照 [${snap.id}] 吗？`,
-      detail: '此操作将永久删除该快照存档及其关联的元数据，无法撤销。',
+      detail: '删除后无法恢复。',
       icon: 'danger',
       confirmText: '确认删除',
       isDanger: true,
@@ -203,12 +203,12 @@ export function useSnapshots(opts: UseSnapshotsOptions) {
       const updated = await toggleSnapshotPin(accountID, snap.id)
       list.value = list.value.map((item) => (item.id === snap.id ? { ...item, ...updated } : item))
       if (updated.pinned) {
-        opts.showMessage(`已将快照 [${snap.id}] 设为置顶快照（豁免自动清理）`)
+        opts.showMessage(`已置顶快照 [${snap.id}]（自动清理时跳过）`)
         if (shouldMirrorBackendLog()) {
-          opts.logAction(`账号 [${accountID}] 快照 [${snap.id}] 已设为置顶快照`)
+          opts.logAction(`账号 [${accountID}] 快照 [${snap.id}] 已置顶`)
         }
       } else {
-        opts.showMessage(`已取消快照 [${snap.id}] 的置顶状态`)
+        opts.showMessage(`已取消快照 [${snap.id}] 的置顶`)
         if (shouldMirrorBackendLog()) {
           opts.logAction(`账号 [${accountID}] 快照 [${snap.id}] 已取消置顶`)
         }
@@ -227,7 +227,7 @@ export function useSnapshots(opts: UseSnapshotsOptions) {
     diffLoading.value = true
     try {
       if (shouldMirrorBackendLog()) {
-        opts.logAction(`正在比对账号 [${accountID}] 快照 [${snap.id}] 与本地实时配置差异...`)
+        opts.logAction(`正在对比账号 [${accountID}] 快照 [${snap.id}] 和当前本地配置...`)
       }
       const items = await compareSnapshot(accountID, snap.id)
       diffItems.value = items

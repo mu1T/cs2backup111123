@@ -41,6 +41,9 @@ func (s *AppService) LoadViewmodel(accountID string) (*viewmodel.LoadResult, err
 
 // SaveViewmodelToAutoexec 将持枪视角受管区块写入 <cs2Path>/game/csgo/cfg/autoexec.cfg。
 func (s *AppService) SaveViewmodelToAutoexec(vm viewmodel.Viewmodel) (*viewmodel.WriteReport, error) {
+	s.autoexecMu.Lock()
+	defer s.autoexecMu.Unlock()
+
 	cfgDir, err := s.viewmodelCFGDir()
 	if err != nil {
 		return nil, err

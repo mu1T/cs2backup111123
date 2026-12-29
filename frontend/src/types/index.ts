@@ -419,6 +419,36 @@ export interface ConvarEntry {
   vcfg_source?: string
 }
 
+export type BindingLogicKind = 'toggle' | 'incrementvar' | 'multvar' | 'hold_release' | 'state_machine'
+
+export interface LogicStep {
+  label: string
+  alias_name?: string
+  commands: string[]
+  next_target?: string
+  raw_body?: string
+}
+
+export interface BindingLogic {
+  kind: BindingLogicKind | string
+  summary: string
+  convar?: string
+  values?: string[]
+  min?: string
+  max?: string
+  delta?: string
+  factor?: string
+  hold_alias?: string
+  release_alias?: string
+  hold_body?: string
+  release_body?: string
+  dispatcher_name?: string
+  is_cyclic: boolean
+  steps: LogicStep[]
+  source_files?: string[]
+  involved_aliases?: string[]
+}
+
 export interface BindingEntry {
   key: string
   raw_key: string
@@ -431,6 +461,7 @@ export interface BindingEntry {
   overridden_by_cfg: boolean
   vcfg_action?: string
   vcfg_source?: string
+  logic?: BindingLogic
 }
 
 export interface AnalogBindingEntry {
@@ -447,6 +478,8 @@ export interface AliasEntry {
   source: ConfigSource | string
   source_file?: string
   line: number
+  overridden_body?: string
+  overridden_source?: string
 }
 
 export interface ScannedCFGFile {
@@ -509,13 +542,30 @@ export interface ConfigProfile {
 
 export type DoctorSeverity = 'warning' | 'suggestion'
 
-export type DoctorActionKind = '' | 'open_cfg' | 'launch_options'
+export type DoctorCheckStatus = 'pass' | 'warning' | 'suggestion'
+
+export type DoctorCategory = 'files' | 'launch' | 'compliance' | 'environment'
+
+export type DoctorActionKind = '' | 'open_cfg' | 'launch_options' | 'open_keybinds'
 
 export interface DoctorFinding {
   id: string
   severity: DoctorSeverity | string
+  category?: DoctorCategory | string
   title: string
   detail: string
+  evidence?: string[]
+  action_kind: DoctorActionKind | string
+  action_target: string
+}
+
+export interface DoctorCheckItem {
+  id: string
+  category: DoctorCategory | string
+  name: string
+  status: DoctorCheckStatus | string
+  summary: string
+  evidence: string[]
   action_kind: DoctorActionKind | string
   action_target: string
 }
@@ -523,8 +573,10 @@ export interface DoctorFinding {
 export interface DoctorReport {
   warning_count: number
   suggestion_count: number
+  passed_count?: number
   healthy: boolean
   findings: DoctorFinding[]
+  checks?: DoctorCheckItem[]
 }
 
 export type SemanticDiffMode = 'cross_account' | 'snapshot_live' | 'snapshot_pair'
@@ -563,6 +615,8 @@ export interface SemanticBindingDiff {
   right_vcfg_action?: string
   left_vcfg_source?: string
   right_vcfg_source?: string
+  left_logic?: BindingLogic
+  right_logic?: BindingLogic
   shared_autoexec_override: boolean
   underlying_vcfg_differs: boolean
 }
@@ -608,4 +662,150 @@ export interface SemanticDiffReport {
   bindings: SemanticBindingDiff[]
   launch_options: SemanticLaunchOptionDiff[]
   summary: SemanticDiffSummary
+}
+
+export type ManagedKeybindMode = 'upsert' | 'unbind' | 'remove'
+
+export type HandwrittenBindPosition =
+  | 'before_block'
+  | 'after_block'
+  | 'outside_block'
+  | 'included_cfg'
+  | 'launch_exec'
+
+export interface ManagedKeybindEntry {
+  key: string
+  raw_key: string
+  action: string
+  is_unbound: boolean
+  line: number
+}
+
+export interface HandwrittenBindConflict {
+  key: string
+  raw_key: string
+  kind: 'bind' | 'bindtoggle' | 'unbind' | 'unbindall' | string
+  action: string
+  source_file: string
+  line: number
+  raw: string
+  position: HandwrittenBindPosition | string
+  overrides: boolean
+}
+
+export interface ManagedKeybindsState {
+  autoexec_path: string
+  autoexec_exists: boolean
+  has_managed_block: boolean
+  malformed_block: boolean
+  autoexec_in_launch_options: boolean
+  entries: ManagedKeybindEntry[]
+  conflicts: HandwrittenBindConflict[]
+  handwritten_binds: HandwrittenBindConflict[]
+}
+
+export interface ManagedKeybindMutation {
+  mode: ManagedKeybindMode | string
+  key: string
+  action: string
+  previous_key: string
+  unbind_previous_key: boolean
+}
+
+export interface ManagedKeybindWriteReport {
+  autoexec_path: string
+  backup_path?: string
+  created: boolean
+  entry_count: number
+  removed_block: boolean
+  entries: ManagedKeybindEntry[]
+  conflicts: HandwrittenBindConflict[]
+  changes: LogChange[]
+}
+
+export type ManagedScriptKind =
+  | 'macro'
+  | 'hold_release'
+  | 'toggle'
+  | 'incrementvar'
+  | 'multvar'
+  | 'state_machine'
+
+export interface ManagedScriptStateStep {
+  label: string
+  commands: string[]
+}
+
+export interface ManagedScript {
+  id: string
+  title: string
+  kind: ManagedScriptKind | string
+  commands?: string[]
+  press_commands?: string[]
+  release_commands?: string[]
+  convar?: string
+  values?: string[]
+  min?: string
+  max?: string
+  step?: string
+  states?: ManagedScriptStateStep[]
+  entry_action: string
+  generated_aliases: string[]
+  line: number
+  raw_lines?: string[]
+}
+
+export interface HandwrittenAliasConflict {
+  alias_name: string
+  body: string
+  source_file: string
+  line: number
+  raw: string
+  position: HandwrittenBindPosition | string
+  overrides: boolean
+}
+
+export interface ScriptDiagnostic {
+  code: string
+  severity: 'error' | 'warning' | string
+  message: string
+  field?: string
+  details?: string[]
+}
+
+export interface ManagedScriptsState {
+  autoexec_path: string
+  autoexec_exists: boolean
+  has_managed_block: boolean
+  malformed_block: boolean
+  autoexec_in_launch_options: boolean
+  scripts: ManagedScript[]
+  conflicts: HandwrittenAliasConflict[]
+  handwritten_aliases: HandwrittenAliasConflict[]
+}
+
+export interface ManagedScriptMutation {
+  script: ManagedScript
+  previous_id?: string
+  bind_key?: string
+  unbind_old_key?: string
+  allow_offline_restricted?: boolean
+}
+
+export interface ManagedScriptDeleteRequest {
+  id: string
+  remove_bound_keybinds: boolean
+}
+
+export interface ManagedScriptWriteReport {
+  autoexec_path: string
+  backup_path?: string
+  created: boolean
+  script_count: number
+  removed_block: boolean
+  scripts: ManagedScript[]
+  conflicts: HandwrittenAliasConflict[]
+  diagnostics: ScriptDiagnostic[]
+  bound_keys_affected: string[]
+  changes: LogChange[]
 }

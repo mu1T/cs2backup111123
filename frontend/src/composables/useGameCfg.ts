@@ -139,20 +139,20 @@ export function useGameCfg(opts: UseGameCfgOptions) {
 
   /** 全量备份。 */
   async function backupAll() {
-    mirrorLog('正在执行游戏公共通用 CFG (Game CFG) 全量备份...')
+    mirrorLog('正在备份游戏通用 CFG 全部文件...')
     const count = await backup('all')
     if (count === null) return
-    opts.showMessage(`成功全量备份 ${count} 个 CS2 CFG 配置文件！`)
-    mirrorLog(`全量备份完成，共备份 ${count} 个配置文件至 cs2_cfg/`)
+    opts.showMessage(`已备份 ${count} 个游戏配置文件！`)
+    mirrorLog(`游戏通用 CFG 全部备份完成，共 ${count} 个文件`)
   }
 
   /** 只备份玩家自定义文件（剔除 Valve 官方默认）。 */
   async function backupCustom() {
-    mirrorLog('正在筛选备份玩家自定义 CFG（已剔除 Valve 官方默认文件）...')
+    mirrorLog('正在备份自定义 CFG（跳过游戏默认文件）...')
     const count = await backup('custom')
     if (count === null) return
-    opts.showMessage(`成功备份 ${count} 个玩家自定义 CS2 配置文件！`)
-    mirrorLog(`玩家 CFG 过滤备份完成，共写入 ${count} 个自定义配置`)
+    opts.showMessage(`已备份 ${count} 个自定义配置文件！`)
+    mirrorLog(`自定义 CFG 备份完成，共 ${count} 个文件`)
   }
 
   /** 弹系统文件选择器，挑几个备份。用户取消就什么都不做。 */
@@ -206,7 +206,7 @@ export function useGameCfg(opts: UseGameCfgOptions) {
     opts.confirm({
       title: '还原通用 CFG',
       message: `确认将 ${target} 还原到 game/csgo/cfg 吗？`,
-      detail: '系统将在还原前自动将当前配置备份至 restore_originals/cs2_cfg_global，支持随时回退。',
+      detail: '还原前会自动备份当前配置，随时可以撤销。',
       icon: 'restore',
       confirmText: '确认还原',
       onConfirm: async () => {
@@ -239,7 +239,7 @@ export function useGameCfg(opts: UseGameCfgOptions) {
     opts.confirm({
       title: '撤销通用 CFG 还原',
       message: '确认将游戏通用 CFG 回退至上次还原操作之前的配置吗？',
-      detail: '系统将从 restore_originals/cs2_cfg_global 恢复所有通用配置文件。',
+      detail: '会恢复到上次还原之前的配置。',
       icon: 'restore',
       confirmText: '确认撤销',
       isDanger: true,

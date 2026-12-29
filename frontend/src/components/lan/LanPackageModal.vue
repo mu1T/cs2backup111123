@@ -93,7 +93,7 @@ useEscapeHandler(
             v-model="targetAccountModel"
             class="select-control"
             :disabled="allUsers.length === 0"
-            title="选择要打包进 ZIP 的 Steam 账号"
+            title="选要打包的 Steam 账号"
           >
             <option v-if="allUsers.length === 0" value="">未检测到本地 Steam 账号（仅可导出全局 CFG）</option>
             <option v-for="u in allUsers" :key="u.account_id" :value="u.account_id">
@@ -121,7 +121,7 @@ useEscapeHandler(
               :disabled="allUsers.length === 0"
               title="包含 userdata/730：准星、键位绑定、视频画质参数等个人设置"
             />
-            <span>包含 Userdata (730) [准星、键位绑定、视频画质参数]</span>
+            <span>包含账号配置 (730)（准星、按键、画质）</span>
           </label>
           <label class="check-item">
             <input
@@ -129,17 +129,17 @@ useEscapeHandler(
               type="checkbox"
               title="包含 game/csgo/cfg 下的全局脚本，例如 autoexec.cfg 与控制台脚本"
             />
-            <span>包含全局游戏 CFG (game/csgo/cfg) [autoexec.cfg、控制台脚本]</span>
+            <span>包含游戏通用 CFG (game/csgo/cfg)（autoexec.cfg 等）</span>
           </label>
         </div>
 
         <div class="tip-box">
           <SvgIcon name="info" :size="14" />
           <template v-if="mode === 'portable'">
-            导出后将生成包含 <code>restore.bat</code>、<code>metadata.json</code> 与 SHA-256 校验信息的离线压缩包，适合通过 U 盘或聊天工具发送给队友直接导入或一键还原。
+            导出后会生成带 <code>restore.bat</code> 和校验文件的离线压缩包，直接通过 U 盘或聊天工具发给队友就能一键还原。
           </template>
           <template v-else>
-            打包后将自动在压缩包内写入 <code>restore.bat</code> 与 <code>metadata.json</code>，接收方无需安装任何软件即可一键还原配置。
+            打包后压缩包里会自带 <code>restore.bat</code>，队友不用装本软件也能直接双击还原。
           </template>
         </div>
       </div>

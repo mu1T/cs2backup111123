@@ -51,23 +51,25 @@ type SemanticConvarDiff struct {
 
 // SemanticBindingDiff represents the semantic comparison of a single normalized key binding.
 type SemanticBindingDiff struct {
-	Key                    string `json:"key"`
-	RawKey                 string `json:"raw_key"`
-	Status                 string `json:"status"`
-	LeftAction             string `json:"left_action"`
-	RightAction            string `json:"right_action"`
-	LeftIsUnbound          bool   `json:"left_is_unbound"`
-	RightIsUnbound         bool   `json:"right_is_unbound"`
-	LeftSource             string `json:"left_source"`
-	RightSource            string `json:"right_source"`
-	LeftSourceFile         string `json:"left_source_file,omitempty"`
-	RightSourceFile        string `json:"right_source_file,omitempty"`
-	LeftVCFGAction         string `json:"left_vcfg_action,omitempty"`
-	RightVCFGAction        string `json:"right_vcfg_action,omitempty"`
-	LeftVCFGSource         string `json:"left_vcfg_source,omitempty"`
-	RightVCFGSource        string `json:"right_vcfg_source,omitempty"`
-	SharedAutoexecOverride bool   `json:"shared_autoexec_override"`
-	UnderlyingVCFGDiffers  bool   `json:"underlying_vcfg_differs"`
+	Key                    string        `json:"key"`
+	RawKey                 string        `json:"raw_key"`
+	Status                 string        `json:"status"`
+	LeftAction             string        `json:"left_action"`
+	RightAction            string        `json:"right_action"`
+	LeftIsUnbound          bool          `json:"left_is_unbound"`
+	RightIsUnbound         bool          `json:"right_is_unbound"`
+	LeftSource             string        `json:"left_source"`
+	RightSource            string        `json:"right_source"`
+	LeftSourceFile         string        `json:"left_source_file,omitempty"`
+	RightSourceFile        string        `json:"right_source_file,omitempty"`
+	LeftVCFGAction         string        `json:"left_vcfg_action,omitempty"`
+	RightVCFGAction        string        `json:"right_vcfg_action,omitempty"`
+	LeftVCFGSource         string        `json:"left_vcfg_source,omitempty"`
+	RightVCFGSource        string        `json:"right_vcfg_source,omitempty"`
+	LeftLogic              *BindingLogic `json:"left_logic,omitempty"`
+	RightLogic             *BindingLogic `json:"right_logic,omitempty"`
+	SharedAutoexecOverride bool          `json:"shared_autoexec_override"`
+	UnderlyingVCFGDiffers  bool          `json:"underlying_vcfg_differs"`
 }
 
 // SemanticLaunchOptionDiff represents the comparison of a single launch option directive
@@ -139,9 +141,9 @@ func BuildSemanticDiff(left, right *ConfigProfile, opts SemanticDiffOptions) *Se
 
 	if mode == SemanticDiffModeSnapshotLive || mode == SemanticDiffModeSnapshotPair {
 		if opts.LiveAutoexecExists {
-			report.AutoexecNotice = "当前游戏目录存在 autoexec.cfg：快照语义对比仅评估两端 .vcfg 层，进游戏时本地 autoexec.cfg 可能会覆盖同名参数或按键。"
+			report.AutoexecNotice = "游戏目录里有 autoexec.cfg：这里只对比两边的账号 .vcfg，进游戏时 autoexec.cfg 可能会覆盖同名设置。"
 		} else {
-			report.AutoexecNotice = "快照语义对比仅评估两端 .vcfg 层（不含游戏目录 autoexec.cfg）。"
+			report.AutoexecNotice = "这里只对比两边的账号 .vcfg（不含游戏目录的 autoexec.cfg）。"
 		}
 	}
 
@@ -263,6 +265,7 @@ func BuildSemanticDiff(left, right *ConfigProfile, opts SemanticDiffOptions) *Se
 			diff.LeftSourceFile = lEntry.SourceFile
 			diff.LeftVCFGAction = lEntry.VCFGAction
 			diff.LeftVCFGSource = lEntry.VCFGSource
+			diff.LeftLogic = lEntry.Logic
 		}
 		if hasR {
 			diff.RightAction = rEntry.Action
@@ -271,6 +274,7 @@ func BuildSemanticDiff(left, right *ConfigProfile, opts SemanticDiffOptions) *Se
 			diff.RightSourceFile = rEntry.SourceFile
 			diff.RightVCFGAction = rEntry.VCFGAction
 			diff.RightVCFGSource = rEntry.VCFGSource
+			diff.RightLogic = rEntry.Logic
 		}
 
 		switch {
@@ -364,7 +368,10 @@ func bindingActionsEqual(left, right BindingEntry) bool {
 	if left.IsUnbound || right.IsUnbound {
 		return left.IsUnbound == right.IsUnbound
 	}
-	return strings.TrimSpace(left.Action) == strings.TrimSpace(right.Action)
+	if strings.TrimSpace(left.Action) != strings.TrimSpace(right.Action) {
+		return false
+	}
+	return BindingLogicEqual(left.Logic, right.Logic)
 }
 
 func underlyingValuesDiffer(leftVal, rightVal string, numericAware bool) bool {

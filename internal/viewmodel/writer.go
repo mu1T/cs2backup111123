@@ -114,7 +114,7 @@ func WriteToAutoexecText(existing string, vm Viewmodel) (string, WriteReport) {
 			Action:   "comment",
 			Key:      stmt.key,
 			OldValue: stmt.value,
-			Note:     "散落持枪指令已注释归档，统一由受管区块生效",
+			Note:     "散落持枪指令已注释，改由末尾持枪区生效",
 		})
 	}
 
@@ -311,35 +311,11 @@ func findManagedBlock(lines []string) (start, end int) {
 }
 
 func splitLinesWithMeta(text string) (lines []string, eol string, trailingNewline, bom bool) {
-	eol = "\n"
-	if strings.Contains(text, "\r\n") {
-		eol = "\r\n"
-	}
-	bom = strings.HasPrefix(text, "\ufeff")
-	if bom {
-		text = strings.TrimPrefix(text, "\ufeff")
-	}
-	norm := strings.ReplaceAll(text, "\r\n", "\n")
-	norm = strings.ReplaceAll(norm, "\r", "\n")
-	if norm == "" {
-		return nil, eol, false, bom
-	}
-	trailingNewline = strings.HasSuffix(norm, "\n")
-	if trailingNewline {
-		norm = norm[:len(norm)-1]
-	}
-	return strings.Split(norm, "\n"), eol, trailingNewline, bom
+	return vcfg.SplitLinesWithMeta(text)
 }
 
 func joinLinesWithMeta(lines []string, eol string, trailingNewline, bom bool) string {
-	out := strings.Join(lines, eol)
-	if trailingNewline && out != "" {
-		out += eol
-	}
-	if bom {
-		out = "\ufeff" + out
-	}
-	return out
+	return vcfg.JoinLinesWithMeta(lines, eol, trailingNewline, bom)
 }
 
 func formatFloat(v float64) string {

@@ -54,6 +54,9 @@ func (s *AppService) GetCrosshairState(accountID string) (*crosshair.State, erro
 
 // SaveCrosshair 把准星写进 autoexec.cfg，写入前自动备份。
 func (s *AppService) SaveCrosshair(ch crosshair.Crosshair) (*crosshair.SaveResult, error) {
+	s.autoexecMu.Lock()
+	defer s.autoexecMu.Unlock()
+
 	svc, err := s.crosshairService()
 	if err != nil {
 		return nil, err

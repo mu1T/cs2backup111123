@@ -5,6 +5,7 @@ import type { Crosshair, ViewmodelPreset, ViewmodelWriteReport } from '../types'
 import { ASPECT_MODES, VIEWMODEL_LIMITS, type AspectModeKey } from '../utils/viewmodelProjection'
 import { formatViewmodelWriteReport, useViewmodel } from '../composables/useViewmodel'
 import { useEscapeHandler } from '../utils/modalStack'
+import { useFocusTrap } from '../utils/a11y'
 import { setWindowFullscreen } from '../utils/wails'
 
 /**
@@ -201,7 +202,7 @@ async function handleRestoreBuiltinPresets() {
 
 function handlePinGhost() {
   pinGhost()
-  showToast('已锁定当前视角为 A/B 对比虚影')
+  showToast('已保存当前视角作为对比参考')
 }
 
 function handleResetDraft() {
@@ -244,6 +245,12 @@ function close() {
   }
   emit('close')
 }
+
+const dialogRef = ref<HTMLElement | null>(null)
+useFocusTrap(
+  computed(() => props.visible),
+  dialogRef
+)
 
 useEscapeHandler(
   computed(() => props.visible),
@@ -297,6 +304,7 @@ onUnmounted(() => {
 <template>
   <div v-if="visible" class="modal-backdrop" :class="{ 'is-fullscreen-backdrop': isFullscreen }" @click.self="close">
     <div
+      ref="dialogRef"
       class="winui-dialog"
       :class="{ 'is-fullscreen': isFullscreen }"
       role="dialog"
@@ -311,9 +319,9 @@ onUnmounted(() => {
           </div>
           <div class="header-titles">
             <div class="header-title-row">
-              <h3 id="viewmodel-dialog-title" class="modal-title">持枪视角工坊</h3>
+              <h3 id="viewmodel-dialog-title" class="modal-title">持枪视角</h3>
               <span class="user-badge mono-font">{{ username || '未选择账号' }}</span>
-              <span class="scope-badge">1:1 标定预览</span>
+              <span class="scope-badge">实时预览</span>
             </div>
             <p class="modal-subtitle">
               写入 game/csgo/cfg/autoexec.cfg
@@ -324,7 +332,7 @@ onUnmounted(() => {
           <span class="status-chip" :class="{ accent: fromAutoexec }">
             <SvgIcon :name="fromAutoexec ? 'check' : 'info'" :size="11" />
             <span v-if="loading">读取中…</span>
-            <span v-else>{{ sourceLabel || '引擎默认' }}</span>
+            <span v-else>{{ sourceLabel || '游戏默认' }}</span>
           </span>
           <button type="button" class="winui-close-btn" title="关闭 (Esc)" @click="close">
             <SvgIcon name="close" :size="14" />
@@ -879,9 +887,9 @@ onUnmounted(() => {
   position: relative;
   display: flex;
   flex-direction: column;
-  width: 1380px;
-  max-width: 97vw;
-  max-height: 94vh;
+  width: clamp(1020px, 94vw, 1760px);
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 24px);
   background-color: var(--bg-surface, #262626);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-lg, 8px);

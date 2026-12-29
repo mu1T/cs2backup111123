@@ -73,7 +73,7 @@ const emit = defineEmits<{
 
       <button
         class="settings-trigger-btn"
-        title="设置（路径、开机自启动、托盘最小化、嗅探更改）"
+        title="设置（路径、开机自启、托盘最小化、变更提醒）"
         aria-label="设置"
         @click="emit('open-settings')"
       >

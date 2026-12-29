@@ -856,6 +856,8 @@ export namespace vcfg {
 	    source: string;
 	    source_file?: string;
 	    line: number;
+	    overridden_body?: string;
+	    overridden_source?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new AliasEntry(source);
@@ -868,6 +870,8 @@ export namespace vcfg {
 	        this.source = source["source"];
 	        this.source_file = source["source_file"];
 	        this.line = source["line"];
+	        this.overridden_body = source["overridden_body"];
+	        this.overridden_source = source["overridden_source"];
 	    }
 	}
 	export class AnalogBindingEntry {
@@ -890,6 +894,88 @@ export namespace vcfg {
 	        this.source_file = source["source_file"];
 	    }
 	}
+	export class LogicStep {
+	    label: string;
+	    alias_name?: string;
+	    commands: string[];
+	    next_target?: string;
+	    raw_body?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new LogicStep(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.label = source["label"];
+	        this.alias_name = source["alias_name"];
+	        this.commands = source["commands"];
+	        this.next_target = source["next_target"];
+	        this.raw_body = source["raw_body"];
+	    }
+	}
+	export class BindingLogic {
+	    kind: string;
+	    summary: string;
+	    convar?: string;
+	    values?: string[];
+	    min?: string;
+	    max?: string;
+	    delta?: string;
+	    factor?: string;
+	    hold_alias?: string;
+	    release_alias?: string;
+	    hold_body?: string;
+	    release_body?: string;
+	    dispatcher_name?: string;
+	    is_cyclic: boolean;
+	    steps: LogicStep[];
+	    source_files?: string[];
+	    involved_aliases?: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new BindingLogic(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.kind = source["kind"];
+	        this.summary = source["summary"];
+	        this.convar = source["convar"];
+	        this.values = source["values"];
+	        this.min = source["min"];
+	        this.max = source["max"];
+	        this.delta = source["delta"];
+	        this.factor = source["factor"];
+	        this.hold_alias = source["hold_alias"];
+	        this.release_alias = source["release_alias"];
+	        this.hold_body = source["hold_body"];
+	        this.release_body = source["release_body"];
+	        this.dispatcher_name = source["dispatcher_name"];
+	        this.is_cyclic = source["is_cyclic"];
+	        this.steps = this.convertValues(source["steps"], LogicStep);
+	        this.source_files = source["source_files"];
+	        this.involved_aliases = source["involved_aliases"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class BindingEntry {
 	    key: string;
 	    raw_key: string;
@@ -902,6 +988,7 @@ export namespace vcfg {
 	    overridden_by_cfg: boolean;
 	    vcfg_action?: string;
 	    vcfg_source?: string;
+	    logic?: BindingLogic;
 	
 	    static createFrom(source: any = {}) {
 	        return new BindingEntry(source);
@@ -920,8 +1007,28 @@ export namespace vcfg {
 	        this.overridden_by_cfg = source["overridden_by_cfg"];
 	        this.vcfg_action = source["vcfg_action"];
 	        this.vcfg_source = source["vcfg_source"];
+	        this.logic = this.convertValues(source["logic"], BindingLogic);
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
+	
 	export class CFGStatement {
 	    kind: string;
 	    command: string;
@@ -1157,11 +1264,39 @@ export namespace vcfg {
 		}
 	}
 	
+	export class DoctorCheckItem {
+	    id: string;
+	    category: string;
+	    name: string;
+	    status: string;
+	    summary: string;
+	    evidence: string[];
+	    action_kind: string;
+	    action_target: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new DoctorCheckItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.category = source["category"];
+	        this.name = source["name"];
+	        this.status = source["status"];
+	        this.summary = source["summary"];
+	        this.evidence = source["evidence"];
+	        this.action_kind = source["action_kind"];
+	        this.action_target = source["action_target"];
+	    }
+	}
 	export class DoctorFinding {
 	    id: string;
 	    severity: string;
+	    category?: string;
 	    title: string;
 	    detail: string;
+	    evidence?: string[];
 	    action_kind: string;
 	    action_target: string;
 	
@@ -1173,8 +1308,10 @@ export namespace vcfg {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
 	        this.severity = source["severity"];
+	        this.category = source["category"];
 	        this.title = source["title"];
 	        this.detail = source["detail"];
+	        this.evidence = source["evidence"];
 	        this.action_kind = source["action_kind"];
 	        this.action_target = source["action_target"];
 	    }
@@ -1182,8 +1319,10 @@ export namespace vcfg {
 	export class DoctorReport {
 	    warning_count: number;
 	    suggestion_count: number;
+	    passed_count: number;
 	    healthy: boolean;
 	    findings: DoctorFinding[];
+	    checks: DoctorCheckItem[];
 	
 	    static createFrom(source: any = {}) {
 	        return new DoctorReport(source);
@@ -1193,8 +1332,434 @@ export namespace vcfg {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.warning_count = source["warning_count"];
 	        this.suggestion_count = source["suggestion_count"];
+	        this.passed_count = source["passed_count"];
 	        this.healthy = source["healthy"];
 	        this.findings = this.convertValues(source["findings"], DoctorFinding);
+	        this.checks = this.convertValues(source["checks"], DoctorCheckItem);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	export class HandwrittenAliasConflict {
+	    alias_name: string;
+	    body: string;
+	    source_file: string;
+	    line: number;
+	    raw: string;
+	    position: string;
+	    overrides: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new HandwrittenAliasConflict(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.alias_name = source["alias_name"];
+	        this.body = source["body"];
+	        this.source_file = source["source_file"];
+	        this.line = source["line"];
+	        this.raw = source["raw"];
+	        this.position = source["position"];
+	        this.overrides = source["overrides"];
+	    }
+	}
+	export class HandwrittenBindConflict {
+	    key: string;
+	    raw_key: string;
+	    kind: string;
+	    action: string;
+	    source_file: string;
+	    line: number;
+	    raw: string;
+	    position: string;
+	    overrides: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new HandwrittenBindConflict(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.raw_key = source["raw_key"];
+	        this.kind = source["kind"];
+	        this.action = source["action"];
+	        this.source_file = source["source_file"];
+	        this.line = source["line"];
+	        this.raw = source["raw"];
+	        this.position = source["position"];
+	        this.overrides = source["overrides"];
+	    }
+	}
+	
+	
+	
+	
+	export class ManagedKeybindEntry {
+	    key: string;
+	    raw_key: string;
+	    action: string;
+	    is_unbound: boolean;
+	    line: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new ManagedKeybindEntry(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.raw_key = source["raw_key"];
+	        this.action = source["action"];
+	        this.is_unbound = source["is_unbound"];
+	        this.line = source["line"];
+	    }
+	}
+	export class ManagedKeybindMutation {
+	    mode: string;
+	    key: string;
+	    action: string;
+	    previous_key: string;
+	    unbind_previous_key: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new ManagedKeybindMutation(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.mode = source["mode"];
+	        this.key = source["key"];
+	        this.action = source["action"];
+	        this.previous_key = source["previous_key"];
+	        this.unbind_previous_key = source["unbind_previous_key"];
+	    }
+	}
+	export class ManagedKeybindWriteReport {
+	    autoexec_path: string;
+	    backup_path?: string;
+	    created: boolean;
+	    entry_count: number;
+	    removed_block: boolean;
+	    entries: ManagedKeybindEntry[];
+	    conflicts: HandwrittenBindConflict[];
+	    changes: logger.LogChange[];
+	
+	    static createFrom(source: any = {}) {
+	        return new ManagedKeybindWriteReport(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.autoexec_path = source["autoexec_path"];
+	        this.backup_path = source["backup_path"];
+	        this.created = source["created"];
+	        this.entry_count = source["entry_count"];
+	        this.removed_block = source["removed_block"];
+	        this.entries = this.convertValues(source["entries"], ManagedKeybindEntry);
+	        this.conflicts = this.convertValues(source["conflicts"], HandwrittenBindConflict);
+	        this.changes = this.convertValues(source["changes"], logger.LogChange);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ManagedKeybindsState {
+	    autoexec_path: string;
+	    autoexec_exists: boolean;
+	    has_managed_block: boolean;
+	    malformed_block: boolean;
+	    autoexec_in_launch_options: boolean;
+	    entries: ManagedKeybindEntry[];
+	    conflicts: HandwrittenBindConflict[];
+	    handwritten_binds: HandwrittenBindConflict[];
+	
+	    static createFrom(source: any = {}) {
+	        return new ManagedKeybindsState(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.autoexec_path = source["autoexec_path"];
+	        this.autoexec_exists = source["autoexec_exists"];
+	        this.has_managed_block = source["has_managed_block"];
+	        this.malformed_block = source["malformed_block"];
+	        this.autoexec_in_launch_options = source["autoexec_in_launch_options"];
+	        this.entries = this.convertValues(source["entries"], ManagedKeybindEntry);
+	        this.conflicts = this.convertValues(source["conflicts"], HandwrittenBindConflict);
+	        this.handwritten_binds = this.convertValues(source["handwritten_binds"], HandwrittenBindConflict);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ManagedScriptStateStep {
+	    label: string;
+	    commands: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new ManagedScriptStateStep(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.label = source["label"];
+	        this.commands = source["commands"];
+	    }
+	}
+	export class ManagedScript {
+	    id: string;
+	    title: string;
+	    kind: string;
+	    commands?: string[];
+	    press_commands?: string[];
+	    release_commands?: string[];
+	    convar?: string;
+	    values?: string[];
+	    min?: string;
+	    max?: string;
+	    step?: string;
+	    states?: ManagedScriptStateStep[];
+	    entry_action: string;
+	    generated_aliases: string[];
+	    line: number;
+	    raw_lines?: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new ManagedScript(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.title = source["title"];
+	        this.kind = source["kind"];
+	        this.commands = source["commands"];
+	        this.press_commands = source["press_commands"];
+	        this.release_commands = source["release_commands"];
+	        this.convar = source["convar"];
+	        this.values = source["values"];
+	        this.min = source["min"];
+	        this.max = source["max"];
+	        this.step = source["step"];
+	        this.states = this.convertValues(source["states"], ManagedScriptStateStep);
+	        this.entry_action = source["entry_action"];
+	        this.generated_aliases = source["generated_aliases"];
+	        this.line = source["line"];
+	        this.raw_lines = source["raw_lines"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ManagedScriptDeleteRequest {
+	    id: string;
+	    remove_bound_keybinds: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new ManagedScriptDeleteRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.remove_bound_keybinds = source["remove_bound_keybinds"];
+	    }
+	}
+	export class ManagedScriptMutation {
+	    script: ManagedScript;
+	    previous_id?: string;
+	    bind_key?: string;
+	    unbind_old_key?: string;
+	    allow_offline_restricted?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new ManagedScriptMutation(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.script = this.convertValues(source["script"], ManagedScript);
+	        this.previous_id = source["previous_id"];
+	        this.bind_key = source["bind_key"];
+	        this.unbind_old_key = source["unbind_old_key"];
+	        this.allow_offline_restricted = source["allow_offline_restricted"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	export class ScriptDiagnostic {
+	    code: string;
+	    severity: string;
+	    message: string;
+	    field?: string;
+	    details?: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new ScriptDiagnostic(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.code = source["code"];
+	        this.severity = source["severity"];
+	        this.message = source["message"];
+	        this.field = source["field"];
+	        this.details = source["details"];
+	    }
+	}
+	export class ManagedScriptWriteReport {
+	    autoexec_path: string;
+	    backup_path?: string;
+	    created: boolean;
+	    script_count: number;
+	    removed_block: boolean;
+	    scripts: ManagedScript[];
+	    conflicts: HandwrittenAliasConflict[];
+	    diagnostics: ScriptDiagnostic[];
+	    bound_keys_affected: string[];
+	    changes: logger.LogChange[];
+	
+	    static createFrom(source: any = {}) {
+	        return new ManagedScriptWriteReport(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.autoexec_path = source["autoexec_path"];
+	        this.backup_path = source["backup_path"];
+	        this.created = source["created"];
+	        this.script_count = source["script_count"];
+	        this.removed_block = source["removed_block"];
+	        this.scripts = this.convertValues(source["scripts"], ManagedScript);
+	        this.conflicts = this.convertValues(source["conflicts"], HandwrittenAliasConflict);
+	        this.diagnostics = this.convertValues(source["diagnostics"], ScriptDiagnostic);
+	        this.bound_keys_affected = source["bound_keys_affected"];
+	        this.changes = this.convertValues(source["changes"], logger.LogChange);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ManagedScriptsState {
+	    autoexec_path: string;
+	    autoexec_exists: boolean;
+	    has_managed_block: boolean;
+	    malformed_block: boolean;
+	    autoexec_in_launch_options: boolean;
+	    scripts: ManagedScript[];
+	    conflicts: HandwrittenAliasConflict[];
+	    handwritten_aliases: HandwrittenAliasConflict[];
+	
+	    static createFrom(source: any = {}) {
+	        return new ManagedScriptsState(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.autoexec_path = source["autoexec_path"];
+	        this.autoexec_exists = source["autoexec_exists"];
+	        this.has_managed_block = source["has_managed_block"];
+	        this.malformed_block = source["malformed_block"];
+	        this.autoexec_in_launch_options = source["autoexec_in_launch_options"];
+	        this.scripts = this.convertValues(source["scripts"], ManagedScript);
+	        this.conflicts = this.convertValues(source["conflicts"], HandwrittenAliasConflict);
+	        this.handwritten_aliases = this.convertValues(source["handwritten_aliases"], HandwrittenAliasConflict);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -1218,9 +1783,6 @@ export namespace vcfg {
 	
 	
 	
-	
-	
-	
 	export class SemanticBindingDiff {
 	    key: string;
 	    raw_key: string;
@@ -1237,6 +1799,8 @@ export namespace vcfg {
 	    right_vcfg_action?: string;
 	    left_vcfg_source?: string;
 	    right_vcfg_source?: string;
+	    left_logic?: BindingLogic;
+	    right_logic?: BindingLogic;
 	    shared_autoexec_override: boolean;
 	    underlying_vcfg_differs: boolean;
 	
@@ -1261,9 +1825,29 @@ export namespace vcfg {
 	        this.right_vcfg_action = source["right_vcfg_action"];
 	        this.left_vcfg_source = source["left_vcfg_source"];
 	        this.right_vcfg_source = source["right_vcfg_source"];
+	        this.left_logic = this.convertValues(source["left_logic"], BindingLogic);
+	        this.right_logic = this.convertValues(source["right_logic"], BindingLogic);
 	        this.shared_autoexec_override = source["shared_autoexec_override"];
 	        this.underlying_vcfg_differs = source["underlying_vcfg_differs"];
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class SemanticConvarDiff {
 	    name: string;

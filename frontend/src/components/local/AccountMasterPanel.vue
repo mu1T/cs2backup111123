@@ -133,11 +133,11 @@ const emit = defineEmits<{
         </div>
         <div class="empty-title">未检测到 Steam 账号</div>
         <p class="empty-desc">
-          未在当前 Steam 目录下找到有效的 userdata 数据。请确认上方路径是否正确，或点击下方按钮自动侦测。
+          当前 Steam 目录下还没找到账号数据，确认上面的路径是否正确，或点下面按钮自动查找。
         </p>
         <button class="btn btn-primary btn-sm btn-auto-detect-empty" @click="emit('auto-detect')">
           <SvgIcon name="zap" size="13" />
-          <span>自动侦测 Steam 目录</span>
+          <span>自动查找 Steam 目录</span>
         </button>
       </div>
 
@@ -191,21 +191,21 @@ const emit = defineEmits<{
                   name="key"
                   size="12"
                   class="status-icon"
-                  title="本地已记住密码，支持免密切换"
+                  title="Steam 已记住密码，可直接切换"
                 />
                 <SvgIcon
                   v-if="backedUpAccounts.includes(u.account_id)"
                   name="check"
                   size="12"
                   class="status-icon status-icon-ok"
-                  title="本地已建立配置备份"
+                  title="本地已有备份"
                 />
               </span>
               <button
                 v-if="!u.is_recent"
                 class="btn-switch-account"
                 :class="{ 'btn-switch-quick': u.remember_password }"
-                :title="u.remember_password ? '本地已记住密码，点击直接免密切换并启动 Steam' : '切换至此账号（Steam 将以该账号启动）'"
+                :title="u.remember_password ? 'Steam 已记住密码，点一下直接切换登录' : '切换 Steam 登录此账号'"
                 @click.stop="emit('switch-account', u)"
               >
                 <SvgIcon :name="u.remember_password ? 'zap' : 'user'" size="11" />

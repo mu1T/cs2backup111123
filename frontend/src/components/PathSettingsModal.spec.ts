@@ -72,11 +72,11 @@ describe('PathSettingsModal 的 CS2 目录项', () => {
     wrapper.unmount()
   })
 
-  it('说明里写清了「留空即自动探测」', async () => {
+  it('说明里写清了「留空则自动查找」', async () => {
     const wrapper = mountModal()
     await flushPromises()
     const hint = wrapper.findAll('.setting-row .label-hint')[1].text()
-    expect(hint).toContain('留空则自动探测')
+    expect(hint).toContain('留空则自动查找')
     wrapper.unmount()
   })
 

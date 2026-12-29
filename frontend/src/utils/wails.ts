@@ -30,13 +30,20 @@ import type {
   ConfigProfile,
   DoctorReport,
   SemanticDiffReport,
+  ManagedKeybindsState,
+  ManagedKeybindMutation,
+  ManagedKeybindWriteReport,
+  ManagedScriptsState,
+  ManagedScriptMutation,
+  ManagedScriptDeleteRequest,
+  ManagedScriptWriteReport,
 } from '../types'
 // 生成的绑定层：每个函数就是 App.X 的薄封装。
 // 用它而不是直接写 App.X，是为了让调用签名由 Go 侧决定——
 // 后端改了参数或方法名，这里会编译失败，而不是运行时静默返回 undefined。
 import * as App from '../../wailsjs/go/main/App'
 import { WindowFullscreen, WindowUnfullscreen } from '../../wailsjs/runtime/runtime'
-import type { crosshair as WireCrosshair, settings as WireSettings, viewmodel as WireViewmodel } from '../../wailsjs/go/models'
+import type { crosshair as WireCrosshair, settings as WireSettings, vcfg as WireVCFG, viewmodel as WireViewmodel } from '../../wailsjs/go/models'
 
 /**
  * 生成绑定与前端类型之间有两处固有摩擦，都在这一层一次性断言掉：
@@ -57,6 +64,13 @@ const crosshairArg = (ch: Crosshair) => wire<WireCrosshair.Crosshair>(ch)
 
 /** 把前端的 ViewmodelConfig（普通对象）喂给 Go 侧参数（生成的 class）。 */
 const viewmodelArg = (vm: ViewmodelConfig) => wire<WireViewmodel.Viewmodel>(vm)
+
+/** 把前端的 ManagedKeybindMutation（普通对象）喂给 Go 侧参数（生成的 class）。 */
+const keybindMutationArg = (req: ManagedKeybindMutation) => wire<WireVCFG.ManagedKeybindMutation>(req)
+
+/** 把前端的 ManagedScriptMutation / DeleteRequest（普通对象）喂给 Go 侧参数。 */
+const scriptMutationArg = (req: ManagedScriptMutation) => wire<WireVCFG.ManagedScriptMutation>(req)
+const scriptDeleteArg = (req: ManagedScriptDeleteRequest) => wire<WireVCFG.ManagedScriptDeleteRequest>(req)
 
 /**
  * Lazily loads browser-preview mock state & fallback handlers on demand so
@@ -1319,6 +1333,63 @@ export const compareSnapshotSemanticDiff = async (
     return wire<SemanticDiffReport>(await App.CompareSnapshotSemanticDiff(accountID, snapshotID, targetSnapshotID))
   }
   return (await loadWailsMock()).mockCompareSnapshotSemanticDiff(snapshotID, targetSnapshotID)
+}
+
+export const getManagedKeybinds = async (accountID: string): Promise<ManagedKeybindsState> => {
+  if (window.go?.main?.App?.GetManagedKeybinds) {
+    return wire<ManagedKeybindsState>(await App.GetManagedKeybinds(accountID))
+  }
+  return (await loadWailsMock()).mockGetManagedKeybinds()
+}
+
+export const saveManagedKeybind = async (
+  req: ManagedKeybindMutation,
+): Promise<ManagedKeybindWriteReport> => {
+  if (window.go?.main?.App?.SaveManagedKeybind) {
+    return wire<ManagedKeybindWriteReport>(await App.SaveManagedKeybind(keybindMutationArg(req)))
+  }
+  return (await loadWailsMock()).mockSaveManagedKeybind(req)
+}
+
+export const clearManagedKeybinds = async (): Promise<ManagedKeybindWriteReport> => {
+  if (window.go?.main?.App?.ClearManagedKeybinds) {
+    return wire<ManagedKeybindWriteReport>(await App.ClearManagedKeybinds())
+  }
+  return (await loadWailsMock()).mockClearManagedKeybinds()
+}
+
+export const getManagedScripts = async (accountID: string): Promise<ManagedScriptsState> => {
+  if (window.go?.main?.App?.GetManagedScripts) {
+    return wire<ManagedScriptsState>(await App.GetManagedScripts(accountID))
+  }
+  return (await loadWailsMock()).mockGetManagedScripts()
+}
+
+export const saveManagedScript = async (
+  req: ManagedScriptMutation,
+): Promise<ManagedScriptWriteReport> => {
+  if (window.go?.main?.App?.SaveManagedScript) {
+    return wire<ManagedScriptWriteReport>(await App.SaveManagedScript(scriptMutationArg(req)))
+  }
+  return (await loadWailsMock()).mockSaveManagedScript(req)
+}
+
+export const deleteManagedScript = async (
+  req: ManagedScriptDeleteRequest,
+): Promise<ManagedScriptWriteReport> => {
+  if (window.go?.main?.App?.DeleteManagedScript) {
+    return wire<ManagedScriptWriteReport>(await App.DeleteManagedScript(scriptDeleteArg(req)))
+  }
+  return (await loadWailsMock()).mockDeleteManagedScript(req)
+}
+
+export const clearManagedScripts = async (
+  removeBoundKeybinds = false,
+): Promise<ManagedScriptWriteReport> => {
+  if (window.go?.main?.App?.ClearManagedScripts) {
+    return wire<ManagedScriptWriteReport>(await App.ClearManagedScripts(removeBoundKeybinds))
+  }
+  return (await loadWailsMock()).mockClearManagedScripts(removeBoundKeybinds)
 }
 
 /**

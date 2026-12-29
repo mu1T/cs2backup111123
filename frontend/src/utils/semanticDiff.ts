@@ -41,7 +41,7 @@ export function formatSemanticStatusBadge(
       return { label: '已变更', tone: 'modified' }
     default:
       if (underlyingVcfgDiffers) {
-        return { label: '底层 .vcfg 不同', tone: 'masked' }
+        return { label: '账号原值不同', tone: 'masked' }
       }
       return { label: '一致', tone: 'same' }
   }

@@ -250,7 +250,7 @@ const handleToggleServer = async () => {
       mirrorLog('局域网共享服务已停止')
     } else {
       await startLANServer(Number(portInput.value), nameInput.value)
-      mirrorLog(`局域网共享服务已启动: Port ${portInput.value}`)
+      mirrorLog(`局域网共享服务已启动（端口 ${portInput.value}）`)
     }
     await refreshStatus()
   } catch (err: any) {
@@ -331,8 +331,8 @@ const handleCreatePackage = async () => {
       createIncludeUserdata.value
     )
 
-    mirrorLog(`成功创建并共享 LAN 备份包: ${pkgName}`)
-    showMessage(`已创建并共享备份包: ${pkgName}`)
+    mirrorLog(`已创建并共享压缩包: ${pkgName}`)
+    showMessage(`已创建并共享压缩包: ${pkgName}`)
     showCreateModal.value = false
     createPkgName.value = ''
 
@@ -401,7 +401,7 @@ const handleImportPortable = async () => {
       return
     }
     showMessage(`已导入便携包 [${res.account_id}]（共 ${res.total_files} 个文件，${formatSize(res.total_bytes)}）`)
-    mirrorLog(`便携包导入成功: 存档号 [${res.account_id}], 包含 ${res.total_files} 个文件`)
+    mirrorLog(`便携包已导入: [${res.account_id}]，共 ${res.total_files} 个文件`)
     await refreshSavedRemoteBackups()
   } catch (err: any) {
     const msg = `导入便携包失败: ${err?.message || err}`
@@ -448,7 +448,7 @@ const requestDeleteLANPackage = (pkg: LANPackageInfo) => {
   showConfirm({
     title: '删除 ZIP 备份包',
     message: `确定要永久删除备份包「${pkg.filename}」吗？`,
-    detail: `${pkg.path} (${formatSize(pkg.size)})，删除后将同时移出局域网共享列表。`,
+    detail: `${pkg.path} (${formatSize(pkg.size)})，删除后也会从共享列表移出。`,
     icon: 'danger',
     confirmText: '确认删除',
     cancelText: '取消',
@@ -567,7 +567,7 @@ const handleConnectRemote = async () => {
   try {
     const backups = await connectRemoteDevice(dev.ip, dev.port, remotePinInput.value.trim())
     remoteBackups.value = backups
-    mirrorLog(`成功连接到 [${dev.name || dev.ip}]，获取到 ${backups.length} 个可用备份`)
+    mirrorLog(`已连接到 [${dev.name || dev.ip}]，找到 ${backups.length} 个备份`)
   } catch (err: any) {
     connectError.value = err?.message || '连接失败，请确认该设备在线且 PIN 码正确'
     mirrorLog(`连接远程设备失败 [${dev.ip}:${dev.port}]: ${connectError.value}`)
@@ -587,7 +587,7 @@ const handleDownloadBackup = async (item: RemoteBackupItem) => {
     mirrorLog(`正在从 [${dev.name || dev.ip}] 下载备份: ${item.backup_name}...`)
     const res = await downloadRemoteBackup(dev.ip, dev.port, remotePinInput.value.trim(), item.id)
     downloadResult.value = res
-    mirrorLog(`远程备份导入成功: 存档号 [${res.account_id}], 包含 ${res.total_files} 个文件`)
+    mirrorLog(`已下载并导入 [${res.account_id}]，共 ${res.total_files} 个文件`)
     await refreshSavedRemoteBackups()
   } catch (err: any) {
     downloadError.value = err?.message || '下载并解压备份失败'

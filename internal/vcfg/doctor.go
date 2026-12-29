@@ -7,10 +7,19 @@ import (
 	"strings"
 )
 
-// Doctor severity levels.
+// Doctor severity levels and check statuses.
 const (
 	DoctorSeverityWarning    = "warning"
 	DoctorSeveritySuggestion = "suggestion"
+	DoctorStatusPass         = "pass"
+)
+
+// Doctor check categories for structured checklist grouping.
+const (
+	DoctorCategoryFiles       = "files"
+	DoctorCategoryLaunch      = "launch"
+	DoctorCategoryCompliance  = "compliance"
+	DoctorCategoryEnvironment = "environment"
 )
 
 // Doctor read-only navigation action kinds (Config Doctor never mutates any file).
@@ -18,6 +27,7 @@ const (
 	DoctorActionNone          = ""
 	DoctorActionOpenCFG       = "open_cfg"
 	DoctorActionLaunchOptions = "launch_options"
+	DoctorActionOpenKeybinds  = "open_keybinds"
 )
 
 // DoctorOptions configures external read-only inputs for Config Doctor diagnostics.
@@ -28,20 +38,37 @@ type DoctorOptions struct {
 
 // DoctorFinding describes a single read-only diagnostic finding with an optional navigation hint.
 type DoctorFinding struct {
-	ID           string `json:"id"`
-	Severity     string `json:"severity"`
-	Title        string `json:"title"`
-	Detail       string `json:"detail"`
-	ActionKind   string `json:"action_kind"`
-	ActionTarget string `json:"action_target"`
+	ID           string   `json:"id"`
+	Severity     string   `json:"severity"`
+	Category     string   `json:"category,omitempty"`
+	Title        string   `json:"title"`
+	Detail       string   `json:"detail"`
+	Evidence     []string `json:"evidence,omitempty"`
+	ActionKind   string   `json:"action_kind"`
+	ActionTarget string   `json:"action_target"`
 }
 
-// DoctorReport aggregates all read-only Config Doctor findings for an account.
+// DoctorCheckItem describes a single rule in the structured Config Doctor checklist,
+// reporting whether it passed or surfaced a warning/suggestion along with concise evidence chips.
+type DoctorCheckItem struct {
+	ID           string   `json:"id"`
+	Category     string   `json:"category"`
+	Name         string   `json:"name"`
+	Status       string   `json:"status"`
+	Summary      string   `json:"summary"`
+	Evidence     []string `json:"evidence"`
+	ActionKind   string   `json:"action_kind"`
+	ActionTarget string   `json:"action_target"`
+}
+
+// DoctorReport aggregates all read-only Config Doctor findings and structured checklist items for an account.
 type DoctorReport struct {
-	WarningCount    int             `json:"warning_count"`
-	SuggestionCount int             `json:"suggestion_count"`
-	Healthy         bool            `json:"healthy"`
-	Findings        []DoctorFinding `json:"findings"`
+	WarningCount    int               `json:"warning_count"`
+	SuggestionCount int               `json:"suggestion_count"`
+	PassedCount     int               `json:"passed_count"`
+	Healthy         bool              `json:"healthy"`
+	Findings        []DoctorFinding   `json:"findings"`
+	Checks          []DoctorCheckItem `json:"checks"`
 }
 
 type deprecatedLaunchRule struct {
@@ -50,10 +77,10 @@ type deprecatedLaunchRule struct {
 }
 
 var deprecatedLaunchFlagRules = []deprecatedLaunchRule{
-	{name: "tickrate", reason: "CS2 已切换为 Sub-Tick 架构，-tickrate 参数已失效"},
-	{name: "threads", reason: "Source 2 会自动调度多线程，手动指定 -threads 反而容易导致帧时间波动"},
-	{name: "high", reason: "强制高进程优先级可能抢占音频/输入与系统线程，在现代 Windows 上反而易引发微卡顿"},
-	{name: "novid", reason: "CS:GO 遗留参数，CS2 不再需要或已被忽略"},
+	{name: "tickrate", reason: "CS2 已改用 Sub-Tick，-tickrate 不再起作用"},
+	{name: "threads", reason: "CS2 会自动分配线程，手动设 -threads 反而容易卡顿掉帧"},
+	{name: "high", reason: "高优先级可能跟系统音频和鼠标抢资源，容易造成微卡顿"},
+	{name: "novid", reason: "CS:GO 老参数，CS2 里已经没用"},
 }
 
 type removedConvarRule struct {
@@ -62,11 +89,11 @@ type removedConvarRule struct {
 }
 
 var removedCSGOConvarRules = []removedConvarRule{
-	{name: "net_graph", replacement: "已移除，请改用 cl_hud_telemetry_* 遥测指令"},
-	{name: "cl_righthand", replacement: "已移除，请改用 cl_prefer_lefthanded 或 switchhands"},
-	{name: "cl_interp", replacement: "已由 Source 2 Sub-Tick 与 cl_net_buffer_ticks 替代"},
-	{name: "cl_updaterate", replacement: "已由 Source 2 Sub-Tick 固定速率替代"},
-	{name: "cl_cmdrate", replacement: "已由 Source 2 Sub-Tick 固定速率替代"},
+	{name: "net_graph", replacement: "已取消，改用 cl_hud_telemetry_* 显示帧率与网络"},
+	{name: "cl_righthand", replacement: "已取消，改用 cl_prefer_lefthanded 或 switchhands"},
+	{name: "cl_interp", replacement: "CS2 已自动处理，相关缓冲改由 cl_net_buffer_ticks 控制"},
+	{name: "cl_updaterate", replacement: "CS2 已固定网络速率，不再需要手动设置"},
+	{name: "cl_cmdrate", replacement: "CS2 已固定网络速率，不再需要手动设置"},
 }
 
 // DiagnoseProfile executes purely read-only Config Doctor static diagnostics on a resolved
@@ -78,61 +105,89 @@ func DiagnoseProfile(profile *ConfigProfile, opts DoctorOptions) *DoctorReport {
 	// ---- Warning rules ----
 
 	// 1. .cfg.txt double-extension files under game/csgo/cfg
-	warnings = append(warnings, checkDoubleExtensionCFGFiles(opts.GameCFGDir)...)
+	doubleExtFindings := checkDoubleExtensionCFGFiles(opts.GameCFGDir)
+	warnings = append(warnings, doubleExtFindings...)
 
 	// 2. UTF-8 BOM in autoexec.cfg or any +exec target CFG
+	var bomFindings []DoctorFinding
 	if profile != nil {
-		warnings = append(warnings, checkUTF8BOMFiles(profile)...)
+		bomFindings = checkUTF8BOMFiles(profile)
+		warnings = append(warnings, bomFindings...)
 	}
 
 	// 3. autoexec.cfg exists on disk while account LaunchOptions lacks +exec autoexec.cfg
+	var missingAutoexecFinding *DoctorFinding
 	if profile != nil && (profile.AutoexecMissingLaunch || (profile.AutoexecExists && !profile.AutoexecInLaunchOptions)) {
-		warnings = append(warnings, DoctorFinding{
+		f := DoctorFinding{
 			ID:           "missing_autoexec_launch",
 			Severity:     DoctorSeverityWarning,
-			Title:        "存在 autoexec.cfg，但启动项缺少 +exec autoexec.cfg",
-			Detail:       "检测到 Game CFG 目录中存在 autoexec.cfg，但当前账号的 Steam 启动项未包含 +exec autoexec.cfg，进游戏后其中的自定义参数与按键可能不会自动生效。",
+			Category:     DoctorCategoryLaunch,
+			Title:        "有 autoexec.cfg，但启动项里没加 +exec autoexec.cfg",
+			Detail:       "游戏 cfg 目录里有 autoexec.cfg，但这个账号的 Steam 启动项没加 +exec autoexec.cfg，进游戏时里面的参数和改键不会自动加载。",
+			Evidence:     []string{"autoexec.cfg", "缺少 +exec autoexec.cfg"},
 			ActionKind:   DoctorActionLaunchOptions,
 			ActionTarget: "+exec autoexec.cfg",
-		})
+		}
+		missingAutoexecFinding = &f
+		warnings = append(warnings, f)
 	}
 
 	// 4. Valve / FACEIT restricted multi-input or SOCD alias/bind chains
+	var multiInputFinding, socdFinding *DoctorFinding
 	if profile != nil {
-		warnings = append(warnings, checkRestrictedInputChains(profile)...)
+		for _, f := range checkRestrictedInputChains(profile) {
+			fCopy := f
+			warnings = append(warnings, fCopy)
+			if fCopy.ID == "restricted_multi_input" {
+				multiInputFinding = &fCopy
+			} else if fCopy.ID == "restricted_socd" {
+				socdFinding = &fCopy
+			}
+		}
 	}
 
 	// 5. cs2.exe currently running (stale disk .vcfg warning)
+	var cs2RunningFinding *DoctorFinding
 	if opts.CS2Running {
-		warnings = append(warnings, DoctorFinding{
+		f := DoctorFinding{
 			ID:           "cs2_running_stale_vcfg",
 			Severity:     DoctorSeverityWarning,
-			Title:        "CS2 正在运行，磁盘 .vcfg 可能滞后",
-			Detail:       "检测到 cs2.exe 正在运行。CS2 通常在正常退出（或执行 host_writeconfig）时才将内存中的设置刷写到磁盘 .vcfg，当前体检与总览数值可能尚未包含你本局刚修改的设置。",
+			Category:     DoctorCategoryEnvironment,
+			Title:        "CS2 正在运行，看到的设置可能不是最新的",
+			Detail:       "CS2 一般要退出游戏（或控制台输 host_writeconfig）才会把新改的设置写回硬盘，你这一局刚调的参数可能还没更新到这里。",
+			Evidence:     []string{"cs2.exe 运行中"},
 			ActionKind:   DoctorActionNone,
 			ActionTarget: "",
-		})
+		}
+		cs2RunningFinding = &f
+		warnings = append(warnings, f)
 	}
 
 	// ---- Suggestion rules ----
 
 	// 1. Deprecated / harmful CS:GO launch flags (-tickrate 128, -threads, -high, -novid)
+	var deprecatedLaunchFinding *DoctorFinding
 	if profile != nil {
 		if f := checkDeprecatedLaunchFlags(profile); f != nil {
+			deprecatedLaunchFinding = f
 			suggestions = append(suggestions, *f)
 		}
 	}
 
 	// 2. Removed CS:GO convars (net_graph, cl_righthand, cl_interp, cl_updaterate, cl_cmdrate)
+	var removedConvarsFinding *DoctorFinding
 	if profile != nil {
 		if f := checkRemovedCSGOConvars(profile); f != nil {
+			removedConvarsFinding = f
 			suggestions = append(suggestions, *f)
 		}
 	}
 
 	// 3. Hardware-bound sound_device_override GUID
+	var soundOverrideFinding *DoctorFinding
 	if profile != nil {
 		if f := checkHardwareSoundDeviceOverride(profile); f != nil {
+			soundOverrideFinding = f
 			suggestions = append(suggestions, *f)
 		}
 	}
@@ -141,12 +196,293 @@ func DiagnoseProfile(profile *ConfigProfile, opts DoctorOptions) *DoctorReport {
 	findings = append(findings, warnings...)
 	findings = append(findings, suggestions...)
 
+	checks := buildDoctorChecklist(
+		profile,
+		doubleExtFindings,
+		bomFindings,
+		missingAutoexecFinding,
+		deprecatedLaunchFinding,
+		multiInputFinding,
+		socdFinding,
+		removedConvarsFinding,
+		cs2RunningFinding,
+		soundOverrideFinding,
+	)
+
+	passedCount := 0
+	for _, c := range checks {
+		if c.Status == DoctorStatusPass {
+			passedCount++
+		}
+	}
+
 	return &DoctorReport{
 		WarningCount:    len(warnings),
 		SuggestionCount: len(suggestions),
+		PassedCount:     passedCount,
 		Healthy:         len(warnings) == 0 && len(suggestions) == 0,
 		Findings:        findings,
+		Checks:          checks,
 	}
+}
+
+func buildDoctorChecklist(
+	profile *ConfigProfile,
+	doubleExtFindings []DoctorFinding,
+	bomFindings []DoctorFinding,
+	missingAutoexec *DoctorFinding,
+	deprecatedLaunch *DoctorFinding,
+	multiInput *DoctorFinding,
+	socd *DoctorFinding,
+	removedConvars *DoctorFinding,
+	cs2Running *DoctorFinding,
+	soundOverride *DoctorFinding,
+) []DoctorCheckItem {
+	checks := make([]DoctorCheckItem, 0, 9)
+
+	// 1. Files: .cfg.txt double extension
+	if len(doubleExtFindings) > 0 {
+		ev := make([]string, 0, len(doubleExtFindings))
+		for _, f := range doubleExtFindings {
+			if f.ActionTarget != "" {
+				ev = append(ev, f.ActionTarget)
+			}
+		}
+		checks = append(checks, DoctorCheckItem{
+			ID:           "double_ext_cfg",
+			Category:     DoctorCategoryFiles,
+			Name:         "文件后缀（防止 .cfg.txt）",
+			Status:       DoctorSeverityWarning,
+			Summary:      fmt.Sprintf("有 %d 个文件被存成了 .cfg.txt，游戏里 exec 读不到", len(doubleExtFindings)),
+			Evidence:     ev,
+			ActionKind:   doubleExtFindings[0].ActionKind,
+			ActionTarget: doubleExtFindings[0].ActionTarget,
+		})
+	} else {
+		checks = append(checks, DoctorCheckItem{
+			ID:       "double_ext_cfg",
+			Category: DoctorCategoryFiles,
+			Name:     "文件后缀（防止 .cfg.txt）",
+			Status:   DoctorStatusPass,
+			Summary:  "没有误存成 .cfg.txt 的配置文件",
+			Evidence: []string{},
+		})
+	}
+
+	// 2. Files: UTF-8 BOM
+	if len(bomFindings) > 0 {
+		ev := make([]string, 0, len(bomFindings))
+		for _, f := range bomFindings {
+			if f.ActionTarget != "" {
+				ev = append(ev, f.ActionTarget)
+			}
+		}
+		checks = append(checks, DoctorCheckItem{
+			ID:           "utf8_bom",
+			Category:     DoctorCategoryFiles,
+			Name:         "文件编码（无 BOM）",
+			Status:       DoctorSeverityWarning,
+			Summary:      fmt.Sprintf("有 %d 个 CFG 文件带 BOM 头，第一行指令会失效", len(bomFindings)),
+			Evidence:     ev,
+			ActionKind:   bomFindings[0].ActionKind,
+			ActionTarget: bomFindings[0].ActionTarget,
+		})
+	} else {
+		checks = append(checks, DoctorCheckItem{
+			ID:       "utf8_bom",
+			Category: DoctorCategoryFiles,
+			Name:     "文件编码（无 BOM）",
+			Status:   DoctorStatusPass,
+			Summary:  "CFG 文件编码正常",
+			Evidence: []string{},
+		})
+	}
+
+	// 3. Launch: +exec autoexec.cfg
+	if missingAutoexec != nil {
+		checks = append(checks, DoctorCheckItem{
+			ID:           "missing_autoexec_launch",
+			Category:     DoctorCategoryLaunch,
+			Name:         "启动项自动加载 autoexec",
+			Status:       DoctorSeverityWarning,
+			Summary:      "目录里有 autoexec.cfg，但启动项里没加 +exec autoexec.cfg",
+			Evidence:     nonNilStrings(missingAutoexec.Evidence),
+			ActionKind:   missingAutoexec.ActionKind,
+			ActionTarget: missingAutoexec.ActionTarget,
+		})
+	} else {
+		passSummary := "还没建 autoexec.cfg，不需要配启动项"
+		if profile != nil && profile.AutoexecExists {
+			passSummary = "已加 +exec autoexec.cfg，进游戏会自动加载"
+		}
+		checks = append(checks, DoctorCheckItem{
+			ID:       "missing_autoexec_launch",
+			Category: DoctorCategoryLaunch,
+			Name:     "启动项自动加载 autoexec",
+			Status:   DoctorStatusPass,
+			Summary:  passSummary,
+			Evidence: []string{},
+		})
+	}
+
+	// 4. Launch: deprecated CS:GO launch flags
+	if deprecatedLaunch != nil {
+		checks = append(checks, DoctorCheckItem{
+			ID:           "deprecated_launch_flags",
+			Category:     DoctorCategoryLaunch,
+			Name:         "过时的 CS:GO 启动参数",
+			Status:       DoctorSeveritySuggestion,
+			Summary:      fmt.Sprintf("有 %d 个旧版启动参数已经失效或容易引起卡顿", len(deprecatedLaunch.Evidence)),
+			Evidence:     nonNilStrings(deprecatedLaunch.Evidence),
+			ActionKind:   deprecatedLaunch.ActionKind,
+			ActionTarget: deprecatedLaunch.ActionTarget,
+		})
+	} else {
+		checks = append(checks, DoctorCheckItem{
+			ID:       "deprecated_launch_flags",
+			Category: DoctorCategoryLaunch,
+			Name:     "过时的 CS:GO 启动参数",
+			Status:   DoctorStatusPass,
+			Summary:  "没有 -tickrate / -threads / -high / -novid 这些旧参数",
+			Evidence: []string{},
+		})
+	}
+
+	// 5. Compliance: restricted multi-input chains
+	if multiInput != nil {
+		actionKind := multiInput.ActionKind
+		actionTarget := multiInput.ActionTarget
+		if actionKind == DoctorActionNone {
+			actionKind = DoctorActionOpenKeybinds
+		}
+		checks = append(checks, DoctorCheckItem{
+			ID:           "restricted_multi_input",
+			Category:     DoctorCategoryCompliance,
+			Name:         "一键多动作限制（跳投等）",
+			Status:       DoctorSeverityWarning,
+			Summary:      fmt.Sprintf("有 %d 处一个键绑了多个受限动作，官服会直接屏蔽", len(multiInput.Evidence)),
+			Evidence:     nonNilStrings(multiInput.Evidence),
+			ActionKind:   actionKind,
+			ActionTarget: actionTarget,
+		})
+	} else {
+		checks = append(checks, DoctorCheckItem{
+			ID:       "restricted_multi_input",
+			Category: DoctorCategoryCompliance,
+			Name:     "一键多动作限制（跳投等）",
+			Status:   DoctorStatusPass,
+			Summary:  "没有触发官服屏蔽的多动作组合键",
+			Evidence: []string{},
+		})
+	}
+
+	// 6. Compliance: SOCD / Null-Bind
+	if socd != nil {
+		actionKind := socd.ActionKind
+		actionTarget := socd.ActionTarget
+		if actionKind == DoctorActionNone {
+			actionKind = DoctorActionOpenKeybinds
+		}
+		checks = append(checks, DoctorCheckItem{
+			ID:           "restricted_socd",
+			Category:     DoctorCategoryCompliance,
+			Name:         "急停脚本 / SOCD 限制",
+			Status:       DoctorSeverityWarning,
+			Summary:      fmt.Sprintf("有 %d 处反方向移动抵消绑定，官服和 FACEIT 会踢出对局", len(socd.Evidence)),
+			Evidence:     nonNilStrings(socd.Evidence),
+			ActionKind:   actionKind,
+			ActionTarget: actionTarget,
+		})
+	} else {
+		checks = append(checks, DoctorCheckItem{
+			ID:       "restricted_socd",
+			Category: DoctorCategoryCompliance,
+			Name:     "急停脚本 / SOCD 限制",
+			Status:   DoctorStatusPass,
+			Summary:  "没有 SOCD / 急停抵消绑定",
+			Evidence: []string{},
+		})
+	}
+
+	// 7. Compliance: removed CS:GO convars
+	if removedConvars != nil {
+		checks = append(checks, DoctorCheckItem{
+			ID:           "removed_csgo_convars",
+			Category:     DoctorCategoryCompliance,
+			Name:         "失效的 CS:GO 老指令",
+			Status:       DoctorSeveritySuggestion,
+			Summary:      fmt.Sprintf("有 %d 条 CS2 已删除的老指令，建议清掉或换新指令", len(removedConvars.Evidence)),
+			Evidence:     nonNilStrings(removedConvars.Evidence),
+			ActionKind:   removedConvars.ActionKind,
+			ActionTarget: removedConvars.ActionTarget,
+		})
+	} else {
+		checks = append(checks, DoctorCheckItem{
+			ID:       "removed_csgo_convars",
+			Category: DoctorCategoryCompliance,
+			Name:     "失效的 CS:GO 老指令",
+			Status:   DoctorStatusPass,
+			Summary:  "没有 net_graph / cl_righthand / cl_interp 这些失效老指令",
+			Evidence: []string{},
+		})
+	}
+
+	// 8. Environment: CS2 running stale .vcfg
+	if cs2Running != nil {
+		checks = append(checks, DoctorCheckItem{
+			ID:           "cs2_running_stale_vcfg",
+			Category:     DoctorCategoryEnvironment,
+			Name:         "CS2 运行状态",
+			Status:       DoctorSeverityWarning,
+			Summary:      "CS2 正在运行，退出游戏前硬盘里的配置可能还没更新",
+			Evidence:     nonNilStrings(cs2Running.Evidence),
+			ActionKind:   DoctorActionNone,
+			ActionTarget: "",
+		})
+	} else {
+		checks = append(checks, DoctorCheckItem{
+			ID:       "cs2_running_stale_vcfg",
+			Category: DoctorCategoryEnvironment,
+			Name:     "CS2 运行状态",
+			Status:   DoctorStatusPass,
+			Summary:  "游戏没在运行，读取的是最新配置",
+			Evidence: []string{},
+		})
+	}
+
+	// 9. Environment: hardware-bound sound_device_override
+	if soundOverride != nil {
+		checks = append(checks, DoctorCheckItem{
+			ID:           "hardware_sound_device_override",
+			Category:     DoctorCategoryEnvironment,
+			Name:         "音频设备跨电脑兼容",
+			Status:       DoctorSeveritySuggestion,
+			Summary:      "音频写死了这台电脑的声卡编号，换电脑或换耳机可能没声音",
+			Evidence:     nonNilStrings(soundOverride.Evidence),
+			ActionKind:   soundOverride.ActionKind,
+			ActionTarget: soundOverride.ActionTarget,
+		})
+	} else {
+		checks = append(checks, DoctorCheckItem{
+			ID:       "hardware_sound_device_override",
+			Category: DoctorCategoryEnvironment,
+			Name:     "音频设备跨电脑兼容",
+			Status:   DoctorStatusPass,
+			Summary:  "音频跟随系统默认设备，换电脑也不会没声音",
+			Evidence: []string{},
+		})
+	}
+
+	return checks
+}
+
+func nonNilStrings(in []string) []string {
+	if len(in) == 0 {
+		return []string{}
+	}
+	out := make([]string, len(in))
+	copy(out, in)
+	return out
 }
 
 func checkDoubleExtensionCFGFiles(rawCFGDir string) []DoctorFinding {
@@ -176,8 +512,10 @@ func checkDoubleExtensionCFGFiles(rawCFGDir string) []DoctorFinding {
 		out = append(out, DoctorFinding{
 			ID:           "double_ext_cfg:" + strings.ToLower(name),
 			Severity:     DoctorSeverityWarning,
-			Title:        fmt.Sprintf("检测到双扩展名配置文件：%s", name),
-			Detail:       fmt.Sprintf("Windows 隐藏已知文件扩展名时容易将 %s 误保存为 %s，导致 CS2 无法通过 exec %s 识别该脚本。请确认并在文件管理器中将其重命名为 .cfg 后缀。", expectedName, name, expectedName),
+			Category:     DoctorCategoryFiles,
+			Title:        fmt.Sprintf("文件后缀多了一个 .txt：%s", name),
+			Detail:       fmt.Sprintf("系统隐藏后缀时容易把 %s 存成 %s，游戏里 exec %s 会读不到。请到文件夹里改回 .cfg 后缀。", expectedName, name, expectedName),
+			Evidence:     []string{name},
 			ActionKind:   DoctorActionOpenCFG,
 			ActionTarget: name,
 		})
@@ -210,8 +548,10 @@ func checkUTF8BOMFiles(profile *ConfigProfile) []DoctorFinding {
 		out = append(out, DoctorFinding{
 			ID:           "utf8_bom:" + strings.ToLower(filePath),
 			Severity:     DoctorSeverityWarning,
-			Title:        fmt.Sprintf("配置文件包含 UTF-8 BOM 头：%s", filePath),
-			Detail:       fmt.Sprintf("%s 开头包含 UTF-8 BOM 字节（EF BB BF）。CS2 控制台解析器会把 BOM 拼在首行指令前，导致第一条指令静默失效（Unknown command）。建议用编辑器另存为「无 BOM 的 UTF-8」。", filePath),
+			Category:     DoctorCategoryFiles,
+			Title:        fmt.Sprintf("文件带 UTF-8 BOM 头：%s", filePath),
+			Detail:       fmt.Sprintf("%s 开头带了隐藏的 BOM 字节，CS2 会把它拼在第一行指令前面，导致第一行直接失效。用编辑器另存为「无 BOM 的 UTF-8」就行。", filePath),
+			Evidence:     []string{filePath},
 			ActionKind:   DoctorActionOpenCFG,
 			ActionTarget: filePath,
 		})
@@ -235,11 +575,11 @@ func checkRestrictedInputChains(profile *ConfigProfile) []DoctorFinding {
 	seenSOCD := make(map[string]bool)
 
 	record := func(label, sourceFile string, cmds map[string]bool) {
-		if isRestrictedMultiInput(cmds) && !seenMulti[label] {
+		if len(DetectRestrictedMultiInput(cmds)) > 0 && !seenMulti[label] {
 			seenMulti[label] = true
 			multiHits = append(multiHits, hit{label: label, sourceFile: sourceFile})
 		}
-		if isRestrictedSOCD(cmds) && !seenSOCD[label] {
+		if len(DetectRestrictedSOCD(cmds)) > 0 && !seenSOCD[label] {
 			seenSOCD[label] = true
 			socdHits = append(socdHits, hit{label: label, sourceFile: sourceFile})
 		}
@@ -253,7 +593,7 @@ func checkRestrictedInputChains(profile *ConfigProfile) []DoctorFinding {
 	sort.Strings(aliasKeys)
 	for _, k := range aliasKeys {
 		entry := profile.Aliases[k]
-		cmds := expandActionCommands(entry.Body, aliasMap, 0, map[string]bool{strings.ToLower(entry.Name): true})
+		cmds := expandActionCommandsWithIndex(entry.Body, aliasMap, 0, DefaultComplianceExpandDepth, map[string]bool{strings.ToLower(entry.Name): true})
 		record(fmt.Sprintf("alias %s", entry.Name), entry.SourceFile, cmds)
 	}
 
@@ -268,7 +608,7 @@ func checkRestrictedInputChains(profile *ConfigProfile) []DoctorFinding {
 		if entry.IsUnbound || strings.TrimSpace(entry.Action) == "" {
 			continue
 		}
-		cmds := expandActionCommands(entry.Action, aliasMap, 0, map[string]bool{})
+		cmds := expandActionCommandsWithIndex(entry.Action, aliasMap, 0, DefaultComplianceExpandDepth, map[string]bool{})
 		srcFile := ""
 		if entry.Source == SourceAutoexec || entry.Source == SourceLaunchExec {
 			srcFile = entry.SourceFile
@@ -294,8 +634,10 @@ func checkRestrictedInputChains(profile *ConfigProfile) []DoctorFinding {
 		out = append(out, DoctorFinding{
 			ID:           "restricted_multi_input",
 			Severity:     DoctorSeverityWarning,
-			Title:        "检测到受限的多输入自动化绑定（跳投 / 复合动作链）",
-			Detail:       fmt.Sprintf("检测到将多个游戏动作合并到单次按键的绑定或别名（%s）。Valve 自 2024 年 8 月更新及 FACEIT 规则已限制在单次按键链中组合 +jump 与 -attack/-attack2 等多输入自动化脚本，可能导致官方服务器踢出或平台合规风险。", strings.Join(labels, "；")),
+			Category:     DoctorCategoryCompliance,
+			Title:        "一键绑了多个受限动作（如跳投）",
+			Detail:       fmt.Sprintf("以下按键或别名把多个移动/开火/跳跃动作绑在了一起（%s）。CS2 官服和 FACEIT 已禁止这类组合键，进官服会被直接忽略。", strings.Join(labels, "；")),
+			Evidence:     labels,
 			ActionKind:   actionKind,
 			ActionTarget: actionTarget,
 		})
@@ -314,43 +656,15 @@ func checkRestrictedInputChains(profile *ConfigProfile) []DoctorFinding {
 		out = append(out, DoctorFinding{
 			ID:           "restricted_socd",
 			Severity:     DoctorSeverityWarning,
-			Title:        "检测到受限的反方向急停 / SOCD（Null-Bind）链",
-			Detail:       fmt.Sprintf("检测到在同一按键或别名链中同时操作对向移动指令（%s）。Valve 官方服务器与 FACEIT 均已禁止 SOCD / Null-Bind（急停脚本）自动抵消反方向移动，触发可能被服务器直接踢出对局。", strings.Join(labels, "；")),
+			Category:     DoctorCategoryCompliance,
+			Title:        "有反方向急停 / SOCD 绑定",
+			Detail:       fmt.Sprintf("以下按键或别名同时操作了相反方向的移动（%s）。官服和 FACEIT 严禁这类急停脚本，触发会被直接踢出对局。", strings.Join(labels, "；")),
+			Evidence:     labels,
 			ActionKind:   actionKind,
 			ActionTarget: actionTarget,
 		})
 	}
 	return out
-}
-
-const maxAliasExpandDepth = 4
-
-func expandActionCommands(action string, aliases map[string]AliasEntry, depth int, visited map[string]bool) map[string]bool {
-	cmds := make(map[string]bool)
-	for _, stmt := range SplitCFGStatements(action) {
-		tokens := TokenizeCFGStatement(stmt)
-		if len(tokens) == 0 {
-			continue
-		}
-		cmd := strings.ToLower(strings.TrimSpace(tokens[0]))
-		if cmd == "" {
-			continue
-		}
-		cmds[cmd] = true
-		if depth < maxAliasExpandDepth && !visited[cmd] {
-			if a, ok := aliases[cmd]; ok && strings.TrimSpace(a.Body) != "" {
-				nextVisited := make(map[string]bool, len(visited)+1)
-				for k, v := range visited {
-					nextVisited[k] = v
-				}
-				nextVisited[cmd] = true
-				for sub := range expandActionCommands(a.Body, aliases, depth+1, nextVisited) {
-					cmds[sub] = true
-				}
-			}
-		}
-	}
-	return cmds
 }
 
 func resolveAliasSourceFile(action string, aliases map[string]AliasEntry) string {
@@ -365,28 +679,6 @@ func resolveAliasSourceFile(action string, aliases map[string]AliasEntry) string
 		}
 	}
 	return ""
-}
-
-func isRestrictedMultiInput(cmds map[string]bool) bool {
-	return cmds["+jump"] && (cmds["-attack"] || cmds["-attack2"])
-}
-
-func isRestrictedSOCD(cmds map[string]bool) bool {
-	// Forward / Back opposing movement pair (at least one + action paired with opposing + or -)
-	if (cmds["+forward"] && (cmds["+back"] || cmds["-back"])) ||
-		(cmds["+back"] && (cmds["+forward"] || cmds["-forward"])) {
-		return true
-	}
-	// Strafe Left / Right opposing movement pair (CS:GO +moveleft/+moveright and CS2 +left/+right)
-	if (cmds["+moveleft"] && (cmds["+moveright"] || cmds["-moveright"])) ||
-		(cmds["+moveright"] && (cmds["+moveleft"] || cmds["-moveleft"])) {
-		return true
-	}
-	if (cmds["+left"] && (cmds["+right"] || cmds["-right"])) ||
-		(cmds["+right"] && (cmds["+left"] || cmds["-left"])) {
-		return true
-	}
-	return false
 }
 
 func checkDeprecatedLaunchFlags(profile *ConfigProfile) *DoctorFinding {
@@ -421,8 +713,10 @@ func checkDeprecatedLaunchFlags(profile *ConfigProfile) *DoctorFinding {
 	return &DoctorFinding{
 		ID:           "deprecated_launch_flags",
 		Severity:     DoctorSeveritySuggestion,
-		Title:        fmt.Sprintf("启动项包含过时或可能影响帧率的 CS:GO 参数（%s）", strings.Join(matchedFlags, ", ")),
-		Detail:       strings.Join(reasons, "；") + "。建议在启动项编辑器中核对并清理不再需要的旧参数。",
+		Category:     DoctorCategoryLaunch,
+		Title:        fmt.Sprintf("启动项里有旧版 CS:GO 参数（%s）", strings.Join(matchedFlags, ", ")),
+		Detail:       strings.Join(reasons, "；") + "。建议进启动项里清掉不用的老参数。",
+		Evidence:     matchedFlags,
 		ActionKind:   DoctorActionLaunchOptions,
 		ActionTarget: "",
 	}
@@ -494,6 +788,7 @@ func checkRemovedCSGOConvars(profile *ConfigProfile) *DoctorFinding {
 	// Deterministic order following removedCSGOConvarRules
 	var names []string
 	var details []string
+	var evidence []string
 	actionKind := DoctorActionNone
 	actionTarget := ""
 	hasLaunchOnly := false
@@ -508,6 +803,7 @@ func checkRemovedCSGOConvars(profile *ConfigProfile) *DoctorFinding {
 		if loc == "" {
 			loc = item.source
 		}
+		evidence = append(evidence, fmt.Sprintf("%s (%s)", rule.name, loc))
 		details = append(details, fmt.Sprintf("%s（%s）：%s", rule.name, loc, rule.replacement))
 
 		if item.source == SourceAutoexec || item.source == SourceLaunchExec {
@@ -528,8 +824,10 @@ func checkRemovedCSGOConvars(profile *ConfigProfile) *DoctorFinding {
 	return &DoctorFinding{
 		ID:           "removed_csgo_convars",
 		Severity:     DoctorSeveritySuggestion,
-		Title:        fmt.Sprintf("检测到已移除的 CS:GO 废弃指令（%s）", strings.Join(names, ", ")),
+		Category:     DoctorCategoryCompliance,
+		Title:        fmt.Sprintf("有 CS2 已删除的老指令（%s）", strings.Join(names, ", ")),
 		Detail:       strings.Join(details, "；") + "。",
+		Evidence:     evidence,
 		ActionKind:   actionKind,
 		ActionTarget: actionTarget,
 	}
@@ -561,8 +859,10 @@ func checkHardwareSoundDeviceOverride(profile *ConfigProfile) *DoctorFinding {
 	return &DoctorFinding{
 		ID:           "hardware_sound_device_override",
 		Severity:     DoctorSeveritySuggestion,
-		Title:        "音频设备已绑定本机硬件 GUID（sound_device_override）",
-		Detail:       fmt.Sprintf("当前 %s 中的 sound_device_override 为 %s。该设备 GUID 与本机声卡强绑定，若将此配置还原到其他电脑或更换耳机/声卡，可能导致 CS2 无声音；跨设备迁移时建议在游戏音频设置中切回默认设备。", loc, val),
+		Category:     DoctorCategoryEnvironment,
+		Title:        "音频设备写死了本机声卡（sound_device_override）",
+		Detail:       fmt.Sprintf("%s 里把音频设备固定成了 %s。换电脑或换耳机后可能没声音，建议在游戏音频设置里切回「默认设备」。", loc, val),
+		Evidence:     []string{fmt.Sprintf("sound_device_override (%s)", loc), val},
 		ActionKind:   actionKind,
 		ActionTarget: actionTarget,
 	}

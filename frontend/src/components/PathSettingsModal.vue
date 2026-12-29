@@ -129,7 +129,7 @@ const handleDetectSteam = async () => {
     const detected = await detectSteamPath()
     if (detected) steamInput.value = detected
   } catch (err: any) {
-    errorText.value = `自动侦测失败: ${err?.message || err}`
+    errorText.value = `自动查找失败: ${err?.message || err}`
   } finally {
     detecting.value = false
   }
@@ -350,7 +350,7 @@ const handleSave = async () => {
           <div class="header-text">
             <h3 id="path-dialog-title" class="dialog-title">设置</h3>
             <p class="dialog-subtitle">
-              {{ activeTab === 'general' ? '配置开机自启动、托盘最小化与配置变更嗅探' : '配置 Steam、CS2 与备份仓库目录及历史保留上限' }}
+              {{ activeTab === 'general' ? '设置开机自启、最小化到托盘和配置变更提醒' : '设置 Steam、CS2、备份目录和历史快照上限' }}
             </p>
           </div>
           <button class="btn-close" title="关闭" @click="emit('close')">
@@ -399,7 +399,7 @@ const handleSave = async () => {
                   <SvgIcon name="folder" :size="13" /><span>浏览</span>
                 </button>
                 <button class="btn btn-secondary btn-sm" :disabled="detecting" title="自动查找本机的 Steam 安装目录" @click="handleDetectSteam">
-                  <SvgIcon name="zap" :size="13" :class="{ spinning: detecting }" /><span>自动侦测</span>
+                  <SvgIcon name="zap" :size="13" :class="{ spinning: detecting }" /><span>自动查找</span>
                 </button>
                 <button class="btn btn-secondary btn-sm" :disabled="!steamInput" title="在资源管理器中打开" @click="handleOpen(steamInput)">
                   <SvgIcon name="external-link" :size="13" />
@@ -412,7 +412,7 @@ const handleSave = async () => {
             <div class="setting-label">
               <span class="label-text">CS2 安装目录</span>
               <span class="label-hint">
-                留空则自动探测。装了多份 CS2、或游戏不在 Steam 默认库时在这里指定
+                留空则自动查找；装了多份 CS2 或不在 Steam 默认库时在这里选
               </span>
             </div>
             <div class="setting-control">
@@ -420,13 +420,13 @@ const handleSave = async () => {
                 v-model="cs2Input"
                 type="text"
                 class="input-control mono-font"
-                placeholder="留空自动探测；可填 CS2 安装目录或 game/csgo/cfg"
-                title="选到哪一层都行：CS2 安装目录、Counter-Strike Global Offensive、game/csgo 或 cfg，保存时会自动归一到 game/csgo/cfg"
+                placeholder="留空自动查找；可填 CS2 目录或 game/csgo/cfg"
+                title="选 CS2 目录、game/csgo 或 cfg 都可以，保存时会自动定位到 cfg 文件夹"
               />
               <div class="control-actions">
                 <button
                   class="btn btn-secondary btn-sm"
-                  title="浏览并选择 CS2 安装目录（任意层级都会自动归一）"
+                  title="选择 CS2 目录"
                   @click="handleBrowseCS2"
                 >
                   <SvgIcon name="folder" :size="13" /><span>浏览</span>
@@ -434,7 +434,7 @@ const handleSave = async () => {
                 <button
                   class="btn btn-secondary btn-sm"
                   :disabled="!cs2Input"
-                  title="清空并恢复自动探测"
+                  title="清空并恢复自动查找"
                   @click="handleClearCS2"
                 >
                   <SvgIcon name="refresh" :size="13" /><span>自动</span>
@@ -490,7 +490,7 @@ const handleSave = async () => {
             <label class="toggle-row">
               <div class="toggle-info">
                 <span class="toggle-title">开机自启动</span>
-                <span class="label-hint">登录 Windows 时自动启动程序（配合托盘最小化时静默驻留托盘）</span>
+                <span class="label-hint">登录 Windows 时自动打开（同时开启托盘最小化时会在后台启动）</span>
               </div>
               <input
                 v-model="appSettingsInput.auto_start"
@@ -503,7 +503,7 @@ const handleSave = async () => {
             <label class="toggle-row">
               <div class="toggle-info">
                 <span class="toggle-title">托盘最小化</span>
-                <span class="label-hint">关闭主窗口时最小化至系统托盘并启用低内存后台模式；关闭后将直接退出</span>
+                <span class="label-hint">点关闭按钮时收进右下角托盘并降低内存占用；不勾选则直接退出</span>
               </div>
               <input
                 v-model="appSettingsInput.minimize_to_tray"
@@ -515,8 +515,8 @@ const handleSave = async () => {
 
             <label class="toggle-row">
               <div class="toggle-info">
-                <span class="toggle-title">嗅探更改</span>
-                <span class="label-hint">仅在打开主程序时检测当前登录 Steam 账号的配置变更并静默提示备份</span>
+                <span class="toggle-title">变更提醒</span>
+                <span class="label-hint">打开软件时检查当前账号配置有没有变动，有变动时提醒备份</span>
               </div>
               <input
                 v-model="appSettingsInput.sniff_changes"
@@ -534,8 +534,8 @@ const handleSave = async () => {
         </div>
 
         <footer class="dialog-footer">
-          <button class="btn btn-secondary" title="放弃本次修改，不会写入任何配置" @click="emit('close')">取消</button>
-          <button class="btn btn-primary" :disabled="saving" title="校验并保存所有设置" data-testid="save-settings" @click="handleSave">
+          <button class="btn btn-secondary" title="放弃本次修改" @click="emit('close')">取消</button>
+          <button class="btn btn-primary" :disabled="saving" title="保存设置" data-testid="save-settings" @click="handleSave">
             <span v-if="saving" class="spinner-small"></span>
             <span>{{ saving ? '正在保存...' : '保存' }}</span>
           </button>
@@ -559,9 +559,9 @@ const handleSave = async () => {
 }
 
 .path-dialog {
-  width: 100%;
-  max-width: 580px;
-  max-height: calc(100vh - 48px);
+  width: clamp(580px, 52vw, 760px);
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 36px);
   background-color: #2c2c2c;
   border: 1px solid rgba(255, 255, 255, 0.09);
   border-radius: var(--radius-card);

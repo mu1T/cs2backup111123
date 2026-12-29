@@ -133,7 +133,7 @@ describe('configOverview three-tier action translator & categorization', () => {
     expect(res.tier).toBe('alias')
     expect(res.aliasName).toBe('+jt')
     expect(res.aliasBody).toBe('+jump; -attack')
-    expect(res.label).toContain('自定义别名')
+    expect(res.label).toContain('别名（')
   })
 
   it('uses Tier 3 full CS2 command dictionary for long-tail commands', () => {

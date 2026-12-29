@@ -188,7 +188,7 @@ describe('useGameCfg 写入侧', () => {
       await api.backupAll()
 
       expect(h.backupGameCFG).toHaveBeenCalledWith('all', [])
-      expect(showMessage).toHaveBeenCalledWith('成功全量备份 12 个 CS2 CFG 配置文件！')
+      expect(showMessage).toHaveBeenCalledWith('已备份 12 个游戏配置文件！')
       expect(setBusy).toHaveBeenLastCalledWith(false)
     })
 
@@ -199,7 +199,7 @@ describe('useGameCfg 写入侧', () => {
       await api.backupCustom()
 
       expect(h.backupGameCFG).toHaveBeenCalledWith('custom', [])
-      expect(showMessage).toHaveBeenCalledWith('成功备份 3 个玩家自定义 CS2 配置文件！')
+      expect(showMessage).toHaveBeenCalledWith('已备份 3 个自定义配置文件！')
     })
 
     it('备份失败时报错并复位忙碌状态', async () => {

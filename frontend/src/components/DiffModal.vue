@@ -55,7 +55,7 @@ async function loadSemanticDiff(force = false) {
   if (!props.visible || !props.accountId || !props.snapshotId) return
   if (props.accountId === 'game_cfg') {
     semanticReport.value = null
-    semanticError.value = '语义对比仅支持 Steam 账号快照（.vcfg 层）。'
+    semanticError.value = '配置对比只支持 Steam 账号快照。'
     return
   }
   const key = currentSemanticKey.value
@@ -221,10 +221,10 @@ const getStatusBadge = (status: string) => {
               class="toggle-btn"
               :class="{ active: viewMode === 'semantic' }"
               data-testid="btn-mode-semantic"
-              title="语义对比模式（仅比对有效 ConVars 与按键绑定）"
+              title="按生效后的参数和按键对比"
               @click="viewMode = 'semantic'"
             >
-              <SvgIcon name="sliders" :size="13" /> 语义对比
+              <SvgIcon name="sliders" :size="13" /> 配置对比
             </button>
           </div>
 
@@ -441,8 +441,8 @@ const getStatusBadge = (status: string) => {
         <span class="footer-hint">
           {{
             viewMode === 'semantic'
-              ? '提示：语义对比仅评估两端 .vcfg 层，过滤行号与格式噪点；点击上方按钮可将右侧差异复制为只读控制台指令。'
-              : '提示：绿色为新增参数，红色为已删除参数，黄色为修改参数。点击【在软件内编辑】可直接修改。'
+              ? '提示：只比对账号配置里的有效参数和按键；点上方按钮可以把右侧差异复制成控制台指令。'
+              : '提示：绿色为新增，红色为删除，黄色为修改。点「在软件内编辑」可以直接改。'
           }}
         </span>
         <div class="footer-buttons">
@@ -481,10 +481,10 @@ const getStatusBadge = (status: string) => {
 }
 
 .diff-modal-window {
-  width: 94vw;
-  max-width: 1240px;
-  height: 86vh;
-  max-height: 880px;
+  width: clamp(960px, 92vw, 1800px);
+  max-width: calc(100vw - 32px);
+  height: clamp(600px, 90vh, 1200px);
+  max-height: calc(100vh - 32px);
   background-color: var(--bg-card-solid, #1e2128);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-lg);

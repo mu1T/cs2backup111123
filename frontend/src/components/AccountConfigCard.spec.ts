@@ -41,7 +41,7 @@ describe('AccountConfigCard 账号信息', () => {
   })
 
   it('已备份与未备份的徽标互斥', () => {
-    expect(mountCard({ isBackedUp: true }).find('.badge-status-pill').text()).toContain('已备份就绪')
+    expect(mountCard({ isBackedUp: true }).find('.badge-status-pill').text()).toContain('已备份')
     expect(mountCard({ isBackedUp: false }).find('.badge-status-pill').text()).toContain('未备份')
   })
 
@@ -103,15 +103,19 @@ describe('AccountConfigCard 事件', () => {
     expect(wrapper.emitted('copy-launch-options')).toHaveLength(1)
   })
 
-  it('切换账号、锁定、套用预设各抛一次事件', async () => {
+  it('切换账号、修改启动项、锁定、套用预设与画质设置各抛一次事件', async () => {
     const wrapper = mountCard({}, { video: { ...emptyAccountSummary().video, defaultPresetName: '竞技默认' } })
     await wrapper.find('.btn-switch-pill').trigger('click')
+    await wrapper.get('[data-testid="btn-open-launch-options"]').trigger('click')
     const videoButtons = wrapper.findAll('.video-summary-actions .btn-chip-action')
     await videoButtons[0].trigger('click')
     await videoButtons[1].trigger('click')
+    await wrapper.get('[data-testid="btn-open-video"]').trigger('click')
     expect(wrapper.emitted('switch-account')).toHaveLength(1)
+    expect(wrapper.emitted('open-launch-options')).toHaveLength(1)
     expect(wrapper.emitted('toggle-readonly')).toHaveLength(1)
     expect(wrapper.emitted('apply-default-preset')).toHaveLength(1)
+    expect(wrapper.emitted('open-video')).toHaveLength(1)
   })
 
   it('备份与还原按钮抛出事件，撤销还原按需出现', async () => {
@@ -196,7 +200,7 @@ describe('AccountConfigCard 事件', () => {
     )
     const healthyPill = healthyCard.find('[data-testid="overview-health-pill"]')
     expect(healthyPill.exists()).toBe(true)
-    expect(healthyPill.text()).toContain('配置健康')
+    expect(healthyPill.text()).toContain('配置正常')
     await healthyPill.trigger('click')
     expect(healthyCard.emitted('open-doctor')).toHaveLength(1)
 
@@ -241,6 +245,9 @@ describe('AccountConfigCard 事件', () => {
     const sugPill = suggestionCard.find('[data-testid="overview-health-pill"]')
     expect(sugPill.text()).toContain('2')
     expect(sugPill.text()).toContain('建议')
+
+    await suggestionCard.get('[data-testid="btn-open-keybinds"]').trigger('click')
+    expect(suggestionCard.emitted('open-keybinds')).toHaveLength(1)
   })
 })
 

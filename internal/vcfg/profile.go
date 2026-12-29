@@ -68,17 +68,18 @@ type ConvarEntry struct {
 
 // BindingEntry represents an effective keyboard/mouse key binding with override and unbound attribution.
 type BindingEntry struct {
-	Key              string `json:"key"`
-	RawKey           string `json:"raw_key"`
-	Action           string `json:"action"`
-	IsUnbound        bool   `json:"is_unbound"`
-	Source           string `json:"source"`
-	SourceFile       string `json:"source_file,omitempty"`
-	OverriddenAction string `json:"overridden_action,omitempty"`
-	OverriddenSource string `json:"overridden_source,omitempty"`
-	OverriddenByCFG  bool   `json:"overridden_by_cfg"`
-	VCFGAction       string `json:"vcfg_action,omitempty"`
-	VCFGSource       string `json:"vcfg_source,omitempty"`
+	Key              string        `json:"key"`
+	RawKey           string        `json:"raw_key"`
+	Action           string        `json:"action"`
+	IsUnbound        bool          `json:"is_unbound"`
+	Source           string        `json:"source"`
+	SourceFile       string        `json:"source_file,omitempty"`
+	OverriddenAction string        `json:"overridden_action,omitempty"`
+	OverriddenSource string        `json:"overridden_source,omitempty"`
+	OverriddenByCFG  bool          `json:"overridden_by_cfg"`
+	VCFGAction       string        `json:"vcfg_action,omitempty"`
+	VCFGSource       string        `json:"vcfg_source,omitempty"`
+	Logic            *BindingLogic `json:"logic,omitempty"`
 }
 
 // AnalogBindingEntry represents a controller analog axis binding separated from keyboard/mouse binds.
@@ -91,12 +92,16 @@ type AnalogBindingEntry struct {
 }
 
 // AliasEntry records a custom `alias` definition from Layer 4 CFG files.
+// Map keys in ConfigProfile.Aliases are normalized to lowercase (matching CS2's
+// case-insensitive console semantics), while Name preserves the latest original casing.
 type AliasEntry struct {
-	Name       string `json:"name"`
-	Body       string `json:"body"`
-	Source     string `json:"source"`
-	SourceFile string `json:"source_file,omitempty"`
-	Line       int    `json:"line"`
+	Name             string `json:"name"`
+	Body             string `json:"body"`
+	Source           string `json:"source"`
+	SourceFile       string `json:"source_file,omitempty"`
+	Line             int    `json:"line"`
+	OverriddenBody   string `json:"overridden_body,omitempty"`
+	OverriddenSource string `json:"overridden_source,omitempty"`
 }
 
 // ScannedCFGFile captures read-only metadata about each CFG file inspected during Layer 4 resolution.
@@ -271,6 +276,7 @@ func ResolveProfile(opts ResolveOptions) (*ConfigProfile, error) {
 		}
 	}
 
+	AttachProfileLogic(profile)
 	profile.AutoexecMissingLaunch = profile.AutoexecExists && !profile.AutoexecInLaunchOptions
 	return profile, nil
 }
@@ -429,6 +435,12 @@ type cfgExpander struct {
 }
 
 func (e *cfgExpander) resolveContainedPath(rawTarget string) (fullPath string, relSlash string, outside bool, missing bool) {
+	return resolveContainedCFGPath(e.cfgDir, &e.realCFGDir, &e.realChecked, rawTarget)
+}
+
+// resolveContainedCFGPath resolves rawTarget strictly inside cfgDir, evaluating symlinks
+// to prevent directory/junction escapes while trying both `<target>.cfg` and `<target>`.
+func resolveContainedCFGPath(cfgDir string, realCFGDir *string, realChecked *bool, rawTarget string) (fullPath string, relSlash string, outside bool, missing bool) {
 	cleaned := strings.TrimSpace(rawTarget)
 	cleaned = strings.Trim(cleaned, `"`)
 	if cleaned == "" {
@@ -450,17 +462,23 @@ func (e *cfgExpander) resolveContainedPath(rawTarget string) (fullPath string, r
 		candidates = append([]string{norm + ".cfg"}, candidates...)
 	}
 
-	absBase, err := filepath.Abs(e.cfgDir)
+	absBase, err := filepath.Abs(cfgDir)
 	if err != nil {
 		return "", "", true, false
 	}
-	if !e.realChecked {
-		if resolved, err := filepath.EvalSymlinks(absBase); err == nil {
-			e.realCFGDir = resolved
-		} else {
-			e.realCFGDir = absBase
+	resolvedBase := absBase
+	if realChecked != nil && realCFGDir != nil {
+		if !*realChecked {
+			if resolved, err := filepath.EvalSymlinks(absBase); err == nil {
+				*realCFGDir = resolved
+			} else {
+				*realCFGDir = absBase
+			}
+			*realChecked = true
 		}
-		e.realChecked = true
+		resolvedBase = *realCFGDir
+	} else if resolved, err := filepath.EvalSymlinks(absBase); err == nil {
+		resolvedBase = resolved
 	}
 
 	for _, cand := range candidates {
@@ -485,7 +503,7 @@ func (e *cfgExpander) resolveContainedPath(rawTarget string) (fullPath string, r
 			}
 			return "", "", true, false
 		}
-		realRel, err := filepath.Rel(e.realCFGDir, realTarget)
+		realRel, err := filepath.Rel(resolvedBase, realTarget)
 		if err != nil || realRel == ".." || strings.HasPrefix(realRel, ".."+string(filepath.Separator)) || filepath.IsAbs(realRel) {
 			return "", "", true, false
 		}
@@ -597,13 +615,23 @@ func (e *cfgExpander) expandFile(rawTarget, layerSource, via string, depth int, 
 					body = strings.Join(stmt.Args[1:], " ")
 				}
 				if name != "" {
-					e.profile.Aliases[name] = AliasEntry{
+					normName := strings.ToLower(name)
+					entry := AliasEntry{
 						Name:       name,
 						Body:       body,
 						Source:     layerSource,
 						SourceFile: relSlash,
 						Line:       stmt.Line,
 					}
+					if prev, existed := e.profile.Aliases[normName]; existed {
+						entry.OverriddenBody = prev.Body
+						if prev.SourceFile != "" {
+							entry.OverriddenSource = prev.SourceFile
+						} else {
+							entry.OverriddenSource = prev.Source
+						}
+					}
+					e.profile.Aliases[normName] = entry
 				}
 			}
 		case StmtExec:
@@ -663,17 +691,37 @@ func applyLayer4Convar(profile *ConfigProfile, name, val, source, sourceFile str
 	profile.Convars[normKey] = entry
 }
 
+func findEquivalentBinding(bindings map[string]BindingEntry, normKey string) (string, BindingEntry, bool) {
+	if entry, ok := bindings[normKey]; ok {
+		return normKey, entry, true
+	}
+	for k, entry := range bindings {
+		if BindKeysEquivalent(k, normKey) {
+			return k, entry, true
+		}
+	}
+	return "", BindingEntry{}, false
+}
+
 func applyLayer4Binding(profile *ConfigProfile, vcfgBindings map[string]BindingEntry, rawKey, action, source, sourceFile string) {
 	normKey := NormalizeBindKey(rawKey)
 	if normKey == "" {
 		return
 	}
-	prev, exists := profile.Bindings[normKey]
+	prevKey, prev, exists := findEquivalentBinding(profile.Bindings, normKey)
+	_, vb, hasVB := findEquivalentBinding(vcfgBindings, normKey)
+
 	displayKey := rawKey
-	if exists && prev.RawKey != "" {
+	if exists && prevKey == normKey && prev.RawKey != "" {
 		displayKey = prev.RawKey
-	} else if vb, ok := vcfgBindings[normKey]; ok && vb.RawKey != "" {
+	} else if hasVB && vb.Key == normKey && vb.RawKey != "" {
 		displayKey = vb.RawKey
+	}
+
+	// Remove superseded equivalent physical key (e.g. `.vcfg` `scancode225` overridden by `autoexec` `shift`)
+	// so the same physical key never appears twice in effective bindings.
+	if exists && prevKey != normKey {
+		delete(profile.Bindings, prevKey)
 	}
 
 	entry := BindingEntry{
@@ -684,7 +732,7 @@ func applyLayer4Binding(profile *ConfigProfile, vcfgBindings map[string]BindingE
 		Source:     source,
 		SourceFile: sourceFile,
 	}
-	if vb, ok := vcfgBindings[normKey]; ok {
+	if hasVB {
 		entry.VCFGAction = vb.VCFGAction
 		entry.VCFGSource = vb.VCFGSource
 		entry.OverriddenByCFG = true

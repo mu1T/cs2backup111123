@@ -34,6 +34,14 @@ export function ClearLogs() {
   return window['go']['main']['App']['ClearLogs']();
 }
 
+export function ClearManagedKeybinds() {
+  return window['go']['main']['App']['ClearManagedKeybinds']();
+}
+
+export function ClearManagedScripts(arg1) {
+  return window['go']['main']['App']['ClearManagedScripts'](arg1);
+}
+
 export function CompareAccountProfiles(arg1, arg2) {
   return window['go']['main']['App']['CompareAccountProfiles'](arg1, arg2);
 }
@@ -76,6 +84,10 @@ export function DeleteCrosshairPreset(arg1) {
 
 export function DeleteLANPackage(arg1) {
   return window['go']['main']['App']['DeleteLANPackage'](arg1);
+}
+
+export function DeleteManagedScript(arg1) {
+  return window['go']['main']['App']['DeleteManagedScript'](arg1);
 }
 
 export function DeleteRemoteBackup(arg1) {
@@ -204,6 +216,14 @@ export function GetLaunchOptions(arg1) {
 
 export function GetLogs() {
   return window['go']['main']['App']['GetLogs']();
+}
+
+export function GetManagedKeybinds(arg1) {
+  return window['go']['main']['App']['GetManagedKeybinds'](arg1);
+}
+
+export function GetManagedScripts(arg1) {
+  return window['go']['main']['App']['GetManagedScripts'](arg1);
 }
 
 export function GetRemoteBackups() {
@@ -368,6 +388,14 @@ export function SaveCrosshair(arg1) {
 
 export function SaveCrosshairPreset(arg1, arg2) {
   return window['go']['main']['App']['SaveCrosshairPreset'](arg1, arg2);
+}
+
+export function SaveManagedKeybind(arg1) {
+  return window['go']['main']['App']['SaveManagedKeybind'](arg1);
+}
+
+export function SaveManagedScript(arg1) {
+  return window['go']['main']['App']['SaveManagedScript'](arg1);
 }
 
 export function SaveUserNote(arg1, arg2) {

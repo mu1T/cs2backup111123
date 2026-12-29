@@ -34,7 +34,7 @@ const emit = defineEmits<{
       <button
         class="btn btn-secondary"
         :disabled="exportingPortable"
-        title="将选中账号配置或全局 CFG 导出为带校验信息的离线 .zip 便携包"
+        title="把选中的账号配置或游戏 CFG 导出成离线 .zip 压缩包"
         @click="emit('export-portable')"
       >
         <SvgIcon name="upload" :size="14" class="btn-icon" />
@@ -43,7 +43,7 @@ const emit = defineEmits<{
       <button
         class="btn btn-secondary"
         :disabled="importingPortable"
-        title="选择离线便携 .zip 包，校验完整性后导入到本地远程备份仓库"
+        title="导入离线 .zip 压缩包，校验通过后会放进已下载的备份列表"
         @click="emit('import-portable')"
       >
         <SvgIcon

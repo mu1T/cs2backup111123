@@ -36,6 +36,13 @@ import type {
   ConfigProfile,
   DoctorReport,
   SemanticDiffReport,
+  ManagedKeybindsState,
+  ManagedKeybindMutation,
+  ManagedKeybindWriteReport,
+  ManagedScriptsState,
+  ManagedScriptMutation,
+  ManagedScriptDeleteRequest,
+  ManagedScriptWriteReport,
 } from './index'
 
 export interface AppBindings {
@@ -151,6 +158,13 @@ export interface AppBindings {
   DiagnoseAccountConfig: (accountID: string) => Promise<DoctorReport>
   CompareAccountProfiles: (leftAccountID: string, rightAccountID: string) => Promise<SemanticDiffReport>
   CompareSnapshotSemanticDiff: (accountID: string, snapshotID: string, targetSnapshotID: string) => Promise<SemanticDiffReport>
+  GetManagedKeybinds: (accountID: string) => Promise<ManagedKeybindsState>
+  SaveManagedKeybind: (req: ManagedKeybindMutation) => Promise<ManagedKeybindWriteReport>
+  ClearManagedKeybinds: () => Promise<ManagedKeybindWriteReport>
+  GetManagedScripts: (accountID: string) => Promise<ManagedScriptsState>
+  SaveManagedScript: (req: ManagedScriptMutation) => Promise<ManagedScriptWriteReport>
+  DeleteManagedScript: (req: ManagedScriptDeleteRequest) => Promise<ManagedScriptWriteReport>
+  ClearManagedScripts: (removeBoundKeybinds: boolean) => Promise<ManagedScriptWriteReport>
   SetLANRateLimit: (bytesPerSec: number) => Promise<void>
   SetLANBindAddress: (addr: string) => Promise<void>
   GetBackupRetention: () => Promise<number>

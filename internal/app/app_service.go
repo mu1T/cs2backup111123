@@ -63,6 +63,7 @@ var defaultPathOpener = func(targetPath string) error {
 // AppService provides core app metadata, logging, Steam coordination, and backup/restore services.
 type AppService struct {
 	mu               sync.RWMutex
+	autoexecMu       sync.Mutex
 	ctx              context.Context
 	configDir        string
 	logBuffer        *logger.LogBuffer
@@ -642,7 +643,7 @@ func (s *AppService) SaveAppSettings(cfg settings.AppSettings) error {
 		return err
 	}
 	s.LogSuccess(fmt.Sprintf(
-		"应用设置已更新（开机自启动: %v，托盘最小化: %v，嗅探更改: %v）",
+		"应用设置已更新（开机自启动: %v，托盘最小化: %v，变更提醒: %v）",
 		cfg.AutoStart, cfg.MinimizeToTray, cfg.SniffChanges,
 	))
 	return nil

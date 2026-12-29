@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import type { UserCardInfo } from '../../types'
 import SvgIcon from '../SvgIcon.vue'
 import { hasFlag } from '../../utils/launchOptions'
 import { useEscapeHandler } from '../../utils/modalStack'
+import { useFocusTrap } from '../../utils/a11y'
 
 const props = defineProps<{
   visible: boolean
@@ -33,6 +34,18 @@ const launchOptionPresets = [
 
 const isPresetActiveInModal = (preset: string) => hasFlag(props.modelValue, preset)
 
+const dialogRef = ref<HTMLElement | null>(null)
+const steamConfirmRef = ref<HTMLElement | null>(null)
+
+useFocusTrap(
+  computed(() => props.visible),
+  dialogRef
+)
+useFocusTrap(
+  computed(() => props.steamPromptVisible),
+  steamConfirmRef
+)
+
 useEscapeHandler(
   computed(() => props.visible),
   () => emit('close')
@@ -46,11 +59,11 @@ useEscapeHandler(
 <template>
   <!-- Edit Launch Options Modal Dialog -->
   <div v-if="visible" class="modal-overlay" @click.self="emit('close')">
-    <div class="launch-modal-container" role="dialog" aria-modal="true" aria-labelledby="launch-modal-title">
+    <div ref="dialogRef" class="launch-modal-container" role="dialog" aria-modal="true" aria-labelledby="launch-modal-title" tabindex="-1">
       <div class="launch-modal-header">
         <div class="launch-modal-title">
           <SvgIcon name="terminal" size="16" class="text-accent" />
-          <span id="launch-modal-title">修改 CS2 启动项 (AppID 730)</span>
+          <span id="launch-modal-title">修改 CS2 启动项</span>
         </div>
         <button class="shield-close-btn" title="关闭" aria-label="关闭启动项设置" @click="emit('close')">
           <SvgIcon name="close" size="14" />
@@ -60,7 +73,7 @@ useEscapeHandler(
       <div class="launch-modal-body">
         <div class="launch-modal-meta">
           <span>目标账号: <strong>{{ selectedUser?.username }}</strong> <span class="mono-font">({{ selectedAccountId }})</span></span>
-          <span class="launch-modal-sub">修改结果将以无分配流式 VDF 安全写入 localconfig.vdf</span>
+          <span class="launch-modal-sub">直接安全写回 Steam 启动项（localconfig.vdf）</span>
         </div>
 
         <!-- Quick Preset Chips -->
@@ -87,7 +100,7 @@ useEscapeHandler(
 
         <!-- Launch Options Textarea -->
         <div class="launch-input-group">
-          <label class="launch-input-label">启动项命令行参数 (自动转义引号与反斜杠):</label>
+          <label class="launch-input-label">启动项参数:</label>
           <textarea
             :value="modelValue"
             class="launch-textarea mono-font"
@@ -123,7 +136,7 @@ useEscapeHandler(
     class="modal-overlay"
     @click.self="emit('confirm-steam-exit', false)"
   >
-    <div class="steam-confirm-dialog">
+    <div ref="steamConfirmRef" class="steam-confirm-dialog" role="dialog" aria-modal="true" tabindex="-1">
       <div class="confirm-dialog-header">
         <div class="confirm-dialog-title">
           <SvgIcon name="shield" size="16" class="text-accent" />
@@ -164,18 +177,19 @@ useEscapeHandler(
 .modal-overlay {
   position: fixed;
   inset: 0;
-  padding: 24px;
+  padding: 20px;
   background-color: rgba(0, 0, 0, 0.5);
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 1000;
+  z-index: 1600;
   backdrop-filter: blur(2px);
 }
 
 .launch-modal-container {
-  width: 90%;
-  max-width: 560px;
+  width: clamp(540px, 50vw, 760px);
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 32px);
   background-color: #2c2c2c;
   border: 1px solid rgba(255, 255, 255, 0.09);
   border-radius: var(--radius-card);

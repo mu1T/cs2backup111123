@@ -19,7 +19,7 @@ const props = withDefaults(
     formatOverrideNumeric?: boolean
   }>(),
   {
-    columns: 3,
+    columns: 2,
     formatOverrideNumeric: false,
   },
 )
@@ -38,33 +38,43 @@ function formatOverrideValue(raw: string): string {
     <div
       v-for="row in rows"
       :key="row.spec.key"
-      class="convar-card"
+      class="convar-row"
       :class="{ overridden: row.entry.overridden_by_cfg }"
     >
-      <div class="convar-card-top">
-        <div class="convar-label-col">
-          <span class="convar-label">{{ row.spec.label }}</span>
-          <span class="convar-key mono-font">{{ row.entry.raw_key || row.spec.key }}</span>
-        </div>
-        <div class="convar-actions">
-          <span class="source-badge" :class="`tone-${row.badge.tone}`" :title="row.badge.tooltip">
-            {{ row.badge.shortLabel }}
-          </span>
-          <button
-            class="btn-copy-cmd"
-            :data-testid="`copy-convar-${row.spec.key}`"
-            :title="`复制指令：${row.command}`"
-            @click="emit('copy', `cv:${row.spec.key}`, row.command)"
-          >
-            <SvgIcon :name="copiedId === `cv:${row.spec.key}` ? 'check' : 'copy'" size="11" />
-          </button>
-        </div>
+      <div class="convar-left">
+        <span class="convar-label">{{ row.spec.label }}</span>
+        <span class="convar-key mono-font">{{ row.entry.raw_key || row.spec.key }}</span>
       </div>
-      <div class="convar-value-row">
-        <span class="convar-value mono-font" :title="row.displayValue">{{ row.displayValue }}</span>
-        <span v-if="row.entry.overridden_by_cfg && row.entry.vcfg_value" class="override-pill mono-font">
-          覆盖 .vcfg: {{ formatOverrideValue(row.entry.vcfg_value) }}
-        </span>
+
+      <div class="convar-right">
+        <div class="convar-val-col">
+          <span class="convar-value mono-font" :title="row.displayValue">{{ row.displayValue }}</span>
+          <div class="convar-meta-line">
+            <span
+              class="source-meta"
+              :class="`tone-${row.badge.tone}`"
+              :title="row.badge.tooltip"
+            >
+              {{ row.badge.shortLabel }}
+            </span>
+            <span
+              v-if="row.entry.overridden_by_cfg && row.entry.vcfg_value"
+              class="override-hint mono-font"
+            >
+              · 原账号: {{ formatOverrideValue(row.entry.vcfg_value) }}
+            </span>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          class="btn-copy-cmd"
+          :data-testid="`copy-convar-${row.spec.key}`"
+          :title="`复制指令：${row.command}`"
+          @click="emit('copy', `cv:${row.spec.key}`, row.command)"
+        >
+          <SvgIcon :name="copiedId === `cv:${row.spec.key}` ? 'check' : 'copy'" :size="12" />
+        </button>
       </div>
     </div>
   </div>
@@ -74,69 +84,76 @@ function formatOverrideValue(raw: string): string {
 .convar-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  gap: 6px;
 }
 
 .convar-grid.three-col {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
-.convar-card {
-  padding: 8px 10px;
-  border-radius: var(--radius-control);
-  background: rgba(0, 0, 0, 0.18);
-  border: 1px solid var(--stroke-1);
+/* Native WinUI 3 settings row — calm single-layer card, zero nested boxes */
+.convar-row {
   display: flex;
-  flex-direction: column;
-  gap: 5px;
-  min-width: 0;
-}
-
-.convar-card.overridden {
-  border-color: rgba(108, 203, 95, 0.4);
-  background: rgba(108, 203, 95, 0.06);
-}
-
-.convar-card-top {
-  display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 10px;
+  min-height: 46px;
+  padding: 8px 12px;
+  border-radius: var(--radius-control);
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  min-width: 0;
+  transition: var(--transition-fast);
 }
 
-.convar-label-col {
+.convar-row:hover {
+  background: var(--bg-card-hover);
+  border-color: var(--border-control-hover);
+}
+
+.convar-row.overridden {
+  border-left: 2px solid var(--level-success);
+}
+
+.convar-left {
   display: flex;
   flex-direction: column;
+  gap: 1px;
   min-width: 0;
+  flex: 1;
 }
 
 .convar-label {
-  font-size: 12px;
-  color: var(--color-text);
+  font-size: 12.5px;
   font-weight: 500;
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .convar-key {
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--color-text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.convar-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-}
-
-.convar-value-row {
+.convar-right {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  flex-wrap: wrap;
+  gap: 8px;
+  flex-shrink: 0;
+  max-width: 52%;
+}
+
+.convar-val-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+  min-width: 0;
 }
 
 .convar-value {
@@ -149,57 +166,40 @@ function formatOverrideValue(raw: string): string {
   max-width: 100%;
 }
 
-.source-badge {
+.convar-meta-line {
   display: inline-flex;
   align-items: center;
-  height: 18px;
-  padding: 0 6px;
-  border-radius: var(--radius-pill);
+  gap: 3px;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+/* Calm monochrome source label — no rainbow pill spam */
+.source-meta {
   font-size: 10.5px;
+  color: var(--color-text-muted);
   white-space: nowrap;
 }
 
-.source-badge.tone-autoexec {
-  color: #b6e8af;
-  background: var(--status-success-fill);
-  border: 1px solid var(--status-success-stroke);
+.source-meta.tone-autoexec {
+  color: var(--level-success);
 }
 
-.source-badge.tone-launch {
-  color: #60cdff;
-  background: var(--tone-info-weak);
-  border: 1px solid var(--tone-info-stroke);
+.source-meta.tone-launch {
+  color: var(--accent-light);
 }
 
-.source-badge.tone-user {
-  color: #d4d4ff;
-  background: rgba(139, 92, 246, 0.14);
-  border: 1px solid rgba(139, 92, 246, 0.3);
-}
-
-.source-badge.tone-machine {
-  color: #fcd34d;
-  background: rgba(251, 191, 36, 0.12);
-  border: 1px solid rgba(251, 191, 36, 0.28);
-}
-
-.source-badge.tone-default {
-  color: var(--color-text-muted);
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid var(--stroke-1);
-}
-
-.override-pill {
+.override-hint {
   font-size: 10.5px;
-  color: #b6e8af;
-  background: rgba(108, 203, 95, 0.14);
-  border-radius: 3px;
-  padding: 1px 5px;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .btn-copy-cmd {
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   border-radius: var(--radius-control);
   background: transparent;
   border: 1px solid transparent;
@@ -208,21 +208,31 @@ function formatOverrideValue(raw: string): string {
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  flex-shrink: 0;
+  opacity: 0.6;
+  transition: var(--transition-fast);
+}
+
+.convar-row:hover .btn-copy-cmd,
+.btn-copy-cmd:focus-visible {
+  opacity: 1;
 }
 
 .btn-copy-cmd:hover {
   background: var(--surface-4);
-  border-color: var(--stroke-2);
   color: var(--color-text);
 }
 
-.mono-font {
-  font-family: var(--font-mono);
+@media (min-width: 1440px) {
+  .convar-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
-@media (max-width: 860px) {
+@media (max-width: 780px) {
+  .convar-grid,
   .convar-grid.three-col {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: 1fr;
   }
 }
 </style>

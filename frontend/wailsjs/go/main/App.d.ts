@@ -28,6 +28,10 @@ export function CheckActiveAccountChanges():Promise<app.ActiveAccountChanges>;
 
 export function ClearLogs():Promise<void>;
 
+export function ClearManagedKeybinds():Promise<vcfg.ManagedKeybindWriteReport>;
+
+export function ClearManagedScripts(arg1:boolean):Promise<vcfg.ManagedScriptWriteReport>;
+
 export function CompareAccountProfiles(arg1:string,arg2:string):Promise<vcfg.SemanticDiffReport>;
 
 export function CompareSnapshot(arg1:string,arg2:string):Promise<Array<backup.FileDiffItem>>;
@@ -49,6 +53,8 @@ export function DecodeCrosshairCode(arg1:string,arg2:string):Promise<crosshair.C
 export function DeleteCrosshairPreset(arg1:string):Promise<void>;
 
 export function DeleteLANPackage(arg1:string):Promise<void>;
+
+export function DeleteManagedScript(arg1:vcfg.ManagedScriptDeleteRequest):Promise<vcfg.ManagedScriptWriteReport>;
 
 export function DeleteRemoteBackup(arg1:string):Promise<void>;
 
@@ -113,6 +119,10 @@ export function GetLANServerStatus():Promise<lan.LANServerStatus>;
 export function GetLaunchOptions(arg1:string):Promise<string>;
 
 export function GetLogs():Promise<Array<logger.LogEntry>>;
+
+export function GetManagedKeybinds(arg1:string):Promise<vcfg.ManagedKeybindsState>;
+
+export function GetManagedScripts(arg1:string):Promise<vcfg.ManagedScriptsState>;
 
 export function GetRemoteBackups():Promise<Array<steam.UserCardInfo>>;
 
@@ -195,6 +205,10 @@ export function SaveConfigFileText(arg1:string,arg2:string,arg3:string,arg4:bool
 export function SaveCrosshair(arg1:crosshair.Crosshair):Promise<crosshair.SaveResult>;
 
 export function SaveCrosshairPreset(arg1:string,arg2:crosshair.Crosshair):Promise<crosshair.Preset>;
+
+export function SaveManagedKeybind(arg1:vcfg.ManagedKeybindMutation):Promise<vcfg.ManagedKeybindWriteReport>;
+
+export function SaveManagedScript(arg1:vcfg.ManagedScriptMutation):Promise<vcfg.ManagedScriptWriteReport>;
 
 export function SaveUserNote(arg1:string,arg2:string):Promise<void>;
 

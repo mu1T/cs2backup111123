@@ -143,7 +143,7 @@ describe('SemanticDiffPanel.vue', () => {
     // Defaults to changed only: hud_scaling & w hidden; cl_radar_scale, sensitivity (underlying diff), scancode225, -freq shown
     expect(wrapper.text()).toContain('cl_radar_scale')
     expect(wrapper.text()).toContain('雷达地图缩放')
-    expect(wrapper.text()).toContain('共享 autoexec 覆盖')
+    expect(wrapper.text()).toContain('共用 autoexec 覆盖')
     expect(wrapper.text()).toContain('1.5')
     expect(wrapper.text()).toContain('2.0')
     expect(wrapper.text()).toContain('左 Shift')
@@ -187,5 +187,55 @@ describe('SemanticDiffPanel.vue', () => {
 
     expect(wrapper.find('[data-testid="snapshot-autoexec-notice"]').exists()).toBe(true)
     expect(wrapper.text()).toContain('autoexec.cfg')
+  })
+
+  it('renders compact BindingLogicCard for left_logic and right_logic on binding diffs', () => {
+    const base = createCrossAccountReport()
+    const report: SemanticDiffReport = {
+      ...base,
+      bindings: [
+        {
+          key: 'v',
+          raw_key: 'v',
+          status: 'modified',
+          left_action: 'rad_mode',
+          right_action: 'rad_mode',
+          left_is_unbound: false,
+          right_is_unbound: false,
+          left_source: 'user_keys',
+          right_source: 'user_keys',
+          left_logic: {
+            kind: 'toggle',
+            summary: '循环切换 cl_radar_scale（0.35 → 0.7）',
+            convar: 'cl_radar_scale',
+            values: ['0.35', '0.7'],
+            is_cyclic: true,
+            steps: [
+              { label: '状态 1', commands: ['cl_radar_scale 0.35'], next_target: '状态 2' },
+              { label: '状态 2', commands: ['cl_radar_scale 0.7'], next_target: '状态 1' },
+            ],
+          },
+          right_logic: {
+            kind: 'toggle',
+            summary: '循环切换 cl_radar_scale（0.45 → 0.9）',
+            convar: 'cl_radar_scale',
+            values: ['0.45', '0.9'],
+            is_cyclic: true,
+            steps: [
+              { label: '状态 1', commands: ['cl_radar_scale 0.45'], next_target: '状态 2' },
+              { label: '状态 2', commands: ['cl_radar_scale 0.9'], next_target: '状态 1' },
+            ],
+          },
+          shared_autoexec_override: false,
+          underlying_vcfg_differs: false,
+        },
+      ],
+    }
+
+    const wrapper = mount(SemanticDiffPanel, { props: { report } })
+    const cards = wrapper.findAll('[data-testid="binding-logic-card-toggle"]')
+    expect(cards).toHaveLength(2)
+    expect(wrapper.text()).toContain('0.35')
+    expect(wrapper.text()).toContain('0.9')
   })
 })

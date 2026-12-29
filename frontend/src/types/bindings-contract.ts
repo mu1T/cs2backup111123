@@ -42,6 +42,8 @@ import type {
   ViewmodelWriteReport,
   ViewmodelPreset,
   ConvarEntry,
+  LogicStep,
+  BindingLogic,
   BindingEntry,
   AnalogBindingEntry,
   AliasEntry,
@@ -53,12 +55,26 @@ import type {
   ParsedLaunchOptions,
   ConfigProfile,
   DoctorFinding,
+  DoctorCheckItem,
   DoctorReport,
   SemanticConvarDiff,
   SemanticBindingDiff,
   SemanticLaunchOptionDiff,
   SemanticDiffSummary,
   SemanticDiffReport,
+  ManagedKeybindEntry,
+  HandwrittenBindConflict,
+  ManagedKeybindsState,
+  ManagedKeybindMutation,
+  ManagedKeybindWriteReport,
+  ManagedScriptStateStep,
+  ManagedScript,
+  HandwrittenAliasConflict,
+  ScriptDiagnostic,
+  ManagedScriptsState,
+  ManagedScriptMutation,
+  ManagedScriptDeleteRequest,
+  ManagedScriptWriteReport,
 } from './index'
 
 /** 只取数据字段，把方法剔掉。 */
@@ -95,6 +111,8 @@ assertCovers<Covers<ViewmodelLoadResult, viewmodel.LoadResult>>()
 assertCovers<Covers<ViewmodelWriteReport, viewmodel.WriteReport>>()
 assertCovers<Covers<ViewmodelPreset, viewmodel.Preset>>()
 assertCovers<Covers<ConvarEntry, vcfg.ConvarEntry>>()
+assertCovers<Covers<LogicStep, vcfg.LogicStep>>()
+assertCovers<Covers<BindingLogic, vcfg.BindingLogic>>()
 assertCovers<Covers<BindingEntry, vcfg.BindingEntry>>()
 assertCovers<Covers<AnalogBindingEntry, vcfg.AnalogBindingEntry>>()
 assertCovers<Covers<AliasEntry, vcfg.AliasEntry>>()
@@ -106,12 +124,26 @@ assertCovers<Covers<LaunchConvar, vcfg.LaunchConvar>>()
 assertCovers<Covers<ParsedLaunchOptions, vcfg.ParsedLaunchOptions>>()
 assertCovers<Covers<ConfigProfile, vcfg.ConfigProfile>>()
 assertCovers<Covers<DoctorFinding, vcfg.DoctorFinding>>()
+assertCovers<Covers<DoctorCheckItem, vcfg.DoctorCheckItem>>()
 assertCovers<Covers<DoctorReport, vcfg.DoctorReport>>()
 assertCovers<Covers<SemanticConvarDiff, vcfg.SemanticConvarDiff>>()
 assertCovers<Covers<SemanticBindingDiff, vcfg.SemanticBindingDiff>>()
 assertCovers<Covers<SemanticLaunchOptionDiff, vcfg.SemanticLaunchOptionDiff>>()
 assertCovers<Covers<SemanticDiffSummary, vcfg.SemanticDiffSummary>>()
 assertCovers<Covers<SemanticDiffReport, vcfg.SemanticDiffReport>>()
+assertCovers<Covers<ManagedKeybindEntry, vcfg.ManagedKeybindEntry>>()
+assertCovers<Covers<HandwrittenBindConflict, vcfg.HandwrittenBindConflict>>()
+assertCovers<Covers<ManagedKeybindsState, vcfg.ManagedKeybindsState>>()
+assertCovers<Covers<ManagedKeybindMutation, vcfg.ManagedKeybindMutation>>()
+assertCovers<Covers<ManagedKeybindWriteReport, vcfg.ManagedKeybindWriteReport>>()
+assertCovers<Covers<ManagedScriptStateStep, vcfg.ManagedScriptStateStep>>()
+assertCovers<Covers<ManagedScript, vcfg.ManagedScript>>()
+assertCovers<Covers<HandwrittenAliasConflict, vcfg.HandwrittenAliasConflict>>()
+assertCovers<Covers<ScriptDiagnostic, vcfg.ScriptDiagnostic>>()
+assertCovers<Covers<ManagedScriptsState, vcfg.ManagedScriptsState>>()
+assertCovers<Covers<ManagedScriptMutation, vcfg.ManagedScriptMutation>>()
+assertCovers<Covers<ManagedScriptDeleteRequest, vcfg.ManagedScriptDeleteRequest>>()
+assertCovers<Covers<ManagedScriptWriteReport, vcfg.ManagedScriptWriteReport>>()
 
 // 引用一下，避免被判为未使用。
 void assertCovers

@@ -128,8 +128,8 @@ export function useVideoSummary(opts: UseVideoSummaryOptions) {
       readOnly.value = target
 
       const msg = target
-        ? '已成功开启 cs2_video.txt 只读锁定，防止游戏重置画质！'
-        : '已成功解除 cs2_video.txt 只读锁定！'
+        ? '已开启 cs2_video.txt 只读，防止游戏重置画质'
+        : '已解除 cs2_video.txt 只读'
       opts.showMessage(msg)
       mirrorLog(msg)
       await load(accountID)
@@ -148,19 +148,19 @@ export function useVideoSummary(opts: UseVideoSummaryOptions) {
 
     const ok = await confirmIfCS2Running({
       confirm: opts.confirm,
-      actionLabel: `套用默认视频预设至账号 [${username}]`,
+      actionLabel: `给账号 [${username}] 套用默认画质预设`,
     })
     if (!ok) return
 
     opts.setBusy(true)
     mirrorLog(
-      `正在将全局默认视频预设套用至账号 [${username}] (${accountID}) 并自动开启只读锁定...`,
+      `正在给账号 [${username}] (${accountID}) 套用默认画质预设并开启只读...`,
     )
     try {
       await applyDefaultVideoPreset(accountID, true)
       await load(accountID)
-      opts.showMessage(`成功为账号 [${username}] 套用默认视频预设 (已开启只读锁定)`)
-      mirrorLog(`账号 [${accountID}] 默认视频预设套用成功 (只读防篡改锁定已生效)`)
+      opts.showMessage(`已给账号 [${username}] 套用默认画质预设并开启只读`)
+      mirrorLog(`账号 [${accountID}] 已套用默认画质预设并开启只读`)
     } catch (err) {
       const detail = (err as Error)?.message || err
       opts.showMessage(`套用默认视频预设失败: ${detail}`, true)

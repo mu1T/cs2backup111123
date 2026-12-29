@@ -65,7 +65,7 @@ const fetchServerInfo = async () => {
   } catch (err) {
     console.warn('Failed to fetch /api/lan/info, using defaults', err)
     serverInfo.value = {
-      name: '局域网 CS2 配置共享节点',
+      name: '局域网 CS2 配置共享',
       pin_enabled: false,
       app_version: '',
       port: 8765,
@@ -178,7 +178,7 @@ const handleDownload = async (item: SharedBackupItem) => {
     const res = await fetch(getDownloadUrl(item.id))
     if (!res.ok) {
       if (res.status === 401 || res.status === 403) {
-        throw new Error('访问凭证已失效，请刷新页面后重新输入 PIN 码')
+        throw new Error('登录已失效，请刷新页面重新输入 PIN 码')
       }
       throw new Error(`服务器返回 ${res.status}，备份包可能已被移除`)
     }
@@ -236,7 +236,7 @@ onMounted(() => {
               <span class="host-version">v{{ serverInfo.app_version }}</span>
               <span class="host-sep">·</span>
             </template>
-            <span class="host-node">共享节点 {{ serverInfo.name }}</span>
+            <span class="host-node">来自 {{ serverInfo.name }}</span>
           </span>
         </div>
       </div>
@@ -264,7 +264,7 @@ onMounted(() => {
           </div>
           <h2 class="auth-title">PIN 码验证</h2>
           <p class="auth-desc">
-            当前主机已开启访问保护，请输入共享方展示的 <strong>6 位 PIN 码</strong>。
+            当前电脑开启了访问保护，请输入对方显示的 <strong>6 位 PIN 码</strong>。
           </p>
 
           <form @submit.prevent="handleVerifyPIN" class="auth-form">
@@ -287,7 +287,7 @@ onMounted(() => {
 
             <button type="submit" class="btn btn-submit" :disabled="authSubmitting || pinInput.length < 4">
               <span v-if="authSubmitting">验证中...</span>
-              <span v-else>立即验证并访问</span>
+              <span v-else>验证并进入</span>
             </button>
           </form>
 
@@ -316,8 +316,8 @@ onMounted(() => {
           <div class="empty-icon">
             <SvgIcon name="folder" :size="48" />
           </div>
-          <h3>当前主机未共享任何备份</h3>
-          <p>请联系主机管理员在客户端控制台中勾选要共享的账号或 ZIP 备份包。</p>
+          <h3>对方还没有共享任何备份</h3>
+          <p>请让对方在软件里勾选要共享的账号或压缩包。</p>
         </div>
 
         <!-- Backups Grid -->
@@ -338,13 +338,13 @@ onMounted(() => {
             <div class="card-tags">
               <span v-if="item.contains_userdata" class="tag tag-userdata"><SvgIcon name="check" :size="12" /> 准星/键位 (730)</span>
               <span v-if="item.contains_cfg" class="tag tag-cfg"><SvgIcon name="check" :size="12" /> 游戏 CFG</span>
-              <span class="tag tag-type">{{ item.is_local ? '本地实时同步' : '独立备份包' }}</span>
+              <span class="tag tag-type">{{ item.is_local ? '实时打包' : '共享压缩包' }}</span>
             </div>
 
             <!-- Meta details -->
             <div class="card-meta">
               <div class="meta-item">
-                <span class="meta-label">打包体积:</span>
+                <span class="meta-label">文件大小:</span>
                 <span class="meta-val font-mono">{{ formatSize(item.size) }}</span>
               </div>
               <div class="meta-item">
@@ -373,7 +373,7 @@ onMounted(() => {
                 </span>
                 <span v-else class="dl-inline">
                   <SvgIcon name="download" :size="15" />
-                  <span>一键下载备份包 (含 restore.bat)</span>
+                  <span>下载备份包 (含 restore.bat)</span>
                 </span>
               </button>
 
@@ -395,12 +395,12 @@ onMounted(() => {
             <span class="guide-icon">
               <SvgIcon name="info" :size="16" />
             </span>
-            <h4>客户端恢复提示与帮助</h4>
+            <h4>怎么用这个备份包还原</h4>
           </div>
           <ol class="guide-steps">
-            <li>下载完成后解压 ZIP 压缩文件至任意目录（如桌面）。</li>
-            <li>确保已安装 CS2，直接双击运行解压出的 <code>restore.bat</code>。</li>
-            <li>脚本将自动检测您的 Steam 安装盘符并一键部署 CFG 与 Userdata 配置。</li>
+            <li>下载后把 ZIP 解压到任意文件夹（比如桌面）。</li>
+            <li>确认电脑已安装 CS2，双击运行里面的 <code>restore.bat</code>。</li>
+            <li>脚本会自动找到 Steam 目录，把配置复制进去。</li>
           </ol>
         </div>
       </div>
@@ -408,7 +408,7 @@ onMounted(() => {
 
     <!-- Footer -->
     <footer class="web-footer">
-      <span>CS2 个人配置备份工具共享互联服务</span>
+      <span>CS2 个人配置备份工具 · 局域网共享</span>
     </footer>
   </div>
 </template>

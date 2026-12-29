@@ -96,7 +96,7 @@ const remotePinModel = computed({
       <!-- Download success alert -->
       <div v-if="downloadResult" class="alert-success">
         <div class="success-title">
-          <SvgIcon name="check" :size="15" /> 远程配置已成功导入本地备份！
+          <SvgIcon name="check" :size="15" /> 已导入到本地备份！
         </div>
         <div class="success-details">
           本地存档编号: <code>{{ downloadResult.account_id }}</code> · 共写入 {{ downloadResult.total_files }} 个文件 ({{ formatSize(downloadResult.total_bytes) }})
@@ -121,8 +121,8 @@ const remotePinModel = computed({
         </div>
 
         <div v-if="remoteBackups.length === 0" class="empty-list remote-empty">
-          <span v-if="connectingRemote">正在读取远程设备备份数据...</span>
-          <span v-else-if="selectedDevice">点击上方「连接并获取备份列表」按钮加载目标设备的共享备份</span>
+          <span v-if="connectingRemote">正在获取对方的共享列表...</span>
+          <span v-else-if="selectedDevice">点上面「连接并获取备份列表」看看对方共享了什么</span>
           <span v-else>请先选择一个目标设备</span>
         </div>
 
@@ -167,7 +167,7 @@ const remotePinModel = computed({
               <button
                 class="btn btn-primary btn-sm btn-download"
                 :disabled="downloadingBackupId !== null"
-                title="下载该备份并解压到本地备份仓库，之后可在「本地备份」里一键还原或对比差异"
+                title="下载并解压到本地备份列表，之后可在「本地备份」里直接还原或对比"
                 @click="emit('download', item)"
               >
                 <span v-if="downloadingBackupId === item.id">

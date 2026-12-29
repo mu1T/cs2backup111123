@@ -937,6 +937,41 @@ func (a *App) CompareSnapshotSemanticDiff(accountID, snapshotID, targetSnapshotI
 	return a.appService.CompareSnapshotSemanticDiff(accountID, snapshotID, targetSnapshotID)
 }
 
+// GetManagedKeybinds inspects the global autoexec.cfg managed bind block, handwritten conflicts, and +exec autoexec.cfg status
+func (a *App) GetManagedKeybinds(accountID string) (*vcfg.ManagedKeybindsState, error) {
+	return a.appService.GetManagedKeybinds(accountID)
+}
+
+// SaveManagedKeybind safely updates the managed bind block at the end of game/csgo/cfg/autoexec.cfg (never writes .vcfg)
+func (a *App) SaveManagedKeybind(req vcfg.ManagedKeybindMutation) (*vcfg.ManagedKeybindWriteReport, error) {
+	return a.appService.SaveManagedKeybind(req)
+}
+
+// ClearManagedKeybinds atomically clears the managed bind block from game/csgo/cfg/autoexec.cfg
+func (a *App) ClearManagedKeybinds() (*vcfg.ManagedKeybindWriteReport, error) {
+	return a.appService.ClearManagedKeybinds()
+}
+
+// GetManagedScripts inspects the global autoexec.cfg managed script & alias block, handwritten alias conflicts, and +exec status
+func (a *App) GetManagedScripts(accountID string) (*vcfg.ManagedScriptsState, error) {
+	return a.appService.GetManagedScripts(accountID)
+}
+
+// SaveManagedScript atomically persists a custom alias/script into game/csgo/cfg/autoexec.cfg (strictly before managed binds; never writes .vcfg)
+func (a *App) SaveManagedScript(req vcfg.ManagedScriptMutation) (*vcfg.ManagedScriptWriteReport, error) {
+	return a.appService.SaveManagedScript(req)
+}
+
+// DeleteManagedScript atomically deletes one managed script from game/csgo/cfg/autoexec.cfg
+func (a *App) DeleteManagedScript(req vcfg.ManagedScriptDeleteRequest) (*vcfg.ManagedScriptWriteReport, error) {
+	return a.appService.DeleteManagedScript(req)
+}
+
+// ClearManagedScripts atomically clears the managed scripts block from game/csgo/cfg/autoexec.cfg
+func (a *App) ClearManagedScripts(removeBoundKeybinds bool) (*vcfg.ManagedScriptWriteReport, error) {
+	return a.appService.ClearManagedScripts(removeBoundKeybinds)
+}
+
 // SetAssets sets embedded frontend SPA assets on the LAN server
 func (a *App) SetAssets(assets fs.FS) {
 	a.appService.SetAssets(assets)

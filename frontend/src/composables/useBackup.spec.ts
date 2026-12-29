@@ -114,7 +114,7 @@ describe('useBackup', () => {
       expect(h.backupUser).toHaveBeenCalledWith('123')
       expect(api.backedUpAccounts.value).toEqual(['123'])
       expect(reloadSnapshots).toHaveBeenCalledWith('123')
-      expect(showMessage).toHaveBeenCalledWith('用户 [123] 备份成功！')
+      expect(showMessage).toHaveBeenCalledWith('账号 [123] 备份完成！')
       expect(setBusy).toHaveBeenLastCalledWith(false)
     })
 

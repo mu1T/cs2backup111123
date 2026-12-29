@@ -254,12 +254,12 @@ useEscapeHandler(
               </div>
               <div class="option-content">
                 <div class="option-title-row">
-                  <span class="option-title">当前账号的基础最新备份</span>
+                  <span class="option-title">当前账号的最近一次备份</span>
                   <span v-if="hasSelfBackup" class="badge-status badge-ready">可用</span>
                   <span v-else class="badge-status badge-none">暂无备份</span>
                 </div>
                 <p class="option-desc">
-                  从本地 userdata_backup/{{ targetAccountId }} 还原该账号之前备份的默认配置。
+                  还原这个账号最近一次保存的配置。
                 </p>
               </div>
             </label>
@@ -282,14 +282,14 @@ useEscapeHandler(
               </div>
               <div class="option-content">
                 <div class="option-title-row">
-                  <span class="option-title">从其他已备份账号克隆配置 (跨号还原)</span>
+                  <span class="option-title">从其他账号复制配置</span>
                   <span v-if="otherAccounts.length > 0" class="badge-status badge-count">
                     {{ otherAccounts.length }} 个账号可用
                   </span>
                   <span v-else class="badge-status badge-none">无其他备份</span>
                 </div>
                 <p class="option-desc">
-                  将另一已备份账号的配置复制并还原至当前账号（适合小号克隆大号键位与画质）。
+                  把另一个已备份账号的配置套用到当前账号（适合小号同步大号键位和画质）。
                 </p>
 
                 <!-- Dropdown for other accounts -->
@@ -333,14 +333,14 @@ useEscapeHandler(
               </div>
               <div class="option-content">
                 <div class="option-title-row">
-                  <span class="option-title">从历史快照版本恢复</span>
+                  <span class="option-title">从历史快照还原</span>
                   <span v-if="snapshots.length > 0" class="badge-status badge-count">
-                    {{ snapshots.length }} 个快照版本
+                    {{ snapshots.length }} 个快照
                   </span>
                   <span v-else class="badge-status badge-none">暂无快照</span>
                 </div>
                 <p class="option-desc">
-                  从该账号历史创建的时间戳快照副本中还原指定时刻的配置存档。
+                  从之前保存的快照里选一版还原。
                 </p>
 
                 <!-- Dropdown for snapshots -->
@@ -420,14 +420,14 @@ useEscapeHandler(
               请至少选择 1 项还原范围后再确认还原。
             </p>
             <p v-else-if="!isAllCategoriesSelected" class="scope-selective-hint">
-              当前为选择性还原：仅覆写已勾选分类的文件，未勾选分类及目录内其余文件将原样保留。
+              只覆盖勾选的项目，没勾选的文件保持不变。
             </p>
           </div>
 
           <!-- Rollback Notice Banner -->
           <div class="rollback-tip-banner">
             <SvgIcon name="info" :size="14" class="tip-icon" />
-            <span>还原前系统将自动保留当前配置的回退备份点，还原后可在卡片上随时一键【撤销还原】。</span>
+            <span>还原前会自动备份当前配置，还原后随时可以一键「撤销还原」。</span>
           </div>
         </div>
 
@@ -464,8 +464,9 @@ useEscapeHandler(
 }
 
 .restore-source-box {
-  width: 100%;
-  max-width: 540px;
+  width: clamp(540px, 50vw, 740px);
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 36px);
   background-color: var(--bg-surface);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-lg);

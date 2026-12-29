@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import SvgIcon from './SvgIcon.vue'
-import type { DoctorFinding, DoctorReport } from '../types'
+import type { DoctorCategory, DoctorCheckItem, DoctorFinding, DoctorReport } from '../types'
 
 const props = withDefaults(
   defineProps<{
@@ -21,167 +21,316 @@ const emit = defineEmits<{
   (e: 'refresh'): void
   (e: 'open-cfg-file', filename: string): void
   (e: 'focus-launch-options'): void
+  (e: 'open-keybinds'): void
 }>()
 
-const findings = computed<DoctorFinding[]>(() => props.report?.findings ?? [])
-const warnings = computed(() => findings.value.filter((f) => f.severity === 'warning'))
-const suggestions = computed(() => findings.value.filter((f) => f.severity === 'suggestion'))
+interface CategoryMeta {
+  id: DoctorCategory
+  title: string
+  icon: string
+}
 
-const severityGroups = computed(() =>
-  [
-    {
-      severity: 'warning' as const,
-      testId: 'doctor-warnings-group',
-      icon: 'alert-triangle',
-      heading: '警告',
-      subtitle: '可能导致配置失效、读取滞后或对局合规风险',
-      items: warnings.value,
-    },
-    {
-      severity: 'suggestion' as const,
-      testId: 'doctor-suggestions-group',
-      icon: 'info',
-      heading: '建议',
-      subtitle: '清理 CS:GO 遗留参数与跨设备迁移提示',
-      items: suggestions.value,
-    },
-  ].filter((group) => group.items.length > 0),
+const CATEGORY_ORDER: CategoryMeta[] = [
+  { id: 'files', title: '文件与编码', icon: 'file-text' },
+  { id: 'launch', title: '启动项', icon: 'terminal' },
+  { id: 'compliance', title: '规则与旧指令', icon: 'shield' },
+  { id: 'environment', title: '运行环境', icon: 'monitor' },
+]
+
+type FilterMode = 'abnormal' | 'all'
+const filterMode = ref<FilterMode>('all')
+
+function inferCategoryFromFinding(f: DoctorFinding): DoctorCategory {
+  if (f.category === 'files' || f.category === 'launch' || f.category === 'compliance' || f.category === 'environment') {
+    return f.category
+  }
+  if (f.id.startsWith('double_ext_cfg') || f.id.startsWith('utf8_bom')) return 'files'
+  if (f.id.includes('launch') || f.id.includes('autoexec')) return 'launch'
+  if (f.id.includes('restricted') || f.id.includes('removed_csgo')) return 'compliance'
+  return 'environment'
+}
+
+/**
+ * Normalizes backend checks; if a test/caller supplies a legacy report with only `findings`,
+ * gracefully synthesizes checklist items so rendering stays consistent.
+ */
+const allChecks = computed<DoctorCheckItem[]>(() => {
+  const rep = props.report
+  if (!rep) return []
+  if (rep.checks && rep.checks.length > 0) {
+    return rep.checks
+  }
+  return (rep.findings ?? []).map((f) => ({
+    id: f.id,
+    category: inferCategoryFromFinding(f),
+    name: f.title,
+    status: f.severity === 'warning' ? 'warning' : 'suggestion',
+    summary: f.detail,
+    evidence: f.evidence ?? [],
+    action_kind: f.action_kind,
+    action_target: f.action_target,
+  }))
+})
+
+const abnormalCount = computed(
+  () => allChecks.value.filter((c) => c.status !== 'pass').length,
 )
 
-function handleAction(finding: DoctorFinding) {
-  if (finding.action_kind === 'open_cfg' && finding.action_target) {
-    emit('open-cfg-file', finding.action_target)
-  } else if (finding.action_kind === 'launch_options') {
+const passedCount = computed(() => {
+  if (props.report?.passed_count !== undefined && (props.report.checks?.length ?? 0) > 0) {
+    return props.report.passed_count
+  }
+  return allChecks.value.filter((c) => c.status === 'pass').length
+})
+
+const warningCount = computed(() => props.report?.warning_count ?? 0)
+const suggestionCount = computed(() => props.report?.suggestion_count ?? 0)
+
+watch(
+  () => props.report,
+  (rep) => {
+    if (!rep) return
+    const hasIssues = rep.warning_count > 0 || rep.suggestion_count > 0
+    filterMode.value = hasIssues ? 'abnormal' : 'all'
+  },
+  { immediate: true },
+)
+
+const visibleCategories = computed(() =>
+  CATEGORY_ORDER.map((cat) => {
+    const allInCat = allChecks.value.filter((c) => c.category === cat.id)
+    const filtered =
+      filterMode.value === 'abnormal'
+        ? allInCat.filter((c) => c.status !== 'pass')
+        : allInCat
+    const catWarnings = allInCat.filter((c) => c.status === 'warning').length
+    const catSuggestions = allInCat.filter((c) => c.status === 'suggestion').length
+    const catPassed = allInCat.filter((c) => c.status === 'pass').length
+    return {
+      ...cat,
+      total: allInCat.length,
+      passed: catPassed,
+      warnings: catWarnings,
+      suggestions: catSuggestions,
+      items: filtered,
+    }
+  }).filter((group) => group.items.length > 0),
+)
+
+function handleAction(item: DoctorCheckItem) {
+  if (item.action_kind === 'open_cfg' && item.action_target) {
+    emit('open-cfg-file', item.action_target)
+  } else if (item.action_kind === 'launch_options') {
     emit('focus-launch-options')
+  } else if (item.action_kind === 'open_keybinds') {
+    emit('open-keybinds')
   }
 }
 
-function actionLabel(finding: DoctorFinding): string {
-  if (finding.action_kind === 'open_cfg' && finding.action_target) {
-    return `在编辑器中查看 ${finding.action_target}`
+function hasAction(item: DoctorCheckItem): boolean {
+  return (
+    (item.action_kind === 'open_cfg' && Boolean(item.action_target)) ||
+    item.action_kind === 'launch_options' ||
+    item.action_kind === 'open_keybinds'
+  )
+}
+
+function actionLabel(item: DoctorCheckItem): string {
+  if (item.action_kind === 'open_cfg' && item.action_target) {
+    return `查看 ${item.action_target}`
   }
-  if (finding.action_kind === 'launch_options') {
-    return '前往查看启动项'
+  if (item.action_kind === 'launch_options') {
+    return '配置启动项'
+  }
+  if (item.action_kind === 'open_keybinds') {
+    return '查看按键与脚本'
   }
   return ''
 }
 
-function hasAction(finding: DoctorFinding): boolean {
-  return (
-    (finding.action_kind === 'open_cfg' && Boolean(finding.action_target)) ||
-    finding.action_kind === 'launch_options'
-  )
+function actionIcon(item: DoctorCheckItem): string {
+  if (item.action_kind === 'open_cfg') return 'file-text'
+  if (item.action_kind === 'open_keybinds') return 'key'
+  return 'terminal'
+}
+
+function statusLabel(status: string): string {
+  if (status === 'warning') return '警告'
+  if (status === 'suggestion') return '建议'
+  return '通过'
+}
+
+function statusIcon(status: string): string {
+  if (status === 'warning') return 'alert-triangle'
+  if (status === 'suggestion') return 'info'
+  return 'check'
 }
 </script>
 
 <template>
   <div class="doctor-panel" data-testid="config-doctor-panel">
-    <!-- Top summary & read-only bar -->
-    <div class="doctor-toolbar">
-      <div class="doctor-toolbar-left">
-        <span class="doctor-readonly-chip">
-          <SvgIcon name="shield" size="12" />
-          <span>纯只读静态体检 · 绝不自动修改文件</span>
-        </span>
-        <template v-if="report && !loading">
-          <span v-if="report.warning_count > 0" class="doctor-count-pill warning">
-            <SvgIcon name="alert-triangle" size="11" />
-            <span>{{ report.warning_count }} 项警告</span>
-          </span>
-          <span v-if="report.suggestion_count > 0" class="doctor-count-pill suggestion">
-            <SvgIcon name="info" size="11" />
-            <span>{{ report.suggestion_count }} 项建议</span>
-          </span>
-          <span v-if="report.healthy" class="doctor-count-pill healthy">
-            <SvgIcon name="check" size="11" />
-            <span>配置健康</span>
-          </span>
-        </template>
+    <!-- Clean WinUI 3 Page Header -->
+    <div class="pane-header">
+      <div class="pane-title-group">
+        <div class="pane-title-line">
+          <h4 class="pane-title">配置检查</h4>
+          <template v-if="report && !loading">
+            <span v-if="warningCount > 0" class="metric-tag warning">
+              警告 {{ warningCount }}
+            </span>
+            <span v-if="suggestionCount > 0" class="metric-tag suggestion">
+              建议 {{ suggestionCount }}
+            </span>
+            <span v-if="warningCount === 0 && suggestionCount === 0 && passedCount > 0" class="metric-tag pass">
+              通过 {{ passedCount }}
+            </span>
+          </template>
+        </div>
+        <span class="pane-sub">仅检查，不改文件</span>
       </div>
-      <button
-        type="button"
-        class="btn-doctor-refresh"
-        data-testid="doctor-refresh-btn"
-        :disabled="loading || !accountId"
-        title="重新扫描账号配置、Game CFG、启动项与 CS2 进程状态"
-        @click="emit('refresh')"
-      >
-        <SvgIcon name="refresh" size="12" />
-        <span>{{ loading ? '扫描中…' : '重新体检' }}</span>
-      </button>
+
+      <div class="doctor-toolbar-right">
+        <div
+          v-if="report && allChecks.length > 0"
+          class="segmented-filter"
+          role="group"
+          aria-label="检查结果筛选"
+        >
+          <button
+            type="button"
+            class="seg-btn"
+            :class="{ active: filterMode === 'abnormal' }"
+            :disabled="abnormalCount === 0"
+            data-testid="doctor-filter-abnormal"
+            @click="filterMode = 'abnormal'"
+          >
+            只看问题 ({{ abnormalCount }})
+          </button>
+          <button
+            type="button"
+            class="seg-btn"
+            :class="{ active: filterMode === 'all' }"
+            data-testid="doctor-filter-all"
+            @click="filterMode = 'all'"
+          >
+            全部 ({{ allChecks.length }})
+          </button>
+        </div>
+
+        <button
+          type="button"
+          class="btn btn-secondary btn-sm"
+          data-testid="doctor-refresh-btn"
+          :disabled="loading || !accountId"
+          title="重新检查账号配置、启动项和游戏运行状态"
+          @click="emit('refresh')"
+        >
+          <SvgIcon name="refresh" :size="12" />
+          <span>{{ loading ? '检查中…' : '重新检查' }}</span>
+        </button>
+      </div>
     </div>
 
     <!-- Loading state -->
     <div v-if="loading && !report" class="doctor-state-box">
-      <span>正在扫描 Userdata、Game CFG、启动项与进程状态…</span>
+      <span>正在检查配置…</span>
     </div>
 
     <!-- Error state -->
     <div v-else-if="error" class="doctor-state-box error">
-      <SvgIcon name="alert-triangle" size="16" />
-      <span>配置体检执行失败：{{ error }}</span>
+      <SvgIcon name="alert-triangle" :size="16" />
+      <span>配置检查失败：{{ error }}</span>
     </div>
 
-    <!-- Healthy empty state -->
-    <div
-      v-else-if="report && report.healthy"
-      class="doctor-healthy-card"
-      data-testid="doctor-healthy"
-    >
-      <div class="healthy-icon-circle">
-        <SvgIcon name="check" size="22" />
-      </div>
-      <div class="healthy-body">
-        <h4>配置健康</h4>
-        <p>
-          未检测到双扩展名 <code>.cfg.txt</code>、UTF-8 BOM、缺少 <code>+exec autoexec.cfg</code>、受限多输入/SOCD 链、过时 CS:GO 启动项/指令或硬件音频 GUID 风险。
-        </p>
-      </div>
-    </div>
-
-    <!-- Findings grouped by severity -->
+    <!-- Report Content -->
     <template v-else-if="report">
-      <section
-        v-for="group in severityGroups"
-        :key="group.severity"
-        class="doctor-group"
-        :data-testid="group.testId"
+      <!-- Compact Healthy Banner -->
+      <div
+        v-if="report.healthy"
+        class="doctor-healthy-strip"
+        data-testid="doctor-healthy"
       >
-        <div class="doctor-group-header" :class="group.severity">
-          <SvgIcon :name="group.icon" size="14" />
-          <h4>{{ group.heading }}（{{ group.items.length }}）</h4>
-          <span class="group-subtitle">{{ group.subtitle }}</span>
+        <SvgIcon name="check" :size="16" class="healthy-icon" />
+        <div class="healthy-copy">
+          <strong>配置健康</strong>
+          <span>
+            <template v-if="allChecks.length > 0">
+              全部 {{ allChecks.length }} 项检查都通过了，没发现编码、启动项或规则问题。
+            </template>
+            <template v-else>
+              没发现编码、启动项或规则问题。
+            </template>
+          </span>
         </div>
+      </div>
 
-        <div class="doctor-cards-stack">
-          <article
-            v-for="item in group.items"
-            :key="item.id"
-            class="doctor-finding-card"
-            :class="group.severity"
-          >
-            <div class="finding-main">
-              <div class="finding-title-row">
-                <span class="finding-severity-dot" :class="group.severity"></span>
-                <h5 class="finding-title">{{ item.title }}</h5>
+      <!-- Flat WinUI 3 Category Groups (matches VideoSettingsModal) -->
+      <div v-if="visibleCategories.length > 0" class="checklist-categories">
+        <section
+          v-for="group in visibleCategories"
+          :key="group.id"
+          class="category-group"
+          :data-testid="`doctor-category-${group.id}`"
+        >
+          <div class="category-group-head">
+            <span class="group-label">{{ group.title }}</span>
+            <span v-if="group.warnings > 0" class="cat-stat warning">{{ group.warnings }} 警告</span>
+            <span v-else-if="group.suggestions > 0" class="cat-stat suggestion">{{ group.suggestions }} 建议</span>
+            <span v-else class="cat-stat pass">{{ group.passed }}/{{ group.total }} 通过</span>
+          </div>
+
+          <div class="check-rows">
+            <article
+              v-for="item in group.items"
+              :key="item.id"
+              class="check-row"
+              :class="`status-${item.status}`"
+              :data-testid="`doctor-check-${item.id}`"
+            >
+              <div class="check-icon-col" :class="`status-${item.status}`">
+                <SvgIcon :name="statusIcon(item.status)" :size="13" />
               </div>
-              <p class="finding-detail">{{ item.detail }}</p>
-            </div>
-            <div v-if="hasAction(item)" class="finding-actions">
-              <button
-                type="button"
-                class="btn-finding-nav"
-                :data-testid="`doctor-action-${item.id}`"
-                @click="handleAction(item)"
-              >
-                <SvgIcon :name="item.action_kind === 'open_cfg' ? 'file-text' : 'terminal'" size="12" />
-                <span>{{ actionLabel(item) }}</span>
-                <SvgIcon name="chevron-right" size="11" />
-              </button>
-            </div>
-          </article>
-        </div>
-      </section>
+
+              <div class="check-body">
+                <div class="check-title-line">
+                  <span class="check-name">{{ item.name }}</span>
+                  <span v-if="item.status !== 'pass'" class="check-status-tag" :class="`status-${item.status}`">
+                    {{ statusLabel(item.status) }}
+                  </span>
+                </div>
+                <p class="check-summary">{{ item.summary }}</p>
+
+                <div
+                  v-if="item.evidence && item.evidence.length > 0"
+                  class="evidence-chips"
+                  :data-testid="`doctor-evidence-${item.id}`"
+                >
+                  <code
+                    v-for="(ev, idx) in item.evidence"
+                    :key="`${item.id}-ev-${idx}`"
+                    class="evidence-chip mono-font"
+                  >
+                    {{ ev }}
+                  </code>
+                </div>
+              </div>
+
+              <div v-if="hasAction(item)" class="check-action-col">
+                <button
+                  type="button"
+                  class="btn btn-secondary btn-sm"
+                  :data-testid="`doctor-action-${item.id}`"
+                  @click="handleAction(item)"
+                >
+                  <SvgIcon :name="actionIcon(item)" :size="12" />
+                  <span>{{ actionLabel(item) }}</span>
+                  <SvgIcon name="chevron-right" :size="11" />
+                </button>
+              </div>
+            </article>
+          </div>
+        </section>
+      </div>
     </template>
   </div>
 </template>
@@ -193,83 +342,100 @@ function hasAction(finding: DoctorFinding): boolean {
   gap: 14px;
 }
 
-.doctor-toolbar {
+.pane-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
   flex-wrap: wrap;
-  padding: 8px 12px;
-  border-radius: 6px;
-  background: var(--bg-surface-alt);
-  border: 1px solid var(--divider);
 }
 
-.doctor-toolbar-left {
+.pane-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pane-title-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pane-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.pane-sub {
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
+.metric-tag {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+}
+
+.metric-tag.pass {
+  color: var(--level-success);
+  background: var(--status-success-fill);
+}
+
+.metric-tag.warning {
+  color: var(--level-warning);
+  background: var(--status-warning-fill);
+}
+
+.metric-tag.suggestion {
+  color: var(--accent-light);
+  background: var(--tone-info-weak);
+}
+
+.doctor-toolbar-right {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
 }
 
-.doctor-readonly-chip {
+.segmented-filter {
   display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 12px;
-  color: var(--color-text-secondary);
-}
-
-.doctor-count-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  border-radius: var(--radius-pill);
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.doctor-count-pill.warning {
-  background: var(--status-warning-fill);
-  border: 1px solid var(--status-warning-stroke);
-  color: var(--level-warning);
-}
-
-.doctor-count-pill.suggestion {
-  background: var(--tone-info-weak);
-  border: 1px solid var(--tone-info-stroke);
-  color: var(--accent-light);
-}
-
-.doctor-count-pill.healthy {
-  background: var(--status-success-fill);
-  border: 1px solid var(--status-success-stroke);
-  color: var(--level-success);
-}
-
-.btn-doctor-refresh {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 10px;
+  padding: 2px;
   border-radius: var(--radius-control);
+  background: var(--bg-app);
   border: 1px solid var(--border-control);
-  background: var(--bg-control);
-  color: var(--color-text);
-  font-size: 12px;
+  gap: 2px;
+}
+
+.seg-btn {
+  height: 24px;
+  padding: 0 9px;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 11.5px;
   cursor: pointer;
   transition: var(--transition-fast);
 }
 
-.btn-doctor-refresh:hover:not(:disabled) {
-  background: var(--bg-control-hover);
-  border-color: var(--accent);
-  color: var(--accent-light);
+.seg-btn:hover:not(:disabled) {
+  color: var(--color-text);
 }
 
-.btn-doctor-refresh:disabled {
-  opacity: 0.55;
+.seg-btn.active {
+  background: var(--bg-control-hover);
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.seg-btn:disabled {
+  opacity: 0.4;
   cursor: not-allowed;
 }
 
@@ -280,8 +446,8 @@ function hasAction(finding: DoctorFinding): boolean {
   gap: 8px;
   padding: 36px 16px;
   border-radius: var(--radius-card);
-  background: var(--bg-surface-alt);
-  border: 1px solid var(--divider);
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
   color: var(--color-text-secondary);
   font-size: 13px;
 }
@@ -292,179 +458,200 @@ function hasAction(finding: DoctorFinding): boolean {
   background: var(--status-error-fill);
 }
 
-.doctor-healthy-card {
+.doctor-healthy-strip {
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 20px 18px;
-  border-radius: var(--radius-card);
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--radius-control);
   background: var(--status-success-fill);
   border: 1px solid var(--status-success-stroke);
 }
 
-.healthy-icon-circle {
-  width: 42px;
-  height: 42px;
-  border-radius: var(--radius-pill);
-  background: var(--tone-success-weak);
+.healthy-icon {
   color: var(--level-success);
+  flex-shrink: 0;
+}
+
+.healthy-copy {
   display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+}
+
+.healthy-copy strong {
+  color: var(--level-success);
+  font-weight: 600;
+}
+
+.healthy-copy span {
+  color: var(--color-text-secondary);
+}
+
+.checklist-categories {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.category-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.category-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.group-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+  letter-spacing: 0.3px;
+}
+
+.cat-stat {
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+
+.cat-stat.warning {
+  color: var(--level-warning);
+}
+
+.cat-stat.suggestion {
+  color: var(--accent-light);
+}
+
+.cat-stat.pass {
+  color: var(--color-text-muted);
+}
+
+.check-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 14px;
+  border-radius: var(--radius-control);
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  transition: var(--transition-fast);
+}
+
+.check-row:hover {
+  background: var(--bg-card-hover);
+}
+
+.check-row.status-warning {
+  border-left: 2px solid var(--level-warning);
+}
+
+.check-row.status-suggestion {
+  border-left: 2px solid var(--accent-light);
+}
+
+.check-icon-col {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-pill);
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
 }
 
-.healthy-body h4 {
-  margin: 0 0 4px;
-  font-size: 15px;
-  font-weight: 600;
+.check-icon-col.status-pass {
   color: var(--level-success);
+  background: var(--status-success-fill);
 }
 
-.healthy-body p {
-  margin: 0;
-  font-size: 12.5px;
-  line-height: 1.55;
-  color: var(--color-text-secondary);
-}
-
-.healthy-body code {
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  padding: 1px 4px;
-  border-radius: var(--radius-control);
-  background: var(--surface-3);
-  color: var(--color-text);
-}
-
-.doctor-group {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.doctor-group-header {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 2px 2px;
-}
-
-.doctor-group-header h4 {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.doctor-group-header.warning {
+.check-icon-col.status-warning {
   color: var(--level-warning);
-}
-
-.doctor-group-header.suggestion {
-  color: var(--accent-light);
-}
-
-.group-subtitle {
-  font-size: 11.5px;
-  color: var(--color-text-muted);
-  margin-left: 4px;
-}
-
-.doctor-cards-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.doctor-finding-card {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 12px 14px;
-  border-radius: var(--radius-card);
-  background: var(--bg-surface-alt);
-  border: 1px solid var(--divider);
-  border-left-width: 3px;
-}
-
-.doctor-finding-card.warning {
-  border-left-color: var(--level-warning);
   background: var(--status-warning-fill);
 }
 
-.doctor-finding-card.suggestion {
-  border-left-color: var(--level-info);
+.check-icon-col.status-suggestion {
+  color: var(--accent-light);
   background: var(--tone-info-weak);
 }
 
-.finding-main {
+.check-body {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
-.finding-title-row {
+.check-title-line {
   display: flex;
   align-items: center;
-  gap: 7px;
-  margin-bottom: 4px;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
-.finding-severity-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: var(--radius-pill);
-  flex-shrink: 0;
-}
-
-.finding-severity-dot.warning {
-  background: var(--level-warning);
-}
-
-.finding-severity-dot.suggestion {
-  background: var(--level-info);
-}
-
-.finding-title {
-  margin: 0;
+.check-name {
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--color-text);
-  line-height: 1.4;
 }
 
-.finding-detail {
+.check-status-tag {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 0 6px;
+  border-radius: var(--radius-control);
+}
+
+.check-status-tag.status-warning {
+  color: var(--level-warning);
+  background: var(--status-warning-fill);
+}
+
+.check-status-tag.status-suggestion {
+  color: var(--accent-light);
+  background: var(--tone-info-weak);
+}
+
+.check-summary {
   margin: 0;
   font-size: 12px;
-  line-height: 1.55;
+  line-height: 1.45;
   color: var(--color-text-secondary);
-  word-break: break-word;
 }
 
-.finding-actions {
-  flex-shrink: 0;
+.evidence-chips {
   display: flex;
-  align-items: center;
-}
-
-.btn-finding-nav {
-  display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 5px 10px;
-  border-radius: var(--radius-control);
-  border: 1px solid var(--border-control);
-  background: var(--bg-control);
-  color: var(--color-text);
-  font-size: 12px;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: var(--transition-fast);
+  flex-wrap: wrap;
+  margin-top: 4px;
 }
 
-.btn-finding-nav:hover {
-  border-color: var(--accent);
-  color: var(--accent-light);
-  background: var(--accent-subtle);
+.evidence-chip {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: var(--radius-control);
+  background: var(--bg-app);
+  border: 1px solid var(--stroke-2);
+  color: var(--color-text);
+  max-width: 100%;
+  word-break: break-all;
+}
+
+.check-action-col {
+  flex-shrink: 0;
 }
 </style>

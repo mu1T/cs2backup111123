@@ -69,6 +69,14 @@ func TestDiagnoseProfile_HealthyCleanProfile(t *testing.T) {
 	if report.Findings == nil || len(report.Findings) != 0 {
 		t.Fatalf("expected non-nil empty findings slice, got %#v", report.Findings)
 	}
+	if report.PassedCount != 9 || len(report.Checks) != 9 {
+		t.Fatalf("expected 9/9 passed structured checks, got passed=%d len=%d", report.PassedCount, len(report.Checks))
+	}
+	for _, c := range report.Checks {
+		if c.Status != DoctorStatusPass || c.Evidence == nil {
+			t.Fatalf("expected clean pass check with non-nil evidence, got %+v", c)
+		}
+	}
 }
 
 func TestDiagnoseProfile_WarningRules(t *testing.T) {

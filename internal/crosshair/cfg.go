@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"cs2backup/internal/logger"
+	"cs2backup/internal/vcfg"
 )
 
 // blockStartMarker / blockEndMarker 是工具自管的准星区块边界。
@@ -295,7 +296,7 @@ func ApplyToCFG(text string, ch Crosshair, shareCode string) (string, WriteRepor
 				Action:   "comment",
 				Key:      key,
 				OldValue: rest,
-				Note:     "原位行已注释并移至受管区块末尾",
+				Note:     "原位行已注释并移到准星区域末尾",
 			})
 			continue
 		}
@@ -439,41 +440,14 @@ func RenderConsole(ch Crosshair) string {
 	return strings.Join(parts, "; ")
 }
 
-// splitLinesWithMeta 拆行并记录换行风格、结尾换行与 BOM。
-//
-// 原样保留这三点，避免工具把用户的 CRLF 文件改写成 LF、或给文件加上 BOM
-// 导致首行指令解析失败。
+// splitLinesWithMeta 委托至 vcfg.SplitLinesWithMeta，统一保留换行风格、结尾换行与 BOM。
 func splitLinesWithMeta(text string) (lines []string, eol string, trailingNewline, bom bool) {
-	eol = "\n"
-	if strings.Contains(text, "\r\n") {
-		eol = "\r\n"
-	}
-	bom = strings.HasPrefix(text, "\ufeff")
-	if bom {
-		text = strings.TrimPrefix(text, "\ufeff")
-	}
-	norm := strings.ReplaceAll(text, "\r\n", "\n")
-	norm = strings.ReplaceAll(norm, "\r", "\n")
-	if norm == "" {
-		return nil, eol, false, bom
-	}
-	trailingNewline = strings.HasSuffix(norm, "\n")
-	if trailingNewline {
-		norm = norm[:len(norm)-1]
-	}
-	return strings.Split(norm, "\n"), eol, trailingNewline, bom
+	return vcfg.SplitLinesWithMeta(text)
 }
 
 // joinLinesWithMeta 是 splitLinesWithMeta 的逆操作。
 func joinLinesWithMeta(lines []string, eol string, trailingNewline, bom bool) string {
-	out := strings.Join(lines, eol)
-	if trailingNewline && out != "" {
-		out += eol
-	}
-	if bom {
-		out = "\ufeff" + out
-	}
-	return out
+	return vcfg.JoinLinesWithMeta(lines, eol, trailingNewline, bom)
 }
 
 // splitLines 只取行内容，供解析使用。

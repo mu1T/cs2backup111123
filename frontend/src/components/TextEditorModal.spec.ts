@@ -183,7 +183,7 @@ describe('TextEditorModal', () => {
       const checkbox = wrapper.find('[data-testid="readonly-restore-checkbox"]')
       expect(checkbox.exists()).toBe(true)
       expect((checkbox.element as HTMLInputElement).checked).toBe(true)
-      expect(wrapper.text()).toContain('保存后恢复只读锁定')
+      expect(wrapper.text()).toContain('保存后恢复只读')
 
       wrapper.unmount()
     })

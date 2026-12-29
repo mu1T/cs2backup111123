@@ -1,15 +1,31 @@
 import { describe, it, expect } from 'vitest'
 import { mount } from '@vue/test-utils'
 import ConfigDoctorPanel from './ConfigDoctorPanel.vue'
-import type { DoctorReport } from '../types'
+import type { DoctorCheckItem, DoctorReport } from '../types'
+
+function createAllPassChecks(): DoctorCheckItem[] {
+  return [
+    { id: 'double_ext_cfg', category: 'files', name: '配置文件扩展名（.cfg.txt）', status: 'pass', summary: '未发现误保存为 .cfg.txt 的配置文件', evidence: [], action_kind: '', action_target: '' },
+    { id: 'utf8_bom', category: 'files', name: 'UTF-8 无 BOM 编码', status: 'pass', summary: '已扫描 CFG 文件均未包含 UTF-8 BOM 头', evidence: [], action_kind: '', action_target: '' },
+    { id: 'missing_autoexec_launch', category: 'launch', name: '启动项 +exec autoexec.cfg', status: 'pass', summary: '已配置 +exec autoexec.cfg', evidence: [], action_kind: '', action_target: '' },
+    { id: 'deprecated_launch_flags', category: 'launch', name: 'CS:GO 过时启动参数', status: 'pass', summary: '未检测到旧参数', evidence: [], action_kind: '', action_target: '' },
+    { id: 'restricted_multi_input', category: 'compliance', name: '多输入自动化绑定合规（跳投等）', status: 'pass', summary: '未检测到组合多输入链', evidence: [], action_kind: '', action_target: '' },
+    { id: 'restricted_socd', category: 'compliance', name: '反方向急停 / SOCD（Null-Bind）合规', status: 'pass', summary: '未检测到 SOCD 链', evidence: [], action_kind: '', action_target: '' },
+    { id: 'removed_csgo_convars', category: 'compliance', name: '已移除 CS:GO 废弃指令', status: 'pass', summary: '未检测到废弃指令', evidence: [], action_kind: '', action_target: '' },
+    { id: 'cs2_running_stale_vcfg', category: 'environment', name: 'CS2 运行与磁盘 .vcfg 同步状态', status: 'pass', summary: 'CS2 未运行', evidence: [], action_kind: '', action_target: '' },
+    { id: 'hardware_sound_device_override', category: 'environment', name: '音频设备硬件 GUID 跨机兼容', status: 'pass', summary: '跟随系统默认设备', evidence: [], action_kind: '', action_target: '' },
+  ]
+}
 
 describe('ConfigDoctorPanel', () => {
-  it('renders green healthy empty state when report is clean', () => {
+  it('renders healthy checklist grouped into 4 categories when all checks pass', () => {
     const report: DoctorReport = {
       warning_count: 0,
       suggestion_count: 0,
+      passed_count: 9,
       healthy: true,
       findings: [],
+      checks: createAllPassChecks(),
     }
     const wrapper = mount(ConfigDoctorPanel, {
       props: { accountId: '123456789', report, loading: false },
@@ -17,50 +33,55 @@ describe('ConfigDoctorPanel', () => {
 
     expect(wrapper.find('[data-testid="doctor-healthy"]').exists()).toBe(true)
     expect(wrapper.text()).toContain('配置健康')
-    expect(wrapper.text()).toContain('只读')
-    expect(wrapper.find('[data-testid="doctor-warnings-group"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="doctor-suggestions-group"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('仅检查，不改文件')
+    expect(wrapper.find('[data-testid="doctor-category-files"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="doctor-category-launch"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="doctor-category-compliance"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="doctor-category-environment"]').exists()).toBe(true)
+    expect(wrapper.findAll('.check-row')).toHaveLength(9)
+    expect(wrapper.get('[data-testid="doctor-filter-abnormal"]').attributes('disabled')).toBeDefined()
   })
 
-  it('groups warnings and suggestions separately and emits read-only navigation actions', async () => {
+  it('defaults to abnormal-only when issues exist, renders structured evidence chips, switches to all checks, and emits navigation actions', async () => {
+    const checks = createAllPassChecks()
+    checks[1] = {
+      id: 'utf8_bom',
+      category: 'files',
+      name: 'UTF-8 无 BOM 编码',
+      status: 'warning',
+      summary: '发现 1 个 CFG 含 UTF-8 BOM 头',
+      evidence: ['autoexec.cfg'],
+      action_kind: 'open_cfg',
+      action_target: 'autoexec.cfg',
+    }
+    checks[3] = {
+      id: 'deprecated_launch_flags',
+      category: 'launch',
+      name: 'CS:GO 过时启动参数',
+      status: 'suggestion',
+      summary: '检测到 2 项旧版启动参数',
+      evidence: ['-tickrate 128', '-high'],
+      action_kind: 'launch_options',
+      action_target: '',
+    }
+    checks[4] = {
+      id: 'restricted_multi_input',
+      category: 'compliance',
+      name: '多输入自动化绑定合规（跳投等）',
+      status: 'warning',
+      summary: '检测到 1 处组合多输入绑定',
+      evidence: ['bind v (+jump; -attack)'],
+      action_kind: 'open_keybinds',
+      action_target: '',
+    }
+
     const report: DoctorReport = {
       warning_count: 2,
-      suggestion_count: 2,
+      suggestion_count: 1,
+      passed_count: 6,
       healthy: false,
-      findings: [
-        {
-          id: 'utf8_bom:autoexec.cfg',
-          severity: 'warning',
-          title: '配置文件包含 UTF-8 BOM 头：autoexec.cfg',
-          detail: '建议另存为无 BOM 的 UTF-8。',
-          action_kind: 'open_cfg',
-          action_target: 'autoexec.cfg',
-        },
-        {
-          id: 'cs2_running_stale_vcfg',
-          severity: 'warning',
-          title: 'CS2 正在运行，磁盘 .vcfg 可能滞后',
-          detail: '退出游戏后将刷写最新 .vcfg。',
-          action_kind: '',
-          action_target: '',
-        },
-        {
-          id: 'deprecated_launch_flags',
-          severity: 'suggestion',
-          title: '启动项包含过时参数（-tickrate 128, -high）',
-          detail: '建议清理 CS:GO 遗留启动项。',
-          action_kind: 'launch_options',
-          action_target: '',
-        },
-        {
-          id: 'hardware_sound_device_override',
-          severity: 'suggestion',
-          title: '音频设备已绑定本机硬件 GUID',
-          detail: '跨电脑还原可能无声。',
-          action_kind: '',
-          action_target: '',
-        },
-      ],
+      findings: [],
+      checks,
     }
 
     const wrapper = mount(ConfigDoctorPanel, {
@@ -68,31 +89,30 @@ describe('ConfigDoctorPanel', () => {
     })
 
     expect(wrapper.find('[data-testid="doctor-healthy"]').exists()).toBe(false)
+    // Defaults to abnormal-only (3 abnormal rows, hiding 6 passed items & clean environment category)
+    expect(wrapper.findAll('.check-row')).toHaveLength(3)
+    expect(wrapper.find('[data-testid="doctor-category-environment"]').exists()).toBe(false)
 
-    const warnGroup = wrapper.find('[data-testid="doctor-warnings-group"]')
-    const sugGroup = wrapper.find('[data-testid="doctor-suggestions-group"]')
-    expect(warnGroup.exists()).toBe(true)
-    expect(sugGroup.exists()).toBe(true)
-    expect(warnGroup.findAll('.doctor-finding-card')).toHaveLength(2)
-    expect(sugGroup.findAll('.doctor-finding-card')).toHaveLength(2)
+    // Structured evidence chips rendered cleanly
+    expect(wrapper.get('[data-testid="doctor-evidence-deprecated_launch_flags"]').text()).toContain('-tickrate 128')
+    expect(wrapper.get('[data-testid="doctor-evidence-deprecated_launch_flags"]').text()).toContain('-high')
 
-    // Read-only navigation button for open_cfg
-    const openCfgBtn = wrapper.find('[data-testid="doctor-action-utf8_bom:autoexec.cfg"]')
-    expect(openCfgBtn.exists()).toBe(true)
-    await openCfgBtn.trigger('click')
+    // Navigation emits
+    await wrapper.get('[data-testid="doctor-action-utf8_bom"]').trigger('click')
     expect(wrapper.emitted('open-cfg-file')?.[0]).toEqual(['autoexec.cfg'])
 
-    // Read-only navigation button for launch_options
-    const launchBtn = wrapper.find('[data-testid="doctor-action-deprecated_launch_flags"]')
-    expect(launchBtn.exists()).toBe(true)
-    await launchBtn.trigger('click')
+    await wrapper.get('[data-testid="doctor-action-deprecated_launch_flags"]').trigger('click')
     expect(wrapper.emitted('focus-launch-options')).toHaveLength(1)
 
-    // Findings with empty action_kind render no button
-    expect(wrapper.find('[data-testid="doctor-action-cs2_running_stale_vcfg"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="doctor-action-hardware_sound_device_override"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="doctor-action-restricted_multi_input"]').trigger('click')
+    expect(wrapper.emitted('open-keybinds')).toHaveLength(1)
 
-    // Zero auto-fix wording anywhere and zero raw emojis (ADR-0009 pure SVG)
+    // Switch to show all 9 checks (including passed items and environment category)
+    await wrapper.get('[data-testid="doctor-filter-all"]').trigger('click')
+    expect(wrapper.findAll('.check-row')).toHaveLength(9)
+    expect(wrapper.find('[data-testid="doctor-category-environment"]').exists()).toBe(true)
+
+    // Zero auto-fix wording anywhere and zero raw emojis
     expect(wrapper.text()).not.toContain('一键修复')
     expect(wrapper.text()).not.toContain('⚠️')
     expect(wrapper.text()).not.toContain('💡')
@@ -102,7 +122,7 @@ describe('ConfigDoctorPanel', () => {
     const wrapper = mount(ConfigDoctorPanel, {
       props: {
         accountId: '123456789',
-        report: { warning_count: 0, suggestion_count: 0, healthy: true, findings: [] },
+        report: { warning_count: 0, suggestion_count: 0, passed_count: 9, healthy: true, findings: [], checks: createAllPassChecks() },
         loading: false,
       },
     })

@@ -185,12 +185,12 @@ const showPendingAutoexecWarning = computed(
 )
 const sourceBadgeTooltip = computed(() => {
   if (sourceInfo.value.kind === 'autoexec') {
-    return '当前准星受 autoexec.cfg 覆盖生效；保存时仍只写入 autoexec.cfg 受管区块'
+    return '当前准星由 autoexec.cfg 覆盖生效；保存时只写 autoexec.cfg'
   }
   if (sourceInfo.value.kind === 'vcfg') {
-    return '当前准星读取自账号游戏内 .vcfg；保存时仅写入 autoexec.cfg 受管区块，不修改 .vcfg'
+    return '当前准星读取自账号配置；保存时只写 autoexec.cfg，不改游戏原配置'
   }
-  return '未在 autoexec.cfg 或游戏内 .vcfg 中发现自定义准星，当前展示引擎默认值'
+  return 'autoexec.cfg 和账号配置里都没找到自定义准星，当前显示游戏默认值'
 })
 
 const builtinPresets = computed(() => presets.value.filter((p) => p.builtin))
@@ -901,11 +901,11 @@ watch(model, scheduleRefresh, { deep: true })
   position: relative;
   display: flex;
   flex-direction: column;
-  width: 1060px;
-  max-width: 96vw;
+  width: clamp(980px, 90vw, 1520px);
+  max-width: calc(100vw - 32px);
   /* 高度跟内容走：内容不满时不留一大片空白，超了才滚动。 */
   height: auto;
-  max-height: 92vh;
+  max-height: calc(100vh - 28px);
   background-color: var(--bg-card-solid, #20232a);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-lg, 8px);

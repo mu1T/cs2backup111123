@@ -43,9 +43,9 @@ describe('GameCfgCard 路径缺失', () => {
 describe('GameCfgCard 正常态', () => {
   const ready = { cs2CfgPath: 'C:\\Steam\\game\\csgo\\cfg', files: FILES, selected: [] }
 
-  it('已挂载时显示状态徽标且按钮可点', () => {
+  it('已就绪时显示状态徽标且按钮可点', () => {
     const wrapper = mountCard(ready)
-    expect(wrapper.find('.cfg-path-indicator').text()).toBe('已挂载')
+    expect(wrapper.find('.cfg-path-indicator').text()).toBe('已就绪')
     expect(wrapper.find('.cfg-empty-hint').exists()).toBe(false)
     wrapper.findAll('.btn-winui-standard').forEach((b) => expect(b.attributes('disabled')).toBeUndefined())
   })

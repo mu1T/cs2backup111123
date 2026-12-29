@@ -62,7 +62,7 @@ func diffBindingMap(kind, prefix string, oldMap, newMap map[string]string, fileL
 		case !hasOld && hasNew:
 			extra := ""
 			if newVal == "<unbound>" {
-				extra = "显式解绑默认键位"
+				extra = "已解绑默认键位"
 			}
 			changes = append(changes, logger.LogChange{
 				Kind:     kind,

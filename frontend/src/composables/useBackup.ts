@@ -120,14 +120,14 @@ export function useBackup(opts: UseBackupOptions) {
     opts.setBusy(true)
     try {
       if (shouldMirrorBackendLog()) {
-        opts.logAction(`正在流式备份用户 [${accountID}] 的 CS2 Userdata 配置...`)
+        opts.logAction(`正在备份账号 [${accountID}] 的配置...`)
       }
       await backupUser(accountID)
       await loadBackedUpAccounts()
       await opts.reloadSnapshots(accountID)
-      opts.showMessage(`用户 [${accountID}] 备份成功！`)
+      opts.showMessage(`账号 [${accountID}] 备份完成！`)
       if (shouldMirrorBackendLog()) {
-        opts.logAction(`用户 [${accountID}] CS2 Userdata 备份成功`)
+        opts.logAction(`账号 [${accountID}] 配置已备份`)
       }
     } catch (err) {
       opts.showMessage(`备份用户失败: ${(err as Error)?.message || err}`, true)
@@ -210,7 +210,7 @@ export function useBackup(opts: UseBackupOptions) {
           if (mirror) opts.logAction(`正在将账号 [${accountID}] 本地备份还原...`)
           await restoreUser(accountID, accountID)
           await opts.reloadSnapshots(accountID)
-          opts.showMessage(`账号 [${accountID}] 配置已还原，原配置已备份至 restore_originals。`)
+          opts.showMessage(`账号 [${accountID}] 配置已还原，原配置已留底备份。`)
           if (mirror) opts.logAction(`用户 [${accountID}] 配置恢复成功`)
         }
       }
@@ -277,7 +277,7 @@ export function useBackup(opts: UseBackupOptions) {
     opts.confirm({
       title: '撤销还原 (回退原配置)',
       message: `确认将账号 [${accountID}] 回退至上次还原操作之前的原始配置吗？`,
-      detail: '系统将从 restore_originals/user_730 提取历史备份并覆盖当前配置。',
+      detail: '会从还原前自动留底的备份里恢复，覆盖当前配置。',
       icon: 'restore',
       confirmText: '确认撤销',
       isDanger: true,

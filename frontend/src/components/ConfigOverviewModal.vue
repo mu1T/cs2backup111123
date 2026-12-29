@@ -1,15 +1,40 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import SvgIcon from './SvgIcon.vue'
+import ConfirmModal from './ConfirmModal.vue'
 import ConfigOverviewTabView from './ConfigOverviewTab.vue'
+import KeybindsAndScriptsTab, { type KeybindsSubView } from './KeybindsAndScriptsTab.vue'
 import ConfigDoctorPanel from './ConfigDoctorPanel.vue'
 import SemanticDiffPanel from './SemanticDiffPanel.vue'
-import type { ConfigProfile, DoctorReport, SemanticDiffReport, UserCardInfo } from '../types'
-import { compareAccountProfiles, diagnoseAccountConfig, getAccountConfigProfile } from '../utils/wails'
+import type {
+  ConfigProfile,
+  DoctorReport,
+  ManagedKeybindMutation,
+  ManagedKeybindsState,
+  ManagedScriptDeleteRequest,
+  ManagedScriptMutation,
+  ManagedScriptsState,
+  SemanticDiffReport,
+  UserCardInfo,
+} from '../types'
+import {
+  clearManagedKeybinds,
+  clearManagedScripts,
+  compareAccountProfiles,
+  deleteManagedScript,
+  diagnoseAccountConfig,
+  getAccountConfigProfile,
+  getManagedKeybinds,
+  getManagedScripts,
+  saveManagedKeybind,
+  saveManagedScript,
+} from '../utils/wails'
 import { useEscapeHandler } from '../utils/modalStack'
 import { useFocusTrap } from '../utils/a11y'
+import { useConfirm, type ConfirmOptions } from '../composables/useConfirm'
+import { confirmIfCS2Running } from '../utils/cs2Guard'
 
-export type ConfigOverviewTab = 'overview' | 'compare' | 'doctor'
+export type ConfigOverviewTab = 'overview' | 'keybinds' | 'compare' | 'doctor'
 
 const props = withDefaults(
   defineProps<{
@@ -18,9 +43,9 @@ const props = withDefaults(
     username?: string
     /** 可选的外部预加载配置；打开弹窗时仍支持刷新。 */
     initialProfile?: ConfigProfile | null
-    /** 可选的外部预加载配置体检报告；打开弹窗时仍支持刷新。 */
+    /** 可选的外部预加载配置检查报告；打开弹窗时仍支持刷新。 */
     initialDoctorReport?: DoctorReport | null
-    /** 供账号卡健康状态徽标或入口直接跳转至指定 Tab。 */
+    /** 供账号卡健康状态徽标或入口直接跳转至指定页面。 */
     initialTab?: ConfigOverviewTab
     /** 来自主工作台准星摘要的可选展示文案。 */
     crosshairSummaryText?: string
@@ -43,15 +68,34 @@ const emit = defineEmits<{
   (e: 'open-crosshair'): void
   (e: 'open-cfg-file', filename: string): void
   (e: 'focus-launch-options'): void
+  (e: 'keybinds-changed'): void
 }>()
+
+const { confirmState, showConfirm, onConfirmModalConfirm, onConfirmModalCancel } = useConfirm()
+
+function guardedShowConfirm(opts: ConfirmOptions) {
+  if (!props.visible) {
+    opts.onCancel?.()
+    return
+  }
+  showConfirm(opts)
+}
 
 const modalContainerRef = ref<HTMLElement | null>(null)
 const isOpen = computed(() => props.visible)
 useEscapeHandler(isOpen, () => emit('close'))
 useFocusTrap(isOpen, modalContainerRef)
 
-// 当前激活的检视 Tab（总览 / 跨账号对比 / 配置体检）
+// 左侧平铺 WinUI 3 导航：参数总览 / 按键绑定 / 自定义脚本 / 配置检查 / 跨账号对比
 const activeTab = ref<ConfigOverviewTab>(props.initialTab)
+const keybindsSubView = ref<KeybindsSubView>('binds')
+
+function selectNav(tab: ConfigOverviewTab, subView?: KeybindsSubView) {
+  activeTab.value = tab
+  if (subView) {
+    keybindsSubView.value = subView
+  }
+}
 
 const loading = ref(false)
 const loadError = ref('')
@@ -61,7 +105,84 @@ const doctorLoading = ref(false)
 const doctorError = ref('')
 const doctorReport = ref<DoctorReport | null>(props.initialDoctorReport ?? null)
 
-// 跨账号语义对比状态（左侧固定为当前账号，右侧可选任意其他本地 Steam 账号）
+const managedKeybindsState = ref<ManagedKeybindsState | null>(null)
+const managedScriptsState = ref<ManagedScriptsState | null>(null)
+const savingKeybind = ref(false)
+const savingScript = ref(false)
+let keybindConfirmPending = false
+const keybindSaveSeq = ref(0)
+const scriptSaveSeq = ref(0)
+const keybindFeedback = ref('')
+const keybindFeedbackType = ref<'success' | 'error'>('success')
+let keybindFeedbackTimer: number | undefined
+
+function showKeybindFeedback(msg: string, type: 'success' | 'error' = 'success') {
+  keybindFeedback.value = msg
+  keybindFeedbackType.value = type
+  if (keybindFeedbackTimer) window.clearTimeout(keybindFeedbackTimer)
+  keybindFeedbackTimer = window.setTimeout(() => {
+    keybindFeedback.value = ''
+  }, 4500)
+}
+
+onUnmounted(() => {
+  if (keybindFeedbackTimer) window.clearTimeout(keybindFeedbackTimer)
+})
+
+// 导航侧栏计数与 autoexec 状态
+const activeBindingsCount = computed(
+  () => Object.values(profile.value?.bindings ?? {}).filter((b) => !b.is_unbound).length,
+)
+
+const totalScriptsNavCount = computed(() => {
+  const managed = managedScriptsState.value?.scripts ?? []
+  const covered = new Set<string>()
+  for (const s of managed) {
+    covered.add(s.id.toLowerCase())
+    covered.add(s.entry_action.toLowerCase())
+    for (const a of s.generated_aliases ?? []) covered.add(a.toLowerCase())
+  }
+  const activeBindings = Object.values(profile.value?.bindings ?? {}).filter((b) => !b.is_unbound)
+  let logicCount = 0
+  for (const b of activeBindings) {
+    if (!b.logic) continue
+    logicCount++
+    if (b.logic.hold_alias) covered.add(b.logic.hold_alias.toLowerCase())
+    if (b.logic.release_alias) covered.add(b.logic.release_alias.toLowerCase())
+    if (b.logic.dispatcher_name && !b.logic.dispatcher_name.startsWith('bind ')) {
+      covered.add(b.logic.dispatcher_name.toLowerCase())
+    }
+    for (const inv of b.logic.involved_aliases ?? []) covered.add(inv.toLowerCase())
+    for (const st of b.logic.steps ?? []) {
+      if (st.alias_name) covered.add(st.alias_name.toLowerCase())
+    }
+  }
+  const plainAliases = Object.values(profile.value?.aliases ?? {}).filter(
+    (a) => !covered.has(a.name.toLowerCase()),
+  )
+  return managed.length + logicCount + plainAliases.length
+})
+
+const autoexecMissingLaunch = computed(() => {
+  if (managedKeybindsState.value) return !managedKeybindsState.value.autoexec_in_launch_options
+  if (profile.value) return !profile.value.autoexec_in_launch_options
+  return false
+})
+
+const autoexecExists = computed(
+  () =>
+    Boolean(
+      managedKeybindsState.value?.autoexec_exists ||
+        managedScriptsState.value?.autoexec_exists ||
+        profile.value?.autoexec_exists,
+    ),
+)
+
+const hasMalformedAutoexecBlock = computed(
+  () => Boolean(managedKeybindsState.value?.malformed_block || managedScriptsState.value?.malformed_block),
+)
+
+// 跨账号对比状态（左侧固定为当前账号，右侧可选任意其他本地 Steam 账号）
 const compareTargetId = ref('')
 const compareLoading = ref(false)
 const compareError = ref('')
@@ -74,8 +195,8 @@ const otherAccounts = computed(() =>
   ),
 )
 
-const compareTargetAccount = computed(() =>
-  otherAccounts.value.find((u) => u.account_id === compareTargetId.value) ?? null,
+const compareTargetAccount = computed(
+  () => otherAccounts.value.find((u) => u.account_id === compareTargetId.value) ?? null,
 )
 
 const compareLeftTitle = computed(() =>
@@ -152,15 +273,281 @@ async function fetchDoctorReport() {
   }
 }
 
+async function fetchManagedKeybinds() {
+  if (!props.accountId || props.accountId === 'game_cfg') {
+    managedKeybindsState.value = null
+    return
+  }
+  try {
+    managedKeybindsState.value = await getManagedKeybinds(props.accountId)
+  } catch {
+    managedKeybindsState.value = null
+  }
+}
+
+async function fetchManagedScripts() {
+  if (!props.accountId || props.accountId === 'game_cfg') {
+    managedScriptsState.value = null
+    return
+  }
+  try {
+    managedScriptsState.value = await getManagedScripts(props.accountId)
+  } catch {
+    managedScriptsState.value = null
+  }
+}
+
 async function refreshAll() {
-  await Promise.all([fetchProfile(), fetchDoctorReport()])
+  await Promise.all([
+    fetchProfile(),
+    fetchDoctorReport(),
+    fetchManagedKeybinds(),
+    fetchManagedScripts(),
+  ])
+}
+
+async function runKeybindMutation(
+  req: ManagedKeybindMutation,
+  actionLabel: string,
+  successMessage: string,
+) {
+  if (savingKeybind.value || keybindConfirmPending) return
+  keybindConfirmPending = true
+  let allowed = false
+  try {
+    allowed = await confirmIfCS2Running({
+      confirm: guardedShowConfirm,
+      actionLabel,
+    })
+  } finally {
+    keybindConfirmPending = false
+  }
+  if (!allowed) return
+
+  savingKeybind.value = true
+  try {
+    await saveManagedKeybind(req)
+    keybindSaveSeq.value++
+    await refreshAll()
+    emit('keybinds-changed')
+    showKeybindFeedback(successMessage, 'success')
+  } catch (err) {
+    showKeybindFeedback(err instanceof Error ? err.message : String(err), 'error')
+  } finally {
+    savingKeybind.value = false
+  }
+}
+
+function handleSaveKeybind(req: ManagedKeybindMutation) {
+  const msg =
+    req.unbind_previous_key &&
+    req.previous_key &&
+    req.previous_key.toLowerCase() !== req.key.toLowerCase()
+      ? `已将 ${req.key} 写入 autoexec.cfg，并解绑原按键 ${req.previous_key}`
+      : `已保存按键 ${req.key} 到 autoexec.cfg`
+  void runKeybindMutation(req, '保存改键到 autoexec.cfg', msg)
+}
+
+function handleUnbindKeybind(rawKey: string) {
+  void runKeybindMutation(
+    {
+      mode: 'unbind',
+      key: rawKey,
+      action: '',
+      previous_key: '',
+      unbind_previous_key: false,
+    },
+    `在 autoexec.cfg 中解绑按键 ${rawKey}`,
+    `已解绑按键 ${rawKey}（写入 autoexec.cfg）`,
+  )
+}
+
+function handleRemoveManagedKeybind(rawKey: string) {
+  void runKeybindMutation(
+    {
+      mode: 'remove',
+      key: rawKey,
+      action: '',
+      previous_key: '',
+      unbind_previous_key: false,
+    },
+    `还原按键 ${rawKey}`,
+    `已还原按键 ${rawKey}，恢复游戏原有设置`,
+  )
+}
+
+function handleClearManagedKeybinds() {
+  if (savingKeybind.value || keybindConfirmPending) return
+  const count = managedKeybindsState.value?.entries.length ?? 0
+  keybindConfirmPending = true
+  showConfirm({
+    title: '撤销全部改键',
+    message: `确定撤销 autoexec.cfg 里全部 ${count} 条改键吗？`,
+    detail: '只删这里改过的键，自动留份备份，不影响你手写的内容和游戏原配置。',
+    icon: 'warning',
+    confirmText: '确认撤销',
+    cancelText: '取消',
+    isDanger: true,
+    onCancel: () => {
+      keybindConfirmPending = false
+    },
+    onConfirm: async () => {
+      let allowed = false
+      try {
+        allowed = await confirmIfCS2Running({
+          confirm: guardedShowConfirm,
+          actionLabel: '撤销 autoexec.cfg 里的工具改键',
+        })
+      } finally {
+        keybindConfirmPending = false
+      }
+      if (!allowed) return
+      savingKeybind.value = true
+      try {
+        await clearManagedKeybinds()
+        keybindSaveSeq.value++
+        await refreshAll()
+        emit('keybinds-changed')
+        showKeybindFeedback('已撤销全部改键', 'success')
+      } catch (err) {
+        showKeybindFeedback(err instanceof Error ? err.message : String(err), 'error')
+      } finally {
+        savingKeybind.value = false
+      }
+    },
+  })
+}
+
+async function handleSaveScript(req: ManagedScriptMutation) {
+  if (savingScript.value || keybindConfirmPending) return
+  keybindConfirmPending = true
+  let allowed = false
+  try {
+    allowed = await confirmIfCS2Running({
+      confirm: guardedShowConfirm,
+      actionLabel: `保存脚本「${req.script.title || req.script.id}」到 autoexec.cfg`,
+    })
+  } finally {
+    keybindConfirmPending = false
+  }
+  if (!allowed) return
+
+  savingScript.value = true
+  try {
+    const report = await saveManagedScript(req)
+    scriptSaveSeq.value++
+    await refreshAll()
+    emit('keybinds-changed')
+    const boundHint =
+      report.bound_keys_affected?.length > 0
+        ? `，已绑到按键 ${report.bound_keys_affected.join('、')}`
+        : ''
+    showKeybindFeedback(`已保存脚本「${req.script.title || req.script.id}」${boundHint}`, 'success')
+  } catch (err) {
+    showKeybindFeedback(err instanceof Error ? err.message : String(err), 'error')
+  } finally {
+    savingScript.value = false
+  }
+}
+
+function handleDeleteScript(req: ManagedScriptDeleteRequest) {
+  if (savingScript.value || keybindConfirmPending) return
+  keybindConfirmPending = true
+  showConfirm({
+    title: `删除脚本「${req.id}」`,
+    message: req.remove_bound_keybinds
+      ? `确定删除脚本「${req.id}」，并顺带清掉绑了它的按键吗？`
+      : `确定从 autoexec.cfg 删除脚本「${req.id}」吗？`,
+    detail: '操作会自动留份备份，不影响你手写的 CFG 和游戏原配置。',
+    icon: 'warning',
+    confirmText: '确认删除',
+    cancelText: '取消',
+    isDanger: true,
+    onCancel: () => {
+      keybindConfirmPending = false
+    },
+    onConfirm: async () => {
+      let allowed = false
+      try {
+        allowed = await confirmIfCS2Running({
+          confirm: guardedShowConfirm,
+          actionLabel: `删除脚本「${req.id}」`,
+        })
+      } finally {
+        keybindConfirmPending = false
+      }
+      if (!allowed) return
+      savingScript.value = true
+      try {
+        await deleteManagedScript(req)
+        scriptSaveSeq.value++
+        await refreshAll()
+        emit('keybinds-changed')
+        showKeybindFeedback(`已删除脚本「${req.id}」`, 'success')
+      } catch (err) {
+        showKeybindFeedback(err instanceof Error ? err.message : String(err), 'error')
+      } finally {
+        savingScript.value = false
+      }
+    },
+  })
+}
+
+function handleClearManagedScripts() {
+  if (savingScript.value || keybindConfirmPending) return
+  const count = managedScriptsState.value?.scripts.length ?? 0
+  keybindConfirmPending = true
+  showConfirm({
+    title: '清空全部自定义脚本',
+    message: `确定清空 autoexec.cfg 里全部 ${count} 个自定义脚本吗？`,
+    detail: '绑了这些脚本的按键会顺带清掉，不影响你手写的内容和游戏原配置。',
+    icon: 'warning',
+    confirmText: '确认清空',
+    cancelText: '取消',
+    isDanger: true,
+    onCancel: () => {
+      keybindConfirmPending = false
+    },
+    onConfirm: async () => {
+      let allowed = false
+      try {
+        allowed = await confirmIfCS2Running({
+          confirm: guardedShowConfirm,
+          actionLabel: '清空自定义脚本',
+        })
+      } finally {
+        keybindConfirmPending = false
+      }
+      if (!allowed) return
+      savingScript.value = true
+      try {
+        await clearManagedScripts(true)
+        scriptSaveSeq.value++
+        await refreshAll()
+        emit('keybinds-changed')
+        showKeybindFeedback('已清空自定义脚本', 'success')
+      } catch (err) {
+        showKeybindFeedback(err instanceof Error ? err.message : String(err), 'error')
+      } finally {
+        savingScript.value = false
+      }
+    },
+  })
 }
 
 watch(
   () => [props.visible, props.accountId] as const,
-  ([vis]) => {
+  ([vis], prev) => {
+    const accountChanged = prev && prev[1] !== props.accountId
+    if (!vis || accountChanged) {
+      keybindConfirmPending = false
+      if (confirmState.value.visible) {
+        onConfirmModalCancel()
+      }
+    }
     if (vis) {
       activeTab.value = props.initialTab
+      keybindsSubView.value = 'binds'
       if (props.initialProfile) {
         profile.value = props.initialProfile
       }
@@ -178,6 +565,10 @@ watch(
   (next) => {
     if (next && !loading.value) {
       profile.value = next
+      if (props.visible) {
+        void fetchManagedKeybinds()
+        void fetchManagedScripts()
+      }
     }
   },
 )
@@ -217,171 +608,341 @@ watch(
 </script>
 
 <template>
-  <div v-if="visible" class="overview-modal-overlay" @click.self="emit('close')">
+  <div v-if="visible" class="modal-backdrop" @click.self="emit('close')">
     <div
       ref="modalContainerRef"
-      class="overview-modal-shell"
+      class="winui-dialog overview-dialog"
       role="dialog"
       aria-modal="true"
       aria-labelledby="config-overview-title"
       tabindex="-1"
     >
-      <!-- Header -->
-      <header class="overview-header">
-        <div class="overview-header-left">
-          <SvgIcon name="list" size="16" class="text-accent" />
-          <h3 id="config-overview-title" class="overview-title">账号配置总览</h3>
-          <span v-if="username || accountId" class="account-pill mono-font">
-            {{ username || accountId }}
-            <span v-if="username && accountId" class="account-pill-id">({{ accountId }})</span>
-          </span>
-          <span class="readonly-pill" title="严格只读解析，绝不修改任何 CS2 .vcfg 或 CFG 文件">
-            <SvgIcon name="shield" size="11" />
-            <span>只读解析</span>
-          </span>
+      <!-- Standard WinUI 3 Dialog Header (consistent with VideoSettingsModal / CrosshairModal) -->
+      <header class="winui-dialog-header">
+        <div class="header-content">
+          <div class="header-icon-box">
+            <SvgIcon name="sliders" :size="18" />
+          </div>
+          <div class="header-titles">
+            <div class="header-title-row">
+              <h3 id="config-overview-title" class="modal-title">账号配置总览</h3>
+              <span v-if="username || accountId" class="user-badge mono-font">
+                <SvgIcon name="user" :size="11" />
+                <span>{{ username || accountId }}</span>
+                <span v-if="username && accountId" class="account-id">({{ accountId }})</span>
+              </span>
+            </div>
+            <p class="modal-subtitle">查看账号游戏配置，改键与脚本只写 autoexec.cfg、不改原配置</p>
+          </div>
         </div>
-        <div class="overview-header-right">
+
+        <div class="header-right">
           <button
-            class="btn-winui-subtle"
+            type="button"
+            class="btn btn-secondary btn-sm"
             :disabled="activeTab === 'compare' ? compareLoading : (loading || doctorLoading)"
-            :title="activeTab === 'compare' ? '重新比对两个账号的语义配置差异' : '重新读取四层配置与配置体检'"
+            :title="activeTab === 'compare' ? '重新对比两个账号的配置' : '重新读取配置并检查'"
             @click="handleRefreshActiveTab"
           >
-            <SvgIcon name="refresh" size="13" />
+            <SvgIcon name="refresh" :size="13" />
             <span>刷新</span>
           </button>
-          <button class="btn-close-icon" title="关闭 (Esc)" data-autofocus @click="emit('close')">
-            <SvgIcon name="close" size="14" />
+          <button
+            type="button"
+            class="winui-close-btn"
+            title="关闭 (Esc)"
+            data-autofocus
+            @click="emit('close')"
+          >
+            <SvgIcon name="close" :size="14" />
           </button>
         </div>
       </header>
 
-      <!-- Pivot Tabs -->
-      <nav class="overview-tabs" role="tablist" aria-label="配置检视视图">
-        <button
-          role="tab"
-          :aria-selected="activeTab === 'overview'"
-          class="overview-tab-btn"
-          :class="{ active: activeTab === 'overview' }"
-          data-testid="tab-btn-overview"
-          @click="activeTab = 'overview'"
+      <!-- Feedback Toast Banner (identical to VideoSettingsModal) -->
+      <transition name="toast-fade">
+        <div
+          v-if="keybindFeedback"
+          class="toast-banner"
+          :class="keybindFeedbackType"
+          data-testid="keybind-feedback-banner"
         >
-          <SvgIcon name="list" size="13" />
-          <span>总览</span>
-        </button>
-        <button
-          role="tab"
-          :aria-selected="activeTab === 'compare'"
-          class="overview-tab-btn"
-          :class="{ active: activeTab === 'compare' }"
-          data-testid="tab-compare"
-          @click="activeTab = 'compare'"
-        >
-          <SvgIcon name="columns" size="13" />
-          <span>跨账号对比</span>
-        </button>
-        <button
-          role="tab"
-          :aria-selected="activeTab === 'doctor'"
-          class="overview-tab-btn"
-          :class="{ active: activeTab === 'doctor' }"
-          data-testid="tab-btn-doctor"
-          @click="activeTab = 'doctor'"
-        >
-          <SvgIcon name="shield" size="13" />
-          <span>配置体检</span>
-          <span
-            v-if="doctorReport && doctorReport.warning_count > 0"
-            class="tab-doctor-badge warning"
-          >
-            {{ doctorReport.warning_count }}
-          </span>
-          <span
-            v-else-if="doctorReport && doctorReport.suggestion_count > 0"
-            class="tab-doctor-badge suggestion"
-          >
-            {{ doctorReport.suggestion_count }}
-          </span>
-          <span
-            v-else-if="doctorReport && doctorReport.healthy"
-            class="tab-doctor-dot healthy"
-            title="配置健康"
-          ></span>
-        </button>
-      </nav>
-
-      <!-- Body -->
-      <div class="overview-body">
-        <ConfigOverviewTabView
-          v-if="activeTab === 'overview'"
-          :profile="profile"
-          :loading="loading"
-          :error="loadError"
-          :crosshair-summary-text="crosshairSummaryText"
-          @open-viewmodel="emit('open-viewmodel')"
-          @open-crosshair="emit('open-crosshair')"
-        />
-
-        <div v-else-if="activeTab === 'compare'" class="compare-tab-pane" data-testid="compare-tab-pane">
-          <div class="compare-picker-bar">
-            <div class="compare-side-chip">
-              <span class="compare-side-label">当前账号</span>
-              <span class="compare-side-value mono-font">{{ compareLeftTitle }}</span>
-            </div>
-            <span class="compare-vs-badge">VS</span>
-            <div class="compare-target-wrap">
-              <label class="compare-side-label" for="compare-target-account">对比账号</label>
-              <select
-                id="compare-target-account"
-                v-model="compareTargetId"
-                data-testid="compare-target-select"
-                class="compare-target-select"
-                :disabled="otherAccounts.length === 0"
-              >
-                <option v-if="otherAccounts.length === 0" value="">暂无其他本地账号</option>
-                <option
-                  v-for="acct in otherAccounts"
-                  :key="acct.account_id"
-                  :value="acct.account_id"
-                >
-                  {{ acct.username ? `${acct.username} (${acct.account_id})` : acct.account_id }}
-                </option>
-              </select>
-            </div>
-          </div>
-
-          <div v-if="otherAccounts.length === 0" class="overview-state-box">
-            <SvgIcon name="info" size="15" />
-            <span>仅检测到当前一个本地 Steam 账号，登录或扫描其他本地账号后即可在此进行跨账号语义对比。</span>
-          </div>
-
-          <SemanticDiffPanel
-            v-else
-            :report="compareReport"
-            :loading="compareLoading"
-            :error="compareError"
-            :left-title="compareLeftTitle"
-            :right-title="compareRightTitle"
-          />
+          <SvgIcon :name="keybindFeedbackType === 'error' ? 'alert-triangle' : 'check'" :size="14" />
+          <span>{{ keybindFeedback }}</span>
         </div>
+      </transition>
 
-        <ConfigDoctorPanel
-          v-else-if="activeTab === 'doctor'"
-          :account-id="accountId"
-          :report="doctorReport"
-          :loading="doctorLoading"
-          :error="doctorError"
-          @refresh="fetchDoctorReport"
-          @open-cfg-file="(file) => emit('open-cfg-file', file)"
-          @focus-launch-options="emit('focus-launch-options')"
-        />
+      <!-- Main WinUI 3 NavigationView Split: Left Flat Rail + Right Focused Pane -->
+      <div class="overview-workspace">
+        <aside class="nav-rail" aria-label="配置总览导航">
+          <nav class="nav-list" role="tablist" aria-orientation="vertical">
+            <div class="nav-group-label">账号配置</div>
+
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="activeTab === 'overview'"
+              class="nav-item"
+              :class="{ active: activeTab === 'overview' }"
+              data-testid="tab-btn-overview"
+              @click="selectNav('overview')"
+            >
+              <SvgIcon name="list" :size="15" class="nav-icon" />
+              <span class="nav-label">参数总览</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="activeTab === 'keybinds' && keybindsSubView === 'binds'"
+              class="nav-item"
+              :class="{ active: activeTab === 'keybinds' && keybindsSubView === 'binds' }"
+              data-testid="tab-btn-keybinds"
+              @click="selectNav('keybinds', 'binds')"
+            >
+              <SvgIcon name="key" :size="15" class="nav-icon" />
+              <span class="nav-label">按键绑定</span>
+              <span
+                v-if="activeBindingsCount > 0"
+                class="nav-count mono-font"
+                :class="{ accent: (managedKeybindsState?.entries.length ?? 0) > 0 }"
+                :title="(managedKeybindsState?.entries.length ?? 0) > 0 ? `含 ${managedKeybindsState?.entries.length} 条工具改键` : undefined"
+              >
+                {{ activeBindingsCount }}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="activeTab === 'keybinds' && keybindsSubView === 'scripts'"
+              class="nav-item"
+              :class="{ active: activeTab === 'keybinds' && keybindsSubView === 'scripts' }"
+              data-testid="subtab-scripts"
+              @click="selectNav('keybinds', 'scripts')"
+            >
+              <SvgIcon name="zap" :size="15" class="nav-icon" />
+              <span class="nav-label">自定义脚本</span>
+              <span v-if="totalScriptsNavCount > 0" class="nav-count mono-font">
+                {{ totalScriptsNavCount }}
+              </span>
+            </button>
+
+            <div class="nav-divider"></div>
+            <div class="nav-group-label">检查与对比</div>
+
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="activeTab === 'doctor'"
+              class="nav-item"
+              :class="{ active: activeTab === 'doctor' }"
+              data-testid="tab-btn-doctor"
+              @click="selectNav('doctor')"
+            >
+              <SvgIcon name="shield" :size="15" class="nav-icon" />
+              <span class="nav-label">配置检查</span>
+              <span
+                v-if="doctorReport && doctorReport.warning_count > 0"
+                class="nav-badge warning"
+              >
+                {{ doctorReport.warning_count }}
+              </span>
+              <span
+                v-else-if="doctorReport && doctorReport.suggestion_count > 0"
+                class="nav-badge suggestion"
+              >
+                {{ doctorReport.suggestion_count }}
+              </span>
+              <span
+                v-else-if="doctorReport && doctorReport.healthy"
+                class="nav-status-dot healthy"
+                title="配置健康"
+              ></span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="activeTab === 'compare'"
+              class="nav-item"
+              :class="{ active: activeTab === 'compare' }"
+              data-testid="tab-compare"
+              @click="selectNav('compare')"
+            >
+              <SvgIcon name="columns" :size="15" class="nav-icon" />
+              <span class="nav-label">跨账号对比</span>
+            </button>
+          </nav>
+
+          <!-- Pinned Quiet autoexec.cfg Status Card -->
+          <div class="nav-footer" data-testid="managed-bind-bar">
+            <div class="autoexec-foot-head">
+              <span class="autoexec-foot-title mono-font">autoexec.cfg</span>
+              <span
+                v-if="!autoexecMissingLaunch"
+                class="autoexec-foot-state ok"
+                title="当前账号启动项已包含 +exec autoexec.cfg"
+              >
+                <span class="foot-dot ok"></span>
+                <span>+exec 正常</span>
+              </span>
+              <button
+                v-else
+                type="button"
+                class="autoexec-foot-state warn clickable"
+                data-testid="managed-jump-launch"
+                title="点击前往启动项设置添加 +exec autoexec.cfg"
+                @click="emit('focus-launch-options')"
+              >
+                <span class="foot-dot warn"></span>
+                <span>缺 +exec</span>
+              </button>
+            </div>
+
+            <button
+              v-if="hasMalformedAutoexecBlock"
+              type="button"
+              class="autoexec-foot-error"
+              data-testid="managed-malformed-banner"
+              @click="emit('open-cfg-file', 'autoexec.cfg')"
+            >
+              <SvgIcon name="alert-triangle" :size="12" />
+              <span>区块异常 · 去修复</span>
+            </button>
+
+            <button
+              v-if="autoexecExists"
+              type="button"
+              class="btn btn-secondary btn-sm nav-foot-btn"
+              data-testid="btn-open-autoexec-cfg"
+              @click="emit('open-cfg-file', 'autoexec.cfg')"
+            >
+              <SvgIcon name="file-text" :size="12" />
+              <span>打开 autoexec.cfg</span>
+            </button>
+          </div>
+        </aside>
+
+        <!-- Focused Right Content Pane -->
+        <main class="overview-content">
+          <ConfigOverviewTabView
+            v-if="activeTab === 'overview'"
+            :profile="profile"
+            :loading="loading"
+            :error="loadError"
+            :crosshair-summary-text="crosshairSummaryText"
+            :managed-state="managedKeybindsState"
+            @open-viewmodel="emit('open-viewmodel')"
+            @open-crosshair="emit('open-crosshair')"
+            @open-keybinds="selectNav('keybinds', 'binds')"
+            @focus-launch-options="emit('focus-launch-options')"
+          />
+
+          <KeybindsAndScriptsTab
+            v-else-if="activeTab === 'keybinds'"
+            :active-sub-view="keybindsSubView"
+            :profile="profile"
+            :loading="loading"
+            :error="loadError"
+            :managed-state="managedKeybindsState"
+            :managed-scripts-state="managedScriptsState"
+            :saving-keybind="savingKeybind"
+            :saving-script="savingScript"
+            :keybind-save-seq="keybindSaveSeq"
+            :script-save-seq="scriptSaveSeq"
+            @update:active-sub-view="(v) => (keybindsSubView = v)"
+            @save-keybind="handleSaveKeybind"
+            @unbind-keybind="handleUnbindKeybind"
+            @remove-managed-keybind="handleRemoveManagedKeybind"
+            @clear-managed-keybinds="handleClearManagedKeybinds"
+            @save-script="handleSaveScript"
+            @delete-script="handleDeleteScript"
+            @clear-managed-scripts="handleClearManagedScripts"
+            @open-cfg-file="(file) => emit('open-cfg-file', file)"
+            @focus-launch-options="emit('focus-launch-options')"
+          />
+
+          <div v-else-if="activeTab === 'compare'" class="compare-tab-pane" data-testid="compare-tab-pane">
+            <div class="pane-header">
+              <div class="pane-title-group">
+                <h4 class="pane-title">跨账号对比</h4>
+                <span class="pane-sub">对比当前账号与本机其他 Steam 账号的生效配置</span>
+              </div>
+              <div class="compare-picker-inline">
+                <span class="compare-side-text mono-font">{{ compareLeftTitle }}</span>
+                <span class="compare-vs">VS</span>
+                <select
+                  id="compare-target-account"
+                  v-model="compareTargetId"
+                  aria-label="选择对比账号"
+                  data-testid="compare-target-select"
+                  class="select-control compare-select"
+                  :disabled="otherAccounts.length === 0"
+                >
+                  <option v-if="otherAccounts.length === 0" value="">暂无其他本地账号</option>
+                  <option
+                    v-for="acct in otherAccounts"
+                    :key="acct.account_id"
+                    :value="acct.account_id"
+                  >
+                    {{ acct.username ? `${acct.username} (${acct.account_id})` : acct.account_id }}
+                  </option>
+                </select>
+              </div>
+            </div>
+
+            <div v-if="otherAccounts.length === 0" class="empty-state-card">
+              <SvgIcon name="info" :size="16" />
+              <span>目前只有一个本地 Steam 账号，登录其他账号后就能在这里对比配置。</span>
+            </div>
+
+            <SemanticDiffPanel
+              v-else
+              :report="compareReport"
+              :loading="compareLoading"
+              :error="compareError"
+              :left-title="compareLeftTitle"
+              :right-title="compareRightTitle"
+            />
+          </div>
+
+          <ConfigDoctorPanel
+            v-else-if="activeTab === 'doctor'"
+            :account-id="accountId"
+            :report="doctorReport"
+            :loading="doctorLoading"
+            :error="doctorError"
+            @refresh="fetchDoctorReport"
+            @open-cfg-file="(file) => emit('open-cfg-file', file)"
+            @focus-launch-options="emit('focus-launch-options')"
+            @open-keybinds="selectNav('keybinds', 'binds')"
+          />
+        </main>
       </div>
     </div>
+
+    <ConfirmModal
+      :visible="confirmState.visible"
+      :title="confirmState.title"
+      :message="confirmState.message"
+      :detail="confirmState.detail"
+      :icon="confirmState.icon"
+      :confirm-text="confirmState.confirmText"
+      :cancel-text="confirmState.cancelText"
+      :is-danger="confirmState.isDanger"
+      :show-cancel="confirmState.showCancel"
+      :prompt="confirmState.prompt"
+      :prompt-placeholder="confirmState.promptPlaceholder"
+      :prompt-default="confirmState.promptDefault"
+      @confirm="onConfirmModalConfirm"
+      @cancel="onConfirmModalCancel"
+    />
   </div>
 </template>
 
 <style scoped>
-.overview-modal-overlay {
+.modal-backdrop {
   position: fixed;
   inset: 0;
   z-index: 1200;
@@ -392,279 +953,496 @@ watch(
   padding: 16px;
 }
 
-.overview-modal-shell {
-  width: min(980px, 95vw);
-  height: min(636px, 92vh);
-  background: var(--bg-surface);
-  border: 1px solid var(--stroke-2);
-  border-radius: var(--radius-card);
+.winui-dialog.overview-dialog {
+  width: clamp(960px, 90vw, 1680px);
+  max-width: calc(100vw - 32px);
+  height: clamp(600px, 90vh, 1180px);
+  max-height: calc(100vh - 32px);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-dialog);
   display: flex;
   flex-direction: column;
   overflow: hidden;
   outline: none;
+  animation: dialog-pop 0.16s var(--ease-standard);
 }
 
-.overview-header {
+@keyframes dialog-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* ---- Standard WinUI 3 Dialog Header (matches VideoSettingsModal) ---- */
+.winui-dialog-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 12px 16px;
-  background: var(--bg-surface-alt);
-  border-bottom: 1px solid var(--divider);
+  gap: 16px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--surface-1);
   flex-shrink: 0;
 }
 
-.overview-header-left,
-.overview-header-right {
+.header-content {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
   min-width: 0;
 }
 
-.overview-title {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--color-text);
-}
-
-.account-pill {
-  font-size: 12px;
-  color: var(--color-text-secondary);
-  background: var(--surface-3);
-  border: 1px solid var(--stroke-1);
-  border-radius: var(--radius-pill);
-  padding: 2px 8px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 260px;
-}
-
-.account-pill-id {
-  color: var(--color-text-muted);
-}
-
-.readonly-pill {
-  display: inline-flex;
+.header-icon-box {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-control);
+  background: var(--accent-subtle);
+  border: 1px solid var(--tone-accent-mid);
+  color: var(--accent-light);
+  display: flex;
   align-items: center;
-  gap: 4px;
-  font-size: 11px;
-  color: #b6e8af;
-  background: var(--status-success-fill);
-  border: 1px solid var(--status-success-stroke);
-  border-radius: var(--radius-pill);
-  padding: 2px 7px;
+  justify-content: center;
   flex-shrink: 0;
 }
 
-.btn-winui-subtle {
-  height: 28px;
-  padding: 0 10px;
-  border-radius: var(--radius-control);
-  background: var(--bg-control);
-  border: 1px solid var(--border-control);
+.header-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.header-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.modal-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
   color: var(--color-text);
+  white-space: nowrap;
+}
+
+.modal-subtitle {
+  margin: 0;
   font-size: 12px;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.user-badge {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--accent-light);
+  background: var(--accent-subtle);
+  border: 1px solid var(--tone-accent-mid);
+  padding: 1px 8px;
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 280px;
+}
+
+.account-id {
+  color: var(--color-text-muted);
+  font-weight: 400;
+}
+
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.winui-close-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-control);
+  background: transparent;
+  border: none;
+  color: var(--color-text-muted);
   cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   transition: var(--transition-fast);
 }
 
-.btn-winui-subtle:hover:not(:disabled) {
-  background: var(--bg-control-hover);
-  border-color: var(--border-control-hover);
-}
-
-.btn-winui-subtle:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.btn-close-icon {
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-control);
-  background: transparent;
-  border: 1px solid transparent;
-  color: var(--color-text-secondary);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-}
-
-.btn-close-icon:hover {
+.winui-close-btn:hover {
   background: var(--surface-4);
   color: var(--color-text);
 }
 
-.overview-tabs {
+/* ---- Toast Banner ---- */
+.toast-banner {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 6px 16px 0;
-  border-bottom: 1px solid var(--divider);
-  background: var(--bg-surface);
+  gap: 8px;
+  padding: 8px 20px;
+  font-size: 12px;
+  font-weight: 500;
   flex-shrink: 0;
 }
 
-.overview-tab-btn {
-  display: inline-flex;
+.toast-banner.success {
+  background: var(--status-success-fill);
+  color: var(--level-success);
+  border-bottom: 1px solid var(--status-success-stroke);
+}
+
+.toast-banner.error {
+  background: var(--status-error-fill);
+  color: var(--level-error);
+  border-bottom: 1px solid var(--status-error-stroke);
+}
+
+.toast-fade-enter-active,
+.toast-fade-leave-active {
+  transition: opacity 0.16s var(--ease-standard);
+}
+
+.toast-fade-enter-from,
+.toast-fade-leave-to {
+  opacity: 0;
+}
+
+/* ---- WinUI 3 Master-Detail Workspace ---- */
+.overview-workspace {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.nav-rail {
+  width: 196px;
+  flex-shrink: 0;
+  background: var(--bg-app-alt);
+  border-right: 1px solid var(--border-color);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 12px 8px;
+  gap: 12px;
+}
+
+.nav-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nav-group-label {
+  padding: 6px 10px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+  letter-spacing: 0.3px;
+}
+
+.nav-divider {
+  height: 1px;
+  background: var(--divider);
+  margin: 8px 10px 4px;
+}
+
+.nav-item {
+  position: relative;
+  display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 12px 8px;
+  gap: 10px;
+  height: 36px;
+  padding: 0 10px 0 12px;
   border: none;
-  border-bottom: 2px solid transparent;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--color-text-secondary);
+  font-family: var(--font-sans);
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 400;
+  text-align: left;
   cursor: pointer;
   transition: var(--transition-fast);
 }
 
-.overview-tab-btn:hover {
+.nav-item:hover {
+  background: var(--bg-control);
   color: var(--color-text);
 }
 
-.overview-tab-btn.active {
-  color: var(--accent-light);
-  border-bottom-color: var(--accent-light);
+.nav-item.active {
+  background: var(--bg-control-hover);
+  color: var(--color-text);
+  font-weight: 600;
 }
 
-.tab-doctor-badge {
+/* Iconic Windows 11 3px Fluent vertical indicator pill */
+.nav-item.active::before {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 9px;
+  bottom: 9px;
+  width: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-light);
+}
+
+.nav-icon {
+  color: var(--color-text-muted);
+  flex-shrink: 0;
+}
+
+.nav-item.active .nav-icon {
+  color: var(--accent-light);
+}
+
+.nav-label {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nav-count {
+  font-size: 11px;
+  color: var(--color-text-muted);
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+}
+
+.nav-count.accent {
+  color: var(--accent-light);
+  background: var(--accent-subtle);
+}
+
+.nav-badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 16px;
-  height: 16px;
+  min-width: 18px;
+  height: 18px;
   padding: 0 5px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   font-size: 10.5px;
-  font-weight: 700;
-  line-height: 1;
+  font-weight: 600;
 }
 
-.tab-doctor-badge.warning {
-  background: rgba(245, 158, 11, 0.2);
-  color: #ffd35c;
-  border: 1px solid rgba(245, 158, 11, 0.45);
+.nav-badge.warning {
+  color: var(--level-warning);
+  background: var(--status-warning-fill);
+  border: 1px solid var(--status-warning-stroke);
 }
 
-.tab-doctor-badge.suggestion {
-  background: rgba(56, 189, 248, 0.2);
+.nav-badge.suggestion {
   color: var(--accent-light);
-  border: 1px solid rgba(56, 189, 248, 0.4);
+  background: var(--tone-info-weak);
+  border: 1px solid var(--tone-info-stroke);
 }
 
-.tab-doctor-dot.healthy {
+.nav-status-dot.healthy {
   width: 7px;
   height: 7px;
-  border-radius: 50%;
-  background: #34d399;
+  border-radius: var(--radius-pill);
+  background: var(--level-success);
+  flex-shrink: 0;
 }
 
-.overview-body {
+/* Pinned quiet autoexec status footer in left rail */
+.nav-footer {
+  padding: 10px;
+  border-radius: var(--radius-control);
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.autoexec-foot-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.autoexec-foot-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+.autoexec-foot-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  border: none;
+  background: transparent;
+  padding: 0;
+}
+
+.autoexec-foot-state.ok {
+  color: var(--level-success);
+}
+
+.autoexec-foot-state.warn {
+  color: var(--level-warning);
+}
+
+.autoexec-foot-state.clickable {
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.foot-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  flex-shrink: 0;
+}
+
+.foot-dot.ok {
+  background: var(--level-success);
+}
+
+.foot-dot.warn {
+  background: var(--level-warning);
+}
+
+.autoexec-foot-error {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--status-error-stroke);
+  background: var(--status-error-fill);
+  color: var(--level-error);
+  font-size: 11px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.nav-foot-btn {
+  width: 100%;
+  justify-content: center;
+  font-size: 11.5px;
+}
+
+/* ---- Right Focused Content Area ---- */
+.overview-content {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   overflow-y: auto;
-  padding: 14px 16px 20px;
+  padding: 18px 24px 24px;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---- Cross-Account Compare Pane Header ---- */
+.compare-tab-pane {
   display: flex;
   flex-direction: column;
   gap: 14px;
 }
 
-.overview-state-box {
-  padding: 36px 20px;
-  text-align: center;
+.pane-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.pane-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pane-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.pane-sub {
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
+.compare-picker-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.compare-side-text {
+  font-size: 12px;
   color: var(--color-text-secondary);
+  padding: 4px 8px;
+  border-radius: var(--radius-control);
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+}
+
+.compare-vs {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+}
+
+.compare-select {
+  height: var(--control-height-sm);
+  min-width: 190px;
+  max-width: 280px;
+  font-size: 12px;
+}
+
+.empty-state-card {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
-}
-
-.mono-font {
-  font-family: var(--font-mono);
-}
-
-.text-accent {
-  color: var(--accent-light);
-}
-
-.compare-tab-pane {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.compare-picker-bar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  padding: 10px 12px;
-  border-radius: 6px;
+  padding: 36px 20px;
+  border-radius: var(--radius-card);
+  background: var(--bg-card);
   border: 1px solid var(--border-color);
-  background: var(--bg-surface);
-}
-
-.compare-side-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: 5px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-}
-
-.compare-side-label {
-  font-size: 11.5px;
   color: var(--color-text-secondary);
+  font-size: 13px;
 }
 
-.compare-side-value {
-  font-size: 12px;
-  color: var(--color-text);
-  font-weight: 500;
-}
-
-.compare-vs-badge {
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--accent-light);
-  letter-spacing: 0.06em;
-}
-
-.compare-target-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  flex: 1;
-  min-width: 220px;
-}
-
-.compare-target-select {
-  height: 28px;
-  min-width: 200px;
-  max-width: 340px;
-  flex: 1;
-  padding: 0 8px;
-  border-radius: 5px;
-  border: 1px solid var(--border-control);
-  background: var(--bg-control);
-  color: var(--color-text);
-  font-size: 12px;
-  outline: none;
-}
-
-.compare-target-select:focus {
-  border-color: rgba(96, 205, 255, 0.6);
+@media (max-width: 820px) {
+  .nav-rail {
+    width: 168px;
+  }
+  .overview-content {
+    padding: 14px 16px 20px;
+  }
 }
 </style>

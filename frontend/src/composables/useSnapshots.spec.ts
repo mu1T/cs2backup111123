@@ -103,7 +103,7 @@ describe('useSnapshots', () => {
       expect(h.createSnapshot).toHaveBeenCalledWith('123', '开黑前')
       expect(api.note.value).toBe('')
       expect(reloadBackedUpAccounts).toHaveBeenCalledTimes(1)
-      expect(showMessage).toHaveBeenCalledWith('成功为账号 [123] 创建快照 [snap_1]！')
+      expect(showMessage).toHaveBeenCalledWith('已为账号 [123] 创建快照 [snap_1]')
       expect(setBusy).toHaveBeenLastCalledWith(false)
     })
 
@@ -284,11 +284,11 @@ describe('useSnapshots', () => {
 
       await api.togglePin('123', SNAP)
       expect(api.list.value[0].pinned).toBe(true)
-      expect(showMessage).toHaveBeenLastCalledWith('已将快照 [snap_1] 设为置顶快照（豁免自动清理）')
+      expect(showMessage).toHaveBeenLastCalledWith('已置顶快照 [snap_1]（自动清理时跳过）')
 
       await api.togglePin('123', api.list.value[0])
       expect(api.list.value[0].pinned).toBe(false)
-      expect(showMessage).toHaveBeenLastCalledWith('已取消快照 [snap_1] 的置顶状态')
+      expect(showMessage).toHaveBeenLastCalledWith('已取消快照 [snap_1] 的置顶')
     })
   })
 

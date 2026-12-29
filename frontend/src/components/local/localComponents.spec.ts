@@ -211,18 +211,14 @@ describe('LocalBackupView extracted components', () => {
     })
 
     const buttons = wrapper.findAll('.command-bar-btn')
-    expect(buttons).toHaveLength(4)
+    expect(buttons).toHaveLength(2)
     expect(buttons.every((b) => b.attributes('disabled') !== undefined)).toBe(true)
     expect(wrapper.find('.command-badge').text()).toBe('3')
 
     await wrapper.setProps({ hasSelectedUser: true })
     await buttons[0].trigger('click')
     await buttons[1].trigger('click')
-    await buttons[2].trigger('click')
-    await buttons[3].trigger('click')
 
-    expect(wrapper.emitted('open-video')).toHaveLength(1)
-    expect(wrapper.emitted('open-launch-options')).toHaveLength(1)
     expect(wrapper.emitted('open-text-editor')).toHaveLength(1)
     expect(wrapper.emitted('open-snapshots')).toHaveLength(1)
     wrapper.unmount()

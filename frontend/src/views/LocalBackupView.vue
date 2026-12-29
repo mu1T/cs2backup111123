@@ -127,14 +127,21 @@ const {
   load: loadConfigOverview,
 } = useConfigOverview()
 
+// 从配置总览打开 autoexec.cfg 或启动项时保留配置总览在底层，
+// 关闭子弹窗后直接回到上一级页面（子弹窗 z-index 均高于配置总览，且由 modalStack/a11y LIFO 栈管理）。
 const handleOpenCfgFromDoctor = (filename: string) => {
-  closeConfigOverview()
   openTextEditor(filename, 'game')
 }
 
 const handleFocusLaunchOptionsFromDoctor = () => {
-  closeConfigOverview()
   openLaunchOptionsModal()
+}
+
+const handleKeybindsChanged = () => {
+  void loadCfgFiles()
+  if (selectedAccountId.value && selectedAccountId.value !== 'game_cfg') {
+    void loadConfigOverview(selectedAccountId.value)
+  }
 }
 
 // 三个路径（Steam / 备份 / 手动 CS2 目录）与「打开资源管理器」。
@@ -765,8 +772,6 @@ onUnmounted(() => {
         <LocalCommandBar
           :has-selected-user="Boolean(selectedUser)"
           :snapshot-count="snapshots.length"
-          @open-video="openVideoModal"
-          @open-launch-options="openLaunchOptionsModal"
           @open-text-editor="() => openTextEditor(undefined, 'user')"
           @open-snapshots="openSnapshotsModal"
         />
@@ -789,14 +794,17 @@ onUnmounted(() => {
             @copy-account-id="(id: string) => handleCopyAccountId(id, id)"
             @copy-steam64="(id: string) => handleCopySteam64(id)"
             @copy-launch-options="handleCopyLaunchOptions"
+            @open-launch-options="openLaunchOptionsModal"
             @toggle-readonly="handleToggleReadOnlyLock"
             @apply-default-preset="handleApplyDefaultVideoPresetQuick()"
+            @open-video="openVideoModal"
             @backup="handleBackupSelectedUser"
             @restore="openRestoreSourceModal"
             @rollback="handleRollbackUser"
             @open-crosshair="openCrosshairModal"
             @open-viewmodel="openViewmodelModal"
             @open-overview="openConfigOverview('overview')"
+            @open-keybinds="openConfigOverview('keybinds')"
             @open-doctor="openConfigOverview('doctor')"
           />
 
@@ -806,7 +814,7 @@ onUnmounted(() => {
               <SvgIcon name="user" size="32" />
             </div>
             <h4 class="placeholder-title">未选中 Steam 账号</h4>
-            <p class="placeholder-desc">请在左侧列表选择一个 Steam 账号，或使用下方路径设置自动检测 Steam 安装目录。</p>
+            <p class="placeholder-desc">请在左侧选一个 Steam 账号，或点顶部「设置」自动查找 Steam 目录。</p>
           </div>
 
           <!-- Card 2: 游戏通用 CFG -->
@@ -901,6 +909,7 @@ onUnmounted(() => {
       @open-crosshair="openCrosshairModal"
       @open-cfg-file="handleOpenCfgFromDoctor"
       @focus-launch-options="handleFocusLaunchOptionsFromDoctor"
+      @keybinds-changed="handleKeybindsChanged"
     />
 
     <!-- Snapshots & Diff Modal Dialog -->

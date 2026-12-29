@@ -557,7 +557,7 @@ const COMPETITIVE_ACTION_MAP: Record<string, string> = {
   clutch_mode_toggle: '残局静音开关',
   callvote: '发起投票',
   show_loadout_toggle: '切换装备栏常显',
-  '<unbound>': '已解绑（无动作）',
+  '<unbound>': '已解绑',
 }
 
 const BUY_ITEM_LABELS: Record<string, string> = {
@@ -628,7 +628,7 @@ function translateSingleToken(
       const hint = translateCompoundBody(aliasMatch.body, aliases, false)
       return {
         tier: 'alias',
-        label: hint ? `自定义别名（${hint}）` : `自定义别名：${aliasMatch.name}`,
+        label: hint ? `别名（${hint}）` : `别名：${aliasMatch.name}`,
         aliasName: aliasMatch.name,
         aliasBody: aliasMatch.body,
         aliasHint: hint,
@@ -754,28 +754,28 @@ export function describeConfigSource(source: string, sourceFile?: string): Sourc
         label: sourceFile || 'autoexec.cfg',
         shortLabel: sourceFile && sourceFile !== 'autoexec.cfg' ? sourceFile : 'autoexec.cfg',
         tone: 'autoexec',
-        tooltip: `由游戏目录 ${sourceFile || 'autoexec.cfg'} 覆盖生效`,
+        tooltip: `由 ${sourceFile || 'autoexec.cfg'} 覆盖生效`,
       }
     case 'launch_exec':
       return {
         label: sourceFile ? `+exec ${sourceFile}` : '启动项 +exec',
         shortLabel: sourceFile ? `+exec ${sourceFile}` : '+exec',
         tone: 'launch',
-        tooltip: `由 Steam 启动项 +exec ${sourceFile || ''} 加载生效`,
+        tooltip: `由 Steam 启动项 +exec ${sourceFile || ''} 加载`,
       }
     case 'launch_cvar':
       return {
         label: '启动项 +cvar',
         shortLabel: '启动项',
         tone: 'launch',
-        tooltip: '由 Steam 启动项直接传入 (+指令) 覆盖生效，优先级最高',
+        tooltip: '由 Steam 启动项传入，优先级最高',
       }
     case 'user_convars':
       return {
         label: 'user_convars',
         shortLabel: '账号配置',
         tone: 'user',
-        tooltip: '来自 Steam Cloud 账号配置 (cs2_user_convars_0_slot0.vcfg)',
+        tooltip: '来自账号配置 (cs2_user_convars_0_slot0.vcfg)',
       }
     case 'user_keys':
       return {
@@ -794,9 +794,9 @@ export function describeConfigSource(source: string, sourceFile?: string): Sourc
     default:
       return {
         label: 'default',
-        shortLabel: '引擎默认',
+        shortLabel: '游戏默认',
         tone: 'default',
-        tooltip: '未在配置文件中覆盖，使用 CS2 引擎默认值',
+        tooltip: '未在配置中修改，使用游戏默认值',
       }
   }
 }
@@ -887,7 +887,7 @@ const NET_BUFFER_LABELS: Record<string, string> = {
 export const MOUSE_SECTION_FIELDS: OverviewFieldSpec[] = [
   { key: 'sensitivity', label: '鼠标灵敏度', format: (v) => formatNumericDisplay(v, 4) },
   { key: 'zoom_sensitivity_ratio', label: '开镜灵敏度倍率', format: (v) => formatNumericDisplay(v, 4) },
-  { key: 'm_yaw', label: '水平偏航系数 (m_yaw)', format: (v) => formatNumericDisplay(v, 5) },
+  { key: 'm_yaw', label: '横向灵敏度比例 (m_yaw)', format: (v) => formatNumericDisplay(v, 5) },
   { key: 'sensitivity_y_scale', label: '垂直灵敏度比例', format: (v) => formatNumericDisplay(v, 4) },
 ]
 
@@ -908,10 +908,10 @@ export const NETWORK_TELEMETRY_SECTION_FIELDS: OverviewFieldSpec[] = [
   { key: 'cl_predict_head_shot_fx', label: '命中爆头伤害预测', format: formatBoolDisplay },
   { key: 'cl_predict_kill_ragdolls', label: '击杀布娃娃预测', format: formatBoolDisplay },
   { key: 'cl_net_buffer_ticks', label: '抖动缓冲 (Tick)', format: (v) => NET_BUFFER_LABELS[v.trim()] ?? v },
-  { key: 'cl_hud_telemetry_frametime_show', label: '帧时间 / FPS 遥测', format: (v) => TELEMETRY_SHOW_LABELS[v.trim()] ?? v },
-  { key: 'cl_hud_telemetry_ping_show', label: '网络延迟 (Ping) 遥测', format: (v) => TELEMETRY_SHOW_LABELS[v.trim()] ?? v },
-  { key: 'cl_hud_telemetry_net_misdelivery_show', label: '丢包 / 抖动遥测', format: (v) => TELEMETRY_SHOW_LABELS[v.trim()] ?? v },
-  { key: 'cl_hud_telemetry_net_detailed', label: '详细网络遥测图', format: formatBoolDisplay },
+  { key: 'cl_hud_telemetry_frametime_show', label: '帧数 / 帧时间显示', format: (v) => TELEMETRY_SHOW_LABELS[v.trim()] ?? v },
+  { key: 'cl_hud_telemetry_ping_show', label: '延迟 (Ping) 显示', format: (v) => TELEMETRY_SHOW_LABELS[v.trim()] ?? v },
+  { key: 'cl_hud_telemetry_net_misdelivery_show', label: '丢包 / 抖动显示', format: (v) => TELEMETRY_SHOW_LABELS[v.trim()] ?? v },
+  { key: 'cl_hud_telemetry_net_detailed', label: '详细网络状态图', format: formatBoolDisplay },
   { key: 'rate', label: '最大网络带宽 (rate)', format: (v) => formatNumericDisplay(v, 0) },
   { key: 'mm_dedicated_search_maxping', label: '匹配最大延迟上限 (ms)', format: (v) => formatNumericDisplay(v, 0) },
 ]
@@ -923,7 +923,7 @@ export const AUDIO_VISUAL_SECTION_FIELDS: OverviewFieldSpec[] = [
   { key: 'snd_spatialize_lerp', label: '左右声道隔离度', format: (v) => formatNumericDisplay(v, 2) },
   { key: 'snd_steamaudio_enable_perspective_correction', label: '声学透视校正', format: formatBoolDisplay },
   { key: 'snd_mvp_volume', label: '回合 MVP 音乐音量', format: (v) => formatNumericDisplay(v, 2) },
-  { key: 'sound_device_override', label: '音频输出设备覆盖', format: (v) => (v.trim() ? v : '系统默认') },
+  { key: 'sound_device_override', label: '音频输出设备', format: (v) => (v.trim() ? v : '系统默认') },
   { key: 'r_fullscreen_gamma', label: '全屏伽马亮度', format: (v) => formatNumericDisplay(v, 2) },
   { key: 'fps_max', label: '游戏内帧率上限', format: (v) => (Number(v) === 0 ? '0 (不限制)' : formatNumericDisplay(v, 0)) },
   { key: 'cl_spec_flashbang_opacity', label: '观战致盲不透明度', format: (v) => formatNumericDisplay(v, 2) },

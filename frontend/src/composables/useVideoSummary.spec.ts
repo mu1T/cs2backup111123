@@ -144,7 +144,7 @@ describe('useVideoSummary', () => {
       await api.toggleReadOnly('123')
 
       expect(h.saveVideoSettings).toHaveBeenCalledWith('123', SETTINGS.settings, false)
-      expect(showMessage).toHaveBeenCalledWith('已成功解除 cs2_video.txt 只读锁定！')
+      expect(showMessage).toHaveBeenCalledWith('已解除 cs2_video.txt 只读')
       expect(h.getVideoSettings).toHaveBeenCalledTimes(2)
     })
 
@@ -200,7 +200,7 @@ describe('useVideoSummary', () => {
       await api.applyDefaultPresetTo('123', 'ZywOo_CS2')
 
       expect(h.applyDefaultVideoPreset).toHaveBeenCalledWith('123', true)
-      expect(showMessage).toHaveBeenCalledWith('成功为账号 [ZywOo_CS2] 套用默认视频预设 (已开启只读锁定)')
+      expect(showMessage).toHaveBeenCalledWith('已给账号 [ZywOo_CS2] 套用默认画质预设并开启只读')
       expect(h.getVideoSettings).toHaveBeenCalledTimes(1)
       expect(setBusy).toHaveBeenLastCalledWith(false)
     })
