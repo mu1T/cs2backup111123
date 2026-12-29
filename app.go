@@ -19,6 +19,7 @@ import (
 	"cs2backup/internal/settings"
 	"cs2backup/internal/steam"
 	"cs2backup/internal/tray"
+	"cs2backup/internal/vcfg"
 	"cs2backup/internal/video"
 	"cs2backup/internal/viewmodel"
 )
@@ -803,9 +804,11 @@ func (a *App) ApplyDefaultVideoPreset(accountID string, setReadOnly bool) error 
 
 // Crosshair Settings bindings
 
-// GetCrosshairState reads the crosshair settings currently present in autoexec.cfg
-func (a *App) GetCrosshairState() (*crosshair.State, error) {
-	return a.appService.GetCrosshairState()
+// GetCrosshairState reads the effective crosshair settings across the four-layer
+// read-only stack (defaults < machine_convars < user_convars < autoexec.cfg) for accountID.
+// Passing an empty accountID preserves legacy autoexec.cfg-only behavior.
+func (a *App) GetCrosshairState(accountID string) (*crosshair.State, error) {
+	return a.appService.GetCrosshairState(accountID)
 }
 
 // SaveCrosshair writes the crosshair into autoexec.cfg, replacing existing keys in place
@@ -909,6 +912,29 @@ func (a *App) RestoreBuiltinViewmodelPresets() error {
 // ListHiddenBuiltinViewmodelPresets returns currently hidden built-in viewmodel presets
 func (a *App) ListHiddenBuiltinViewmodelPresets() ([]viewmodel.Preset, error) {
 	return a.appService.ListHiddenBuiltinViewmodelPresets()
+}
+
+// Config Profile / Inspector bindings
+
+// GetAccountConfigProfile resolves the read-only four-layer effective Config Profile for an account
+func (a *App) GetAccountConfigProfile(accountID string) (*vcfg.ConfigProfile, error) {
+	return a.appService.GetAccountConfigProfile(accountID)
+}
+
+// DiagnoseAccountConfig executes purely read-only Config Doctor static diagnostics for an account
+func (a *App) DiagnoseAccountConfig(accountID string) (*vcfg.DoctorReport, error) {
+	return a.appService.DiagnoseAccountConfig(accountID)
+}
+
+// CompareAccountProfiles computes a read-only cross-account Semantic Diff between two live Steam accounts
+func (a *App) CompareAccountProfiles(leftAccountID, rightAccountID string) (*vcfg.SemanticDiffReport, error) {
+	return a.appService.CompareAccountProfiles(leftAccountID, rightAccountID)
+}
+
+// CompareSnapshotSemanticDiff computes a strictly .vcfg-only Semantic Diff for Snapshot vs Live (targetSnapshotID == "")
+// or Snapshot A vs Snapshot B (targetSnapshotID != "")
+func (a *App) CompareSnapshotSemanticDiff(accountID, snapshotID, targetSnapshotID string) (*vcfg.SemanticDiffReport, error) {
+	return a.appService.CompareSnapshotSemanticDiff(accountID, snapshotID, targetSnapshotID)
 }
 
 // SetAssets sets embedded frontend SPA assets on the LAN server

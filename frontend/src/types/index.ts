@@ -256,11 +256,18 @@ export interface CrosshairParsedCFG {
   display_toggle_present: boolean
 }
 
+/** 准星生效来源层级（与后端 internal/crosshair、internal/vcfg 保持一致）。 */
+export type CrosshairSource = 'default' | 'machine_convars' | 'user_convars' | 'autoexec'
+
 export interface CrosshairState {
   path: string
   exists: boolean
   parsed: CrosshairParsedCFG
   share_code: string
+  source: CrosshairSource
+  sources: Record<string, string>
+  from_autoexec: boolean
+  autoexec_found_keys: string[]
 }
 
 export interface CrosshairWriteReport {
@@ -386,4 +393,219 @@ export interface ViewmodelPreset {
   builtin: boolean
   viewmodel: ViewmodelConfig
   note: string
+}
+
+/** 四层 Config Profile 的来源层标识。 */
+export type ConfigSource =
+  | 'default'
+  | 'machine_convars'
+  | 'user_convars'
+  | 'user_keys'
+  | 'autoexec'
+  | 'launch_exec'
+  | 'launch_cvar'
+
+export interface ConvarEntry {
+  name: string
+  value: string
+  raw_key?: string
+  version: number
+  source: ConfigSource | string
+  source_file?: string
+  overridden_value?: string
+  overridden_source?: string
+  overridden_by_cfg: boolean
+  vcfg_value?: string
+  vcfg_source?: string
+}
+
+export interface BindingEntry {
+  key: string
+  raw_key: string
+  action: string
+  is_unbound: boolean
+  source: ConfigSource | string
+  source_file?: string
+  overridden_action?: string
+  overridden_source?: string
+  overridden_by_cfg: boolean
+  vcfg_action?: string
+  vcfg_source?: string
+}
+
+export interface AnalogBindingEntry {
+  key: string
+  raw_key: string
+  action: string
+  source: ConfigSource | string
+  source_file?: string
+}
+
+export interface AliasEntry {
+  name: string
+  body: string
+  source: ConfigSource | string
+  source_file?: string
+  line: number
+}
+
+export interface ScannedCFGFile {
+  path: string
+  has_bom: boolean
+  depth: number
+  via: string
+  line_count: number
+}
+
+export interface ExecIssue {
+  kind: string
+  target: string
+  source_file: string
+  line?: number
+  message: string
+}
+
+export interface LaunchFlag {
+  name: string
+  raw: string
+  value: string
+}
+
+export interface LaunchExec {
+  target: string
+  optional?: boolean
+}
+
+export interface LaunchConvar {
+  name: string
+  value: string
+}
+
+export interface ParsedLaunchOptions {
+  raw: string
+  flags: LaunchFlag[]
+  execs: LaunchExec[]
+  convars: LaunchConvar[]
+  has_autoexec: boolean
+}
+
+export interface ConfigProfile {
+  convars: Record<string, ConvarEntry>
+  bindings: Record<string, BindingEntry>
+  analog_bindings: Record<string, AnalogBindingEntry>
+  aliases: Record<string, AliasEntry>
+  launch_options: ParsedLaunchOptions
+  files_loaded: string[]
+  scanned_cfg_files: ScannedCFGFile[]
+  exec_issues: ExecIssue[]
+  autoexec_exists: boolean
+  autoexec_in_launch_options: boolean
+  autoexec_missing_launch: boolean
+  autoexec_has_bom: boolean
+  extra_slot_files: string[]
+  ignored_files: string[]
+  unbind_all_seen: boolean
+}
+
+export type DoctorSeverity = 'warning' | 'suggestion'
+
+export type DoctorActionKind = '' | 'open_cfg' | 'launch_options'
+
+export interface DoctorFinding {
+  id: string
+  severity: DoctorSeverity | string
+  title: string
+  detail: string
+  action_kind: DoctorActionKind | string
+  action_target: string
+}
+
+export interface DoctorReport {
+  warning_count: number
+  suggestion_count: number
+  healthy: boolean
+  findings: DoctorFinding[]
+}
+
+export type SemanticDiffMode = 'cross_account' | 'snapshot_live' | 'snapshot_pair'
+export type SemanticStatus = 'added' | 'removed' | 'modified' | 'same'
+
+export interface SemanticConvarDiff {
+  name: string
+  status: SemanticStatus | string
+  left_value: string
+  right_value: string
+  left_source: ConfigSource | string
+  right_source: ConfigSource | string
+  left_source_file?: string
+  right_source_file?: string
+  left_vcfg_value?: string
+  right_vcfg_value?: string
+  left_vcfg_source?: string
+  right_vcfg_source?: string
+  shared_autoexec_override: boolean
+  underlying_vcfg_differs: boolean
+}
+
+export interface SemanticBindingDiff {
+  key: string
+  raw_key: string
+  status: SemanticStatus | string
+  left_action: string
+  right_action: string
+  left_is_unbound: boolean
+  right_is_unbound: boolean
+  left_source: ConfigSource | string
+  right_source: ConfigSource | string
+  left_source_file?: string
+  right_source_file?: string
+  left_vcfg_action?: string
+  right_vcfg_action?: string
+  left_vcfg_source?: string
+  right_vcfg_source?: string
+  shared_autoexec_override: boolean
+  underlying_vcfg_differs: boolean
+}
+
+export interface SemanticLaunchOptionDiff {
+  key: string
+  kind: 'flag' | 'exec' | 'convar' | string
+  status: SemanticStatus | string
+  left_value: string
+  right_value: string
+}
+
+export interface SemanticDiffSummary {
+  convar_total: number
+  convar_changed: number
+  convar_added: number
+  convar_removed: number
+  convar_modified: number
+  convar_same: number
+  binding_total: number
+  binding_changed: number
+  binding_added: number
+  binding_removed: number
+  binding_modified: number
+  binding_same: number
+  launch_option_total: number
+  launch_option_changed: number
+  shared_autoexec_overrides: number
+  underlying_vcfg_diff_count: number
+}
+
+export interface SemanticDiffReport {
+  mode: SemanticDiffMode | string
+  left_label: string
+  right_label: string
+  live_autoexec_exists: boolean
+  autoexec_notice?: string
+  left_launch_options_raw?: string
+  right_launch_options_raw?: string
+  left_aliases: Record<string, AliasEntry>
+  right_aliases: Record<string, AliasEntry>
+  convars: SemanticConvarDiff[]
+  bindings: SemanticBindingDiff[]
+  launch_options: SemanticLaunchOptionDiff[]
+  summary: SemanticDiffSummary
 }

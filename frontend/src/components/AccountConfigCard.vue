@@ -48,7 +48,37 @@ defineEmits<{
   (e: 'rollback'): void
   (e: 'open-crosshair'): void
   (e: 'open-viewmodel'): void
+  (e: 'open-overview'): void
+  (e: 'open-doctor'): void
 }>()
+
+const overviewSummary = computed(() => props.summary.overview ?? emptyAccountSummary().overview!)
+
+const doctorHealthBadge = computed(() => {
+  const ov = overviewSummary.value
+  if (!ov.doctorLoaded) return null
+  const warnings = ov.doctorWarningCount ?? 0
+  const suggestions = ov.doctorSuggestionCount ?? 0
+  if (warnings > 0) {
+    return {
+      tone: 'warning' as const,
+      text: `${warnings} 项警告`,
+      title: `配置体检发现 ${warnings} 项警告${suggestions > 0 ? `、${suggestions} 项建议` : ''}，点击直达「配置体检」`,
+    }
+  }
+  if (suggestions > 0) {
+    return {
+      tone: 'suggestion' as const,
+      text: `${suggestions} 项建议`,
+      title: `配置体检发现 ${suggestions} 项优化建议，点击直达「配置体检」`,
+    }
+  }
+  return {
+    tone: 'healthy' as const,
+    text: '配置健康',
+    title: '配置体检未发现异常，点击查看「配置体检」',
+  }
+})
 
 /**
  * 模板里只需要「有没有默认预设」和「它叫什么」。
@@ -287,6 +317,64 @@ const defaultPreset = computed(() => {
         >
           <SvgIcon name="eye" size="12" />
           <span>调整持枪视角</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- 配置总览摘要条：灵敏度 / 雷达缩放 / 已绑按键数 + 打开配置总览 -->
+    <div class="overview-summary-strip">
+      <div class="overview-summary-meta">
+        <SvgIcon name="list" size="13" class="text-accent" />
+        <template v-if="overviewSummary.loading">
+          <span class="overview-metric">正在读取账号配置总览…</span>
+        </template>
+        <template v-else-if="overviewSummary.sensitivityText || overviewSummary.radarScaleText || overviewSummary.boundKeyCount > 0">
+          <span class="overview-metric mono-font">
+            灵敏度 {{ overviewSummary.sensitivityText || '—' }}
+          </span>
+          <span class="metric-divider">·</span>
+          <span class="overview-metric mono-font">
+            雷达 {{ overviewSummary.radarScaleText || '—' }}
+          </span>
+          <span class="metric-divider">·</span>
+          <span class="overview-metric mono-font">
+            已绑 {{ overviewSummary.boundKeyCount }} 键
+          </span>
+          <span
+            v-if="overviewSummary.autoexecMissingLaunch"
+            class="overview-warn-badge"
+            title="检测到 autoexec.cfg，但当前账号启动项缺少 +exec autoexec.cfg"
+          >
+            <SvgIcon name="alert-triangle" size="11" />
+            <span>未配置 +exec autoexec</span>
+          </span>
+        </template>
+        <template v-else>
+          <span class="overview-metric">点击右侧查看四层生效配置与按键绑定</span>
+        </template>
+      </div>
+      <div class="overview-summary-actions">
+        <button
+          v-if="doctorHealthBadge"
+          type="button"
+          class="overview-health-pill"
+          :class="`tone-${doctorHealthBadge.tone}`"
+          data-testid="overview-health-pill"
+          :disabled="actionLoading"
+          :title="doctorHealthBadge.title"
+          @click="$emit('open-doctor')"
+        >
+          <span class="health-status-dot" :class="`tone-${doctorHealthBadge.tone}`"></span>
+          <span>{{ doctorHealthBadge.text }}</span>
+        </button>
+        <button
+          class="btn-chip-action"
+          :disabled="actionLoading"
+          title="打开只读配置总览：鼠标 eDPI、雷达 HUD、网络遥测、音画与按键绑定"
+          @click="$emit('open-overview')"
+        >
+          <SvgIcon name="list" size="12" />
+          <span>配置总览</span>
         </button>
       </div>
     </div>
@@ -609,6 +697,98 @@ const defaultPreset = computed(() => {
   gap: 6px;
   flex-shrink: 0;
 }
+/* 配置总览摘要条：与画质、准星、持枪视角摘要条保持同构 */
+.overview-summary-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 12px;
+  background: rgba(0, 0, 0, 0.18);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-control);
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+.overview-summary-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.overview-metric {
+  color: var(--color-text);
+  font-size: 12px;
+}
+.overview-warn-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  color: var(--level-warning);
+  background: var(--status-warning-fill);
+  border: 1px solid var(--status-warning-stroke);
+}
+.overview-summary-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.overview-health-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: var(--transition-fast);
+  border: 1px solid transparent;
+}
+.overview-health-pill:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.overview-health-pill.tone-healthy {
+  color: #b6e8af;
+  background: var(--status-success-fill);
+  border-color: var(--status-success-stroke);
+}
+.overview-health-pill.tone-warning {
+  color: var(--level-warning);
+  background: var(--status-warning-fill);
+  border-color: var(--status-warning-stroke);
+}
+.overview-health-pill.tone-suggestion {
+  color: var(--accent-light);
+  background: var(--tone-info-weak);
+  border-color: rgba(96, 205, 255, 0.34);
+}
+.overview-health-pill:hover:not(:disabled) {
+  filter: brightness(1.12);
+}
+.health-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.health-status-dot.tone-healthy {
+  background: #34d399;
+}
+.health-status-dot.tone-warning {
+  background: #f59e0b;
+}
+.health-status-dot.tone-suggestion {
+  background: #38bdf8;
+}
 .video-summary-meta {
   display: flex;
   align-items: center;
@@ -671,7 +851,10 @@ const defaultPreset = computed(() => {
 
 /* 矮窗口收尾覆盖：必须放在基础规则之后才能生效 */
 @media (max-height: 760px) {
-  .video-summary-strip {
+  .video-summary-strip,
+  .crosshair-summary-strip,
+  .viewmodel-summary-strip,
+  .overview-summary-strip {
     padding: 4px 10px;
   }
 

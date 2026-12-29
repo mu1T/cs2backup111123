@@ -34,8 +34,16 @@ export function ClearLogs() {
   return window['go']['main']['App']['ClearLogs']();
 }
 
+export function CompareAccountProfiles(arg1, arg2) {
+  return window['go']['main']['App']['CompareAccountProfiles'](arg1, arg2);
+}
+
 export function CompareSnapshot(arg1, arg2) {
   return window['go']['main']['App']['CompareSnapshot'](arg1, arg2);
+}
+
+export function CompareSnapshotSemanticDiff(arg1, arg2, arg3) {
+  return window['go']['main']['App']['CompareSnapshotSemanticDiff'](arg1, arg2, arg3);
 }
 
 export function CompareSnapshots(arg1, arg2, arg3) {
@@ -90,6 +98,10 @@ export function DetectSteamPath() {
   return window['go']['main']['App']['DetectSteamPath']();
 }
 
+export function DiagnoseAccountConfig(arg1) {
+  return window['go']['main']['App']['DiagnoseAccountConfig'](arg1);
+}
+
 export function DownloadRemoteBackup(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['DownloadRemoteBackup'](arg1, arg2, arg3, arg4);
 }
@@ -112,6 +124,10 @@ export function ExportPortablePackage(arg1, arg2, arg3, arg4) {
 
 export function ExportViewmodelCFG(arg1, arg2) {
   return window['go']['main']['App']['ExportViewmodelCFG'](arg1, arg2);
+}
+
+export function GetAccountConfigProfile(arg1) {
+  return window['go']['main']['App']['GetAccountConfigProfile'](arg1);
 }
 
 export function GetAppInfo() {
@@ -158,8 +174,8 @@ export function GetCrosshairPresets() {
   return window['go']['main']['App']['GetCrosshairPresets']();
 }
 
-export function GetCrosshairState() {
-  return window['go']['main']['App']['GetCrosshairState']();
+export function GetCrosshairState(arg1) {
+  return window['go']['main']['App']['GetCrosshairState'](arg1);
 }
 
 export function GetDiscoveredDevices() {

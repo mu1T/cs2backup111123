@@ -33,6 +33,9 @@ import type {
   ViewmodelLoadResult,
   ViewmodelWriteReport,
   ViewmodelPreset,
+  ConfigProfile,
+  DoctorReport,
+  SemanticDiffReport,
 } from './index'
 
 export interface AppBindings {
@@ -123,7 +126,7 @@ export interface AppBindings {
   RollbackUserRestore: (accountID: string) => Promise<void>
   HasGameCFGRollback: () => Promise<boolean>
   RollbackGameCFG: () => Promise<number>
-  GetCrosshairState: () => Promise<CrosshairState>
+  GetCrosshairState: (accountID: string) => Promise<CrosshairState>
   SaveCrosshair: (crosshair: Crosshair) => Promise<CrosshairSaveResult>
   DecodeCrosshairCode: (accountID: string, code: string) => Promise<Crosshair>
   EncodeCrosshairCode: (crosshair: Crosshair) => Promise<string>
@@ -144,6 +147,10 @@ export interface AppBindings {
   HideBuiltinViewmodelPreset: (id: string) => Promise<void>
   RestoreBuiltinViewmodelPresets: () => Promise<void>
   ListHiddenBuiltinViewmodelPresets: () => Promise<ViewmodelPreset[]>
+  GetAccountConfigProfile: (accountID: string) => Promise<ConfigProfile>
+  DiagnoseAccountConfig: (accountID: string) => Promise<DoctorReport>
+  CompareAccountProfiles: (leftAccountID: string, rightAccountID: string) => Promise<SemanticDiffReport>
+  CompareSnapshotSemanticDiff: (accountID: string, snapshotID: string, targetSnapshotID: string) => Promise<SemanticDiffReport>
   SetLANRateLimit: (bytesPerSec: number) => Promise<void>
   SetLANBindAddress: (addr: string) => Promise<void>
   GetBackupRetention: () => Promise<number>

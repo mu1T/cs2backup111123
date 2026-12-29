@@ -11,21 +11,21 @@ import RestoreSourceModal from '../components/RestoreSourceModal.vue'
 import GameCfgCard from '../components/GameCfgCard.vue'
 import CfgVersionPickerModal from '../components/CfgVersionPickerModal.vue'
 import AccountConfigCard from '../components/AccountConfigCard.vue'
+import ConfigOverviewModal from '../components/ConfigOverviewModal.vue'
 import defaultAvatar from '../assets/default_avatar.jpg'
 import {
   subscribeToUserUpdates,
   onWailsEvent,
   openPathInExplorer,
-  getCrosshairState,
   getBackupRetention,
   listGameCFGVersions,
 } from '../utils/wails'
-import { describeCrosshair } from '../utils/crosshairGeometry'
 import { describeCrosshairToggle, type AccountSummary } from '../utils/accountSummary'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
 import { useCrosshair } from '../composables/useCrosshair'
 import { useViewmodel } from '../composables/useViewmodel'
+import { useConfigOverview } from '../composables/useConfigOverview'
 import { usePaths } from '../composables/usePaths'
 import { useSteamProcess } from '../composables/useSteamProcess'
 import { useVideoSummary } from '../composables/useVideoSummary'
@@ -74,11 +74,18 @@ const {
   load: loadCrosshairSummary,
   open: openCrosshairModal,
   close: closeCrosshairModal,
-  handleSaved: handleCrosshairSaved,
+  handleSaved: handleCrosshairSavedRaw,
 } = useCrosshair({
   showMessage,
   logAction: (msg) => emit('log-action', msg),
 })
+
+const handleCrosshairSaved = async (result: CrosshairSaveResult) => {
+  await handleCrosshairSavedRaw(result, selectedAccountId.value)
+  if (selectedAccountId.value && selectedAccountId.value !== 'game_cfg') {
+    await loadConfigOverview(selectedAccountId.value)
+  }
+}
 
 // 持枪视角工坊弹窗采用异步懒加载，确保 Three.js 拆入独立 chunk 不影响首屏。
 const ViewmodelModal = defineAsyncComponent(() => import('../components/ViewmodelModal.vue'))
@@ -98,8 +105,33 @@ const {
   logAction: (msg) => emit('log-action', msg),
 })
 
-const handleViewmodelSaved = (report: ViewmodelWriteReport) =>
-  handleViewmodelSavedRaw(report, selectedAccountId.value)
+const handleViewmodelSaved = async (report: ViewmodelWriteReport) => {
+  await handleViewmodelSavedRaw(report, selectedAccountId.value)
+  if (selectedAccountId.value && selectedAccountId.value !== 'game_cfg') {
+    await loadConfigOverview(selectedAccountId.value)
+  }
+}
+
+const {
+  modalVisible: configOverviewVisible,
+  initialTab: configOverviewInitialTab,
+  profile: configOverviewProfile,
+  doctorReport: configOverviewDoctorReport,
+  summary: configOverviewSummary,
+  open: openConfigOverview,
+  close: closeConfigOverview,
+  load: loadConfigOverview,
+} = useConfigOverview()
+
+const handleOpenCfgFromDoctor = (filename: string) => {
+  closeConfigOverview()
+  openTextEditor(filename, 'game')
+}
+
+const handleFocusLaunchOptionsFromDoctor = () => {
+  closeConfigOverview()
+  openLaunchOptionsModal()
+}
 
 // 三个路径（Steam / 备份 / 手动 CS2 目录）与「打开资源管理器」。
 const {
@@ -123,9 +155,10 @@ const {
     await loadCS2CFGPath()
     await loadBackedUpAccounts()
     await loadCfgFiles()
-    await loadCrosshairSummary()
+    await loadCrosshairSummary(selectedAccountId.value)
     if (selectedAccountId.value && selectedAccountId.value !== 'game_cfg') {
       await loadViewmodelSummary(selectedAccountId.value)
+      await loadConfigOverview(selectedAccountId.value)
     }
   },
 })
@@ -226,6 +259,11 @@ const {
   afterRestore: async () => {
     await checkRollbackStatus()
     await loadGameCFGVersions()
+    await loadCrosshairSummary(selectedAccountId.value)
+    if (selectedAccountId.value && selectedAccountId.value !== 'game_cfg') {
+      await loadViewmodelSummary(selectedAccountId.value)
+      await loadConfigOverview(selectedAccountId.value)
+    }
   },
 })
 
@@ -276,8 +314,15 @@ const {
   openTextEditor,
   openEditorFromDiff: handleOpenEditorFromDiff,
   closeTextEditor: closeTextEditorModal,
-  handleTextEditorSaved,
+  handleTextEditorSaved: handleTextEditorSavedRaw,
 } = modals
+
+const handleTextEditorSaved = (filename: string) => {
+  handleTextEditorSavedRaw(filename)
+  if (selectedAccountId.value && selectedAccountId.value !== 'game_cfg') {
+    void loadConfigOverview(selectedAccountId.value)
+  }
+}
 
 // CS2 启动项：读取、快捷开关、编辑保存。纯文本处理在 utils/launchOptions.ts。
 const launch = useLaunchOptions({
@@ -313,10 +358,19 @@ const {
 /** 摘要条上的快捷参数：作用于当前选中账号。 */
 const handleToggleLaunchPreset = (preset: string) => launch.toggle(selectedAccountId.value, preset)
 /** 编辑弹窗保存：作用于当前选中账号。 */
-const handleSaveLaunchOptions = () => launch.save(selectedAccountId.value)
+const handleSaveLaunchOptions = async () => {
+  await launch.save(selectedAccountId.value)
+  if (selectedAccountId.value && selectedAccountId.value !== 'game_cfg') {
+    await loadConfigOverview(selectedAccountId.value)
+  }
+}
 /** 「需要先退出 Steam」确认框：作用于当前选中账号。 */
-const confirmSaveLaunchOptions = (shouldExitSteam: boolean) =>
-  launch.confirmSave(selectedAccountId.value, shouldExitSteam)
+const confirmSaveLaunchOptions = async (shouldExitSteam: boolean) => {
+  await launch.confirmSave(selectedAccountId.value, shouldExitSteam)
+  if (selectedAccountId.value && selectedAccountId.value !== 'game_cfg') {
+    await loadConfigOverview(selectedAccountId.value)
+  }
+}
 
 // 用户配置的备份 / 还原 / 撤销还原。
 const backupHook = useBackup({
@@ -330,7 +384,9 @@ const backupHook = useBackup({
   reloadAccountDetail: async (aid) => {
     await loadAccountVideoSummary(aid)
     await loadLaunchOptions(aid)
+    await loadCrosshairSummary(aid)
     await loadViewmodelSummary(aid)
+    await loadConfigOverview(aid)
   },
 })
 
@@ -386,7 +442,9 @@ const snaps = useSnapshots({
     await checkRollbackStatus()
     await loadAccountVideoSummary(aid)
     await loadLaunchOptions(aid)
+    await loadCrosshairSummary(aid)
     await loadViewmodelSummary(aid)
+    await loadConfigOverview(aid)
   },
 })
 
@@ -486,7 +544,11 @@ const accounts = useAccounts({
       await loadSnapshots(aid)
       await loadLaunchOptions(aid)
       await loadAccountVideoSummary(aid)
+      await loadCrosshairSummary(aid)
       await loadViewmodelSummary(aid)
+      await loadConfigOverview(aid)
+    } else {
+      await loadCrosshairSummary('')
     }
   },
 })
@@ -545,6 +607,7 @@ const accountSummary = computed<AccountSummary>(() => {
       fromAutoexec: viewmodelFromAutoexec.value,
       loading: viewmodelLoading.value,
     },
+    overview: configOverviewSummary.value,
   }
 })
 
@@ -583,7 +646,9 @@ const selectUser = async (u: UserCardInfo) => {
   await loadSnapshots(u.account_id)
   await loadLaunchOptions(u.account_id)
   await loadAccountVideoSummary(u.account_id)
+  await loadCrosshairSummary(u.account_id)
   await loadViewmodelSummary(u.account_id)
+  await loadConfigOverview(u.account_id)
   await checkRollbackStatus()
 }
 
@@ -681,6 +746,7 @@ useHibernationGuard(
       videoModalVisible.value ||
       viewmodelModalVisible.value ||
       crosshairModalVisible.value ||
+      configOverviewVisible.value ||
       isTextEditorOpen.value ||
       editLaunchOptionsVisible.value ||
       restoreSourceModalVisible.value ||
@@ -728,7 +794,7 @@ onMounted(async () => {
   }
   await checkSteamStatus()
   await loadCfgFiles()
-  await loadCrosshairSummary()
+  await loadCrosshairSummary(selectedAccountId.value)
   await loadCS2PathOverride()
 })
 
@@ -1106,6 +1172,8 @@ onUnmounted(() => {
             @rollback="handleRollbackUser"
             @open-crosshair="openCrosshairModal"
             @open-viewmodel="openViewmodelModal"
+            @open-overview="openConfigOverview('overview')"
+            @open-doctor="openConfigOverview('doctor')"
           />
 
           <!-- Dedicated Shared Game CFG Workbench Card (When Shared Game CFG is selected) -->
@@ -1194,6 +1262,23 @@ onUnmounted(() => {
       :crosshair="currentCrosshair"
       @close="closeViewmodelModal"
       @saved="handleViewmodelSaved"
+    />
+
+    <!-- Account Config Profile Overview Modal (Read-only) -->
+    <ConfigOverviewModal
+      :visible="configOverviewVisible"
+      :account-id="selectedAccountId"
+      :username="selectedUser?.username || ''"
+      :accounts="users"
+      :initial-profile="configOverviewProfile"
+      :initial-doctor-report="configOverviewDoctorReport"
+      :initial-tab="configOverviewInitialTab"
+      :crosshair-summary-text="crosshairSummary"
+      @close="closeConfigOverview"
+      @open-viewmodel="openViewmodelModal"
+      @open-crosshair="openCrosshairModal"
+      @open-cfg-file="handleOpenCfgFromDoctor"
+      @focus-launch-options="handleFocusLaunchOptionsFromDoctor"
     />
 
 

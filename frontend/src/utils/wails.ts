@@ -1,4 +1,4 @@
-import type { AppInfo, AppSettings, ActiveAccountChanges, LogEntry, LogLevel, UserCardInfo, SnapshotInfo, RestoreResult, FileDiffItem, DiffResult, VideoConfigData, VideoPreset, LANServerStatus, LANPackageInfo, DiscoveredDevice, RemoteBackupItem, DownloadedBackupResult, GameCFGFile, DisplayMode, Crosshair, CrosshairState, CrosshairSaveResult, CrosshairPreset, CrosshairConvar, CrosshairCommandPreview, ViewmodelConfig, ViewmodelLoadResult, ViewmodelWriteReport, ViewmodelPreset } from '../types'
+import type { AppInfo, AppSettings, ActiveAccountChanges, LogEntry, LogLevel, UserCardInfo, SnapshotInfo, RestoreResult, FileDiffItem, DiffResult, VideoConfigData, VideoPreset, LANServerStatus, LANPackageInfo, DiscoveredDevice, RemoteBackupItem, DownloadedBackupResult, GameCFGFile, DisplayMode, Crosshair, CrosshairState, CrosshairSaveResult, CrosshairPreset, CrosshairConvar, CrosshairCommandPreview, ViewmodelConfig, ViewmodelLoadResult, ViewmodelWriteReport, ViewmodelPreset, ConfigProfile, DoctorReport, SemanticDiffReport } from '../types'
 import { mockUsers, createMockGameCFGFiles, createMockUserCFGFiles, createMockSnapshots } from '../mocks/data'
 // 生成的绑定层：每个函数就是 App.X 的薄封装。
 // 用它而不是直接写 App.X，是为了让调用签名由 Go 侧决定——
@@ -1577,15 +1577,17 @@ const readMockCrosshair = (): Crosshair => {
   }
 }
 
-export const getCrosshairState = async (): Promise<CrosshairState> => {
+export const getCrosshairState = async (accountID = ''): Promise<CrosshairState> => {
   if (window.go?.main?.App?.GetCrosshairState) {
-    return wire<CrosshairState>(await App.GetCrosshairState())
+    return wire<CrosshairState>(await App.GetCrosshairState(accountID))
   }
   const crosshair = readMockCrosshair()
   const allKeys = Object.keys(crosshair).filter((k) => k !== 'format')
+  const hasMock = localStorage.getItem(CROSSHAIR_MOCK_KEY) !== null
+  const source = hasMock ? 'autoexec' : accountID && accountID !== 'game_cfg' ? 'user_convars' : 'default'
   return {
     path: 'C://Steam//steamapps//common//Counter-Strike Global Offensive\\game\\csgo\\cfg\\autoexec.cfg',
-    exists: localStorage.getItem(CROSSHAIR_MOCK_KEY) !== null,
+    exists: hasMock,
     parsed: {
       crosshair,
       found_keys: [],
@@ -1594,6 +1596,10 @@ export const getCrosshairState = async (): Promise<CrosshairState> => {
       display_toggle_present: true,
     },
     share_code: await encodeCrosshairCode(crosshair),
+    source,
+    sources: {},
+    from_autoexec: hasMock,
+    autoexec_found_keys: [],
   }
 }
 
@@ -2084,6 +2090,228 @@ export const listHiddenBuiltinViewmodelPresets = async (): Promise<ViewmodelPres
   }
   const hidden = readMockHiddenViewmodelPresets()
   return MOCK_BUILTIN_VIEWMODEL_PRESETS.filter((p) => hidden.includes(p.id))
+}
+
+export const getAccountConfigProfile = async (accountID: string): Promise<ConfigProfile> => {
+  if (window.go?.main?.App?.GetAccountConfigProfile) {
+    return wire<ConfigProfile>(await App.GetAccountConfigProfile(accountID))
+  }
+  return {
+    convars: {
+      sensitivity: {
+        name: 'sensitivity',
+        value: '1.25',
+        raw_key: 'sensitivity$2',
+        version: 2,
+        source: 'autoexec',
+        source_file: 'autoexec.cfg',
+        overridden_value: '1.5',
+        overridden_source: 'user_convars',
+        overridden_by_cfg: true,
+        vcfg_value: '1.5',
+        vcfg_source: 'user_convars',
+      },
+      zoom_sensitivity_ratio: { name: 'zoom_sensitivity_ratio', value: '1', version: -1, source: 'default', overridden_by_cfg: false },
+      m_yaw: { name: 'm_yaw', value: '0.022', version: -1, source: 'default', overridden_by_cfg: false },
+      sensitivity_y_scale: { name: 'sensitivity_y_scale', value: '1', version: -1, source: 'default', overridden_by_cfg: false },
+      cl_radar_scale: { name: 'cl_radar_scale', value: '0.45', version: 2, raw_key: 'cl_radar_scale$2', source: 'user_convars', source_file: 'cs2_user_convars_0_slot0.vcfg', overridden_by_cfg: false, vcfg_value: '0.45', vcfg_source: 'user_convars' },
+      cl_hud_radar_scale: { name: 'cl_hud_radar_scale', value: '1.15', version: -1, source: 'user_convars', source_file: 'cs2_user_convars_0_slot0.vcfg', overridden_by_cfg: false, vcfg_value: '1.15', vcfg_source: 'user_convars' },
+      hud_scaling: { name: 'hud_scaling', value: '0.95', version: 3, raw_key: 'hud_scaling$3', source: 'user_convars', source_file: 'cs2_user_convars_0_slot0.vcfg', overridden_by_cfg: false, vcfg_value: '0.95', vcfg_source: 'user_convars' },
+      volume: { name: 'volume', value: '0.5', version: -1, source: 'machine_convars', source_file: 'cs2_machine_convars.vcfg', overridden_by_cfg: false, vcfg_value: '0.5', vcfg_source: 'machine_convars' },
+      fps_max: { name: 'fps_max', value: '400', version: -1, source: 'machine_convars', source_file: 'cs2_machine_convars.vcfg', overridden_by_cfg: false, vcfg_value: '400', vcfg_source: 'machine_convars' },
+      viewmodel_fov: { name: 'viewmodel_fov', value: '68', version: -1, source: 'autoexec', source_file: 'autoexec.cfg', overridden_by_cfg: false },
+      viewmodel_offset_x: { name: 'viewmodel_offset_x', value: '2.5', version: -1, source: 'autoexec', source_file: 'autoexec.cfg', overridden_by_cfg: false },
+      viewmodel_offset_y: { name: 'viewmodel_offset_y', value: '0', version: -1, source: 'autoexec', source_file: 'autoexec.cfg', overridden_by_cfg: false },
+      viewmodel_offset_z: { name: 'viewmodel_offset_z', value: '-1.5', version: -1, source: 'autoexec', source_file: 'autoexec.cfg', overridden_by_cfg: false },
+      viewmodel_presetpos: { name: 'viewmodel_presetpos', value: '0', version: -1, source: 'autoexec', source_file: 'autoexec.cfg', overridden_by_cfg: false },
+      cl_prefer_lefthanded: { name: 'cl_prefer_lefthanded', value: 'false', version: -1, source: 'default', overridden_by_cfg: false },
+    },
+    bindings: {
+      w: { key: 'w', raw_key: 'w', action: '+forward', is_unbound: false, source: 'user_keys', source_file: 'cs2_user_keys_0_slot0.vcfg', overridden_by_cfg: false, vcfg_action: '+forward', vcfg_source: 'user_keys' },
+      mouse1: { key: 'mouse1', raw_key: 'MOUSE1', action: '+attack', is_unbound: false, source: 'user_keys', source_file: 'cs2_user_keys_0_slot0.vcfg', overridden_by_cfg: false, vcfg_action: '+attack', vcfg_source: 'user_keys' },
+      scancode225: { key: 'scancode225', raw_key: 'scancode225', action: '+sprint', is_unbound: false, source: 'user_keys', source_file: 'cs2_user_keys_0_slot0.vcfg', overridden_by_cfg: false, vcfg_action: '+sprint', vcfg_source: 'user_keys' },
+    },
+    analog_bindings: {},
+    aliases: {},
+    launch_options: { raw: '-freq 240 +exec autoexec.cfg', flags: [{ name: 'freq', raw: '-freq', value: '240' }], execs: [{ target: 'autoexec.cfg' }], convars: [], has_autoexec: true },
+    files_loaded: ['cs2_machine_convars.vcfg', 'cs2_user_convars_0_slot0.vcfg', 'cs2_user_keys_0_slot0.vcfg', 'autoexec.cfg'],
+    scanned_cfg_files: [{ path: 'autoexec.cfg', has_bom: false, depth: 0, via: 'autoexec', line_count: 10 }],
+    exec_issues: [],
+    autoexec_exists: true,
+    autoexec_in_launch_options: true,
+    autoexec_missing_launch: false,
+    autoexec_has_bom: false,
+    extra_slot_files: [],
+    ignored_files: [],
+    unbind_all_seen: false,
+  }
+}
+
+export const diagnoseAccountConfig = async (accountID: string): Promise<DoctorReport> => {
+  if (window.go?.main?.App?.DiagnoseAccountConfig) {
+    return wire<DoctorReport>(await App.DiagnoseAccountConfig(accountID))
+  }
+  return {
+    warning_count: 0,
+    suggestion_count: 0,
+    healthy: true,
+    findings: [],
+  }
+}
+
+export const compareAccountProfiles = async (
+  leftAccountID: string,
+  rightAccountID: string,
+): Promise<SemanticDiffReport> => {
+  if (window.go?.main?.App?.CompareAccountProfiles) {
+    return wire<SemanticDiffReport>(await App.CompareAccountProfiles(leftAccountID, rightAccountID))
+  }
+  return {
+    mode: 'cross_account',
+    left_label: leftAccountID,
+    right_label: rightAccountID,
+    live_autoexec_exists: true,
+    left_launch_options_raw: '-freq 240 +exec autoexec.cfg',
+    right_launch_options_raw: '-freq 144 +exec autoexec.cfg',
+    left_aliases: {},
+    right_aliases: {},
+    convars: [
+      {
+        name: 'cl_radar_scale',
+        status: 'modified',
+        left_value: '0.45',
+        right_value: '0.35',
+        left_source: 'user_convars',
+        right_source: 'user_convars',
+        shared_autoexec_override: false,
+        underlying_vcfg_differs: false,
+      },
+      {
+        name: 'sensitivity',
+        status: 'same',
+        left_value: '1.25',
+        right_value: '1.25',
+        left_source: 'autoexec',
+        right_source: 'autoexec',
+        left_source_file: 'autoexec.cfg',
+        right_source_file: 'autoexec.cfg',
+        left_vcfg_value: '1.5',
+        right_vcfg_value: '2.0',
+        left_vcfg_source: 'user_convars',
+        right_vcfg_source: 'user_convars',
+        shared_autoexec_override: true,
+        underlying_vcfg_differs: true,
+      },
+    ],
+    bindings: [
+      {
+        key: 'mouse4',
+        raw_key: 'MOUSE4',
+        status: 'modified',
+        left_action: 'slot7',
+        right_action: 'slot8',
+        left_is_unbound: false,
+        right_is_unbound: false,
+        left_source: 'user_keys',
+        right_source: 'user_keys',
+        shared_autoexec_override: false,
+        underlying_vcfg_differs: false,
+      },
+    ],
+    launch_options: [
+      {
+        key: '-freq',
+        kind: 'flag',
+        status: 'modified',
+        left_value: '240',
+        right_value: '144',
+      },
+    ],
+    summary: {
+      convar_total: 2,
+      convar_changed: 1,
+      convar_added: 0,
+      convar_removed: 0,
+      convar_modified: 1,
+      convar_same: 1,
+      binding_total: 1,
+      binding_changed: 1,
+      binding_added: 0,
+      binding_removed: 0,
+      binding_modified: 1,
+      binding_same: 0,
+      launch_option_total: 1,
+      launch_option_changed: 1,
+      shared_autoexec_overrides: 1,
+      underlying_vcfg_diff_count: 1,
+    },
+  }
+}
+
+export const compareSnapshotSemanticDiff = async (
+  accountID: string,
+  snapshotID: string,
+  targetSnapshotID = '',
+): Promise<SemanticDiffReport> => {
+  if (window.go?.main?.App?.CompareSnapshotSemanticDiff) {
+    return wire<SemanticDiffReport>(await App.CompareSnapshotSemanticDiff(accountID, snapshotID, targetSnapshotID))
+  }
+  const isPair = Boolean(targetSnapshotID)
+  return {
+    mode: isPair ? 'snapshot_pair' : 'snapshot_live',
+    left_label: snapshotID,
+    right_label: isPair ? targetSnapshotID : '本地配置',
+    live_autoexec_exists: true,
+    autoexec_notice: '当前游戏目录存在 autoexec.cfg：快照语义对比仅评估两端 .vcfg 层，进游戏时本地 autoexec.cfg 可能会覆盖同名参数或按键。',
+    left_aliases: {},
+    right_aliases: {},
+    convars: [
+      {
+        name: 'sensitivity',
+        status: 'modified',
+        left_value: '1.5',
+        right_value: '1.8',
+        left_source: 'user_convars',
+        right_source: 'user_convars',
+        shared_autoexec_override: false,
+        underlying_vcfg_differs: false,
+      },
+    ],
+    bindings: [
+      {
+        key: 'q',
+        raw_key: 'q',
+        status: 'modified',
+        left_action: 'lastinv',
+        right_action: 'slot3',
+        left_is_unbound: false,
+        right_is_unbound: false,
+        left_source: 'user_keys',
+        right_source: 'user_keys',
+        shared_autoexec_override: false,
+        underlying_vcfg_differs: false,
+      },
+    ],
+    launch_options: [],
+    summary: {
+      convar_total: 1,
+      convar_changed: 1,
+      convar_added: 0,
+      convar_removed: 0,
+      convar_modified: 1,
+      convar_same: 0,
+      binding_total: 1,
+      binding_changed: 1,
+      binding_added: 0,
+      binding_removed: 0,
+      binding_modified: 1,
+      binding_same: 0,
+      launch_option_total: 0,
+      launch_option_changed: 0,
+      shared_autoexec_overrides: 0,
+      underlying_vcfg_diff_count: 0,
+    },
+  }
 }
 
 /**

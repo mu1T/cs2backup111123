@@ -1,236 +1,12 @@
 package vcfg
 
 import (
-	"bufio"
-	"bytes"
-	"errors"
-	"io"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 
 	"cs2backup/internal/logger"
 )
-
-// ConvarValue stores a parsed convar value alongside its original disk key (e.g. hud_scaling$3).
-type ConvarValue struct {
-	RawKey  string
-	Version int
-	Value   string
-}
-
-// ParsedVCFG holds the extracted sections from a CS2 .vcfg file.
-type ParsedVCFG struct {
-	Bindings       map[string]string
-	AnalogBindings map[string]string
-	Convars        map[string]ConvarValue
-}
-
-// StripVersionSuffix splits a Source 2 versioned convar key (e.g. "hud_scaling$3")
-// into its canonical name ("hud_scaling"), numeric version (3), and whether a suffix existed.
-func StripVersionSuffix(rawKey string) (canonical string, version int, hasVersion bool) {
-	idx := strings.LastIndexByte(rawKey, '$')
-	if idx <= 0 || idx >= len(rawKey)-1 {
-		return rawKey, 0, false
-	}
-	suffix := rawKey[idx+1:]
-	for i := 0; i < len(suffix); i++ {
-		if suffix[i] < '0' || suffix[i] > '9' {
-			return rawKey, 0, false
-		}
-	}
-	v, err := strconv.Atoi(suffix)
-	if err != nil {
-		return rawKey, 0, false
-	}
-	return rawKey[:idx], v, true
-}
-
-type tokType int
-
-const (
-	tokEOF tokType = iota
-	tokString
-	tokOpenBrace
-	tokCloseBrace
-)
-
-type vdfTok struct {
-	typ tokType
-	val string
-}
-
-type tokenizer struct {
-	r   *bufio.Reader
-	buf bytes.Buffer
-}
-
-func newTokenizer(r io.Reader) *tokenizer {
-	br := bufio.NewReaderSize(r, 8192)
-	// Skip optional UTF-8 BOM (0xEF 0xBB 0xBF) so BOM-prefixed .vcfg files parse cleanly.
-	if bom, err := br.Peek(3); err == nil && len(bom) == 3 && bom[0] == 0xEF && bom[1] == 0xBB && bom[2] == 0xBF {
-		_, _ = br.Discard(3)
-	}
-	return &tokenizer{r: br}
-}
-
-func (t *tokenizer) next() (vdfTok, error) {
-	t.buf.Reset()
-	for {
-		b, err := t.r.ReadByte()
-		if err != nil {
-			if errors.Is(err, io.EOF) {
-				return vdfTok{typ: tokEOF}, nil
-			}
-			return vdfTok{}, err
-		}
-
-		if b == ' ' || b == '\t' || b == '\r' || b == '\n' {
-			continue
-		}
-
-		if b == '/' {
-			if peek, err := t.r.Peek(1); err == nil && len(peek) > 0 && peek[0] == '/' {
-				_, _ = t.r.ReadByte()
-				for {
-					cb, err := t.r.ReadByte()
-					if err != nil || cb == '\n' {
-						break
-					}
-				}
-				continue
-			}
-		}
-
-		if b == '{' {
-			return vdfTok{typ: tokOpenBrace, val: "{"}, nil
-		}
-		if b == '}' {
-			return vdfTok{typ: tokCloseBrace, val: "}"}, nil
-		}
-
-		if b == '"' {
-			for {
-				cb, err := t.r.ReadByte()
-				if err != nil {
-					return vdfTok{typ: tokString, val: t.buf.String()}, nil
-				}
-				if cb == '\\' {
-					esc, err := t.r.ReadByte()
-					if err != nil {
-						t.buf.WriteByte(cb)
-						break
-					}
-					switch esc {
-					case '"':
-						t.buf.WriteByte('"')
-					case '\\':
-						t.buf.WriteByte('\\')
-					case 'n':
-						t.buf.WriteByte('\n')
-					case 't':
-						t.buf.WriteByte('\t')
-					default:
-						t.buf.WriteByte('\\')
-						t.buf.WriteByte(esc)
-					}
-					continue
-				}
-				if cb == '"' {
-					return vdfTok{typ: tokString, val: t.buf.String()}, nil
-				}
-				t.buf.WriteByte(cb)
-			}
-		}
-
-		t.buf.WriteByte(b)
-		for {
-			peek, err := t.r.Peek(1)
-			if err != nil {
-				break
-			}
-			pb := peek[0]
-			if pb == ' ' || pb == '\t' || pb == '\r' || pb == '\n' || pb == '{' || pb == '}' || pb == '"' {
-				break
-			}
-			_, _ = t.r.ReadByte()
-			t.buf.WriteByte(pb)
-		}
-		return vdfTok{typ: tokString, val: t.buf.String()}, nil
-	}
-}
-
-// ParseVCFG extracts bindings, analogbindings, and convars from a Source 2 .vcfg byte stream.
-func ParseVCFG(data []byte) ParsedVCFG {
-	out := ParsedVCFG{
-		Bindings:       make(map[string]string),
-		AnalogBindings: make(map[string]string),
-		Convars:        make(map[string]ConvarValue),
-	}
-	if len(data) == 0 {
-		return out
-	}
-
-	tok := newTokenizer(bytes.NewReader(data))
-	var stack []string
-
-	for {
-		t, err := tok.next()
-		if err != nil || t.typ == tokEOF {
-			break
-		}
-		if t.typ == tokCloseBrace {
-			if len(stack) > 0 {
-				stack = stack[:len(stack)-1]
-			}
-			continue
-		}
-		if t.typ != tokString {
-			continue
-		}
-
-		key := t.val
-		next, err := tok.next()
-		if err != nil || next.typ == tokEOF {
-			break
-		}
-
-		if next.typ == tokOpenBrace {
-			stack = append(stack, strings.ToLower(key))
-			continue
-		}
-		if next.typ == tokCloseBrace {
-			if len(stack) > 0 {
-				stack = stack[:len(stack)-1]
-			}
-			continue
-		}
-
-		if next.typ == tokString && len(stack) > 0 {
-			section := stack[len(stack)-1]
-			switch section {
-			case "bindings":
-				out.Bindings[key] = next.val
-			case "analogbindings":
-				out.AnalogBindings[key] = next.val
-			case "convars":
-				canonical, ver, hasVer := StripVersionSuffix(key)
-				normKey := strings.ToLower(canonical)
-				existing, exists := out.Convars[normKey]
-				if !exists || (hasVer && ver >= existing.Version) {
-					out.Convars[normKey] = ConvarValue{
-						RawKey:  key,
-						Version: ver,
-						Value:   next.val,
-					}
-				}
-			}
-		}
-	}
-
-	return out
-}
 
 func formatVCFGNote(fileLabel, extra string) string {
 	switch {
@@ -394,123 +170,32 @@ func parseCFG(data []byte) parsedCFG {
 		convars: make(map[string]string),
 		execs:   make(map[string]bool),
 	}
-	norm := strings.ReplaceAll(strings.TrimPrefix(string(data), "\ufeff"), "\r\n", "\n")
-	norm = strings.ReplaceAll(norm, "\r", "\n")
-
-	for _, rawLine := range strings.Split(norm, "\n") {
-		clean := stripCFGLineComment(rawLine)
-		if clean == "" {
-			continue
-		}
-		for _, stmt := range splitCFGStatements(clean) {
-			tokens := tokenizeCFGStatement(stmt)
-			if len(tokens) == 0 {
-				continue
+	stmts, _ := ParseCFGStatements(data, "")
+	for _, stmt := range stmts {
+		switch stmt.Kind {
+		case StmtBind:
+			out.binds[stmt.Args[0]] = strings.Join(stmt.Args[1:], " ")
+		case StmtBindToggle:
+			out.binds[stmt.Args[0]] = "toggle " + strings.Join(stmt.Args[1:], " ")
+		case StmtUnbind:
+			out.binds[stmt.Args[0]] = "<unbound>"
+		case StmtUnbindAll:
+			out.execs["unbindall"] = true
+		case StmtAlias:
+			body := ""
+			if len(stmt.Args) >= 2 {
+				body = strings.Join(stmt.Args[1:], " ")
 			}
-			cmd := strings.ToLower(tokens[0])
-			switch cmd {
-			case "bind":
-				if len(tokens) >= 3 {
-					out.binds[tokens[1]] = strings.Join(tokens[2:], " ")
-				}
-			case "unbind":
-				if len(tokens) >= 2 {
-					out.binds[tokens[1]] = "<unbound>"
-				}
-			case "unbindall":
-				out.execs["unbindall"] = true
-			case "alias":
-				if len(tokens) >= 2 {
-					body := ""
-					if len(tokens) >= 3 {
-						body = strings.Join(tokens[2:], " ")
-					}
-					out.aliases[tokens[1]] = body
-				}
-			case "exec", "execifexists":
-				if len(tokens) >= 2 {
-					out.execs[cmd+" "+strings.Join(tokens[1:], " ")] = true
-				}
-			default:
-				if len(tokens) >= 2 {
-					out.convars[cmd] = strings.Join(tokens[1:], " ")
-				} else {
-					out.execs[stmt] = true
-				}
-			}
+			out.aliases[stmt.Args[0]] = body
+		case StmtExec:
+			out.execs[stmt.Command+" "+strings.Join(stmt.Args, " ")] = true
+		case StmtConvar:
+			out.convars[stmt.Command] = strings.Join(stmt.Args, " ")
+		default:
+			out.execs[stmt.Raw] = true
 		}
 	}
 	return out
-}
-
-func stripCFGLineComment(line string) string {
-	inQuote := false
-	for i := 0; i < len(line); i++ {
-		if line[i] == '"' {
-			inQuote = !inQuote
-			continue
-		}
-		if !inQuote && line[i] == '/' && i+1 < len(line) && line[i+1] == '/' {
-			return strings.TrimSpace(line[:i])
-		}
-	}
-	return strings.TrimSpace(line)
-}
-
-func splitCFGStatements(clean string) []string {
-	var stmts []string
-	var cur strings.Builder
-	inQuote := false
-	for i := 0; i < len(clean); i++ {
-		b := clean[i]
-		if b == '"' {
-			inQuote = !inQuote
-			cur.WriteByte(b)
-			continue
-		}
-		if b == ';' && !inQuote {
-			if s := strings.TrimSpace(cur.String()); s != "" {
-				stmts = append(stmts, s)
-			}
-			cur.Reset()
-			continue
-		}
-		cur.WriteByte(b)
-	}
-	if s := strings.TrimSpace(cur.String()); s != "" {
-		stmts = append(stmts, s)
-	}
-	return stmts
-}
-
-func tokenizeCFGStatement(stmt string) []string {
-	var tokens []string
-	var cur strings.Builder
-	inQuote := false
-	hasToken := false
-
-	for i := 0; i < len(stmt); i++ {
-		b := stmt[i]
-		if b == '"' {
-			inQuote = !inQuote
-			hasToken = true
-			continue
-		}
-		if !inQuote && (b == ' ' || b == '\t') {
-			if hasToken {
-				tokens = append(tokens, cur.String())
-				cur.Reset()
-				hasToken = false
-			}
-			continue
-		}
-		cur.WriteByte(b)
-		hasToken = true
-	}
-	if hasToken {
-		tokens = append(tokens, cur.String())
-	}
-	return tokens
 }
 
 // DiffCFGText computes semantic command, bind, alias, and convar changes between two .cfg texts.

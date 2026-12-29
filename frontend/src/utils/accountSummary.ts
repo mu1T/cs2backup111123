@@ -1,4 +1,4 @@
-import type { ViewmodelConfig, ViewmodelLoadResult } from '../types'
+import type { CrosshairState, ViewmodelConfig, ViewmodelLoadResult } from '../types'
 
 /**
  * 账号卡片上的三条摘要：画质、准星与持枪视角。
@@ -47,10 +47,33 @@ export interface ViewmodelSummary {
   loading: boolean
 }
 
+/** 账号核心配置总览摘要条（灵敏度 / 雷达缩放 / 已绑定按键数 + 配置体检健康状态）。 */
+export interface OverviewSummary {
+  /** 例如「1.25」。空串表示尚未读取。 */
+  sensitivityText: string
+  /** 例如「0.45」。空串表示尚未读取。 */
+  radarScaleText: string
+  /** 非 <unbound> 的已绑定按键数量。 */
+  boundKeyCount: number
+  /** autoexec.cfg 存在但启动项缺少 +exec autoexec.cfg。 */
+  autoexecMissingLaunch: boolean
+  /** 正在读取配置总览。 */
+  loading: boolean
+  /** 配置体检是否已返回结果。 */
+  doctorLoaded?: boolean
+  /** 配置体检结果是否完全健康（无警告且无建议）。 */
+  doctorHealthy?: boolean
+  /** 配置体检警告数。 */
+  doctorWarningCount?: number
+  /** 配置体检建议数。 */
+  doctorSuggestionCount?: number
+}
+
 export interface AccountSummary {
   video: VideoSummary
   crosshair: CrosshairSummary
   viewmodel: ViewmodelSummary
+  overview?: OverviewSummary
 }
 
 export function emptyAccountSummary(): AccountSummary {
@@ -65,6 +88,17 @@ export function emptyAccountSummary(): AccountSummary {
     },
     crosshair: { text: '', shareCode: '', toggleLabel: '', toggleOff: false },
     viewmodel: { text: '', sourceLabel: '', fromAutoexec: false, loading: false },
+    overview: {
+      sensitivityText: '',
+      radarScaleText: '',
+      boundKeyCount: 0,
+      autoexecMissingLaunch: false,
+      loading: false,
+      doctorLoaded: false,
+      doctorHealthy: true,
+      doctorWarningCount: 0,
+      doctorSuggestionCount: 0,
+    },
   }
 }
 
@@ -97,6 +131,38 @@ export function formatViewmodelSummary(vm: ViewmodelConfig | null | undefined): 
   const z = formatCompactNumber(vm.offset_z)
   const hand = vm.left_handed ? '左手' : '右手'
   return `FOV ${fov} · X ${x} Y ${y} Z ${z} · ${hand}`
+}
+
+export interface CrosshairSourceInfo {
+  /** 面向用户的来源文案：'来自 autoexec.cfg' | '来自游戏内 .vcfg' | '引擎默认' | '' */
+  label: string
+  /** 语义分类，供徽标配色使用。 */
+  kind: 'autoexec' | 'vcfg' | 'default' | ''
+  /** 是否由 autoexec.cfg 覆盖生效。 */
+  fromAutoexec: boolean
+}
+
+/**
+ * 将后端四层准星读取结果翻译为面向用户的生效来源标签。
+ */
+export function describeCrosshairSource(
+  state: Pick<CrosshairState, 'source' | 'from_autoexec' | 'sources'> | null | undefined,
+): CrosshairSourceInfo {
+  if (!state) return { label: '', kind: '', fromAutoexec: false }
+  if (state.from_autoexec || state.source === 'autoexec') {
+    return { label: '来自 autoexec.cfg', kind: 'autoexec', fromAutoexec: true }
+  }
+  if (state.source === 'user_convars' || state.source === 'machine_convars') {
+    return { label: '来自游戏内 .vcfg', kind: 'vcfg', fromAutoexec: false }
+  }
+  const sourceValues = Object.values(state.sources || {})
+  if (sourceValues.some((src) => src === 'autoexec')) {
+    return { label: '来自 autoexec.cfg', kind: 'autoexec', fromAutoexec: true }
+  }
+  if (sourceValues.some((src) => src === 'user_convars' || src === 'machine_convars')) {
+    return { label: '来自游戏内 .vcfg', kind: 'vcfg', fromAutoexec: false }
+  }
+  return { label: '引擎默认', kind: 'default', fromAutoexec: false }
 }
 
 /**

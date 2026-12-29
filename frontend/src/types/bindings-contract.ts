@@ -20,13 +20,15 @@
  * 重新生成绑定：`wails generate module`（需要 Wails v2 CLI）。
  */
 
-import type { app, backup, crosshair, lan, logger, settings, steam, video, viewmodel } from '../../wailsjs/go/models'
+import type { app, backup, crosshair, lan, logger, settings, steam, vcfg, video, viewmodel } from '../../wailsjs/go/models'
 import type {
   ActiveAccountChanges,
   AppSettings,
   LogEntry,
   LogChange,
   Crosshair,
+  CrosshairParsedCFG,
+  CrosshairState,
   CrosshairWriteReport,
   UserCardInfo,
   SnapshotInfo,
@@ -39,6 +41,24 @@ import type {
   ViewmodelLoadResult,
   ViewmodelWriteReport,
   ViewmodelPreset,
+  ConvarEntry,
+  BindingEntry,
+  AnalogBindingEntry,
+  AliasEntry,
+  ScannedCFGFile,
+  ExecIssue,
+  LaunchFlag,
+  LaunchExec,
+  LaunchConvar,
+  ParsedLaunchOptions,
+  ConfigProfile,
+  DoctorFinding,
+  DoctorReport,
+  SemanticConvarDiff,
+  SemanticBindingDiff,
+  SemanticLaunchOptionDiff,
+  SemanticDiffSummary,
+  SemanticDiffReport,
 } from './index'
 
 /** 只取数据字段，把方法剔掉。 */
@@ -60,6 +80,8 @@ assertCovers<Covers<AppSettings, settings.AppSettings>>()
 assertCovers<Covers<LogEntry, logger.LogEntry>>()
 assertCovers<Covers<LogChange, logger.LogChange>>()
 assertCovers<Covers<Crosshair, crosshair.Crosshair>>()
+assertCovers<Covers<CrosshairParsedCFG, crosshair.ParsedCFG>>()
+assertCovers<Covers<CrosshairState, crosshair.State>>()
 assertCovers<Covers<CrosshairWriteReport, crosshair.WriteReport>>()
 assertCovers<Covers<SnapshotInfo, backup.SnapshotInfo>>()
 assertCovers<Covers<RestoreResult, backup.RestoreResult>>()
@@ -72,6 +94,24 @@ assertCovers<Covers<ViewmodelConfig, viewmodel.Viewmodel>>()
 assertCovers<Covers<ViewmodelLoadResult, viewmodel.LoadResult>>()
 assertCovers<Covers<ViewmodelWriteReport, viewmodel.WriteReport>>()
 assertCovers<Covers<ViewmodelPreset, viewmodel.Preset>>()
+assertCovers<Covers<ConvarEntry, vcfg.ConvarEntry>>()
+assertCovers<Covers<BindingEntry, vcfg.BindingEntry>>()
+assertCovers<Covers<AnalogBindingEntry, vcfg.AnalogBindingEntry>>()
+assertCovers<Covers<AliasEntry, vcfg.AliasEntry>>()
+assertCovers<Covers<ScannedCFGFile, vcfg.ScannedCFGFile>>()
+assertCovers<Covers<ExecIssue, vcfg.ExecIssue>>()
+assertCovers<Covers<LaunchFlag, vcfg.LaunchFlag>>()
+assertCovers<Covers<LaunchExec, vcfg.LaunchExec>>()
+assertCovers<Covers<LaunchConvar, vcfg.LaunchConvar>>()
+assertCovers<Covers<ParsedLaunchOptions, vcfg.ParsedLaunchOptions>>()
+assertCovers<Covers<ConfigProfile, vcfg.ConfigProfile>>()
+assertCovers<Covers<DoctorFinding, vcfg.DoctorFinding>>()
+assertCovers<Covers<DoctorReport, vcfg.DoctorReport>>()
+assertCovers<Covers<SemanticConvarDiff, vcfg.SemanticConvarDiff>>()
+assertCovers<Covers<SemanticBindingDiff, vcfg.SemanticBindingDiff>>()
+assertCovers<Covers<SemanticLaunchOptionDiff, vcfg.SemanticLaunchOptionDiff>>()
+assertCovers<Covers<SemanticDiffSummary, vcfg.SemanticDiffSummary>>()
+assertCovers<Covers<SemanticDiffReport, vcfg.SemanticDiffReport>>()
 
 // 引用一下，避免被判为未使用。
 void assertCovers

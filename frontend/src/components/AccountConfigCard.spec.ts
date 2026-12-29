@@ -24,6 +24,7 @@ const mountCard = (props: Record<string, unknown> = {}, summary: Partial<Account
         video: { ...base.video, ...summary.video },
         crosshair: { ...base.crosshair, ...summary.crosshair },
         viewmodel: { ...base.viewmodel, ...summary.viewmodel },
+        overview: { ...base.overview!, ...summary.overview },
       },
       ...props,
     },
@@ -150,6 +151,96 @@ describe('AccountConfigCard 事件', () => {
 
     await wrapper.find('.viewmodel-summary-actions .btn-chip-action').trigger('click')
     expect(wrapper.emitted('open-viewmodel')).toHaveLength(1)
+  })
+
+  it('配置总览摘要条展示灵敏度、雷达缩放、按键数与启动项提醒，点击按钮抛出 open-overview', async () => {
+    const wrapper = mountCard(
+      {},
+      {
+        overview: {
+          sensitivityText: '1.6',
+          radarScaleText: '0.45',
+          boundKeyCount: 28,
+          autoexecMissingLaunch: true,
+          loading: false,
+        },
+      },
+    )
+    const strip = wrapper.find('.overview-summary-strip')
+    expect(strip.exists()).toBe(true)
+    expect(strip.text()).toContain('灵敏度 1.6')
+    expect(strip.text()).toContain('雷达 0.45')
+    expect(strip.text()).toContain('28 键')
+    expect(strip.text()).toContain('未配置 +exec autoexec')
+
+    await strip.find('.overview-summary-actions .btn-chip-action').trigger('click')
+    expect(wrapper.emitted('open-overview')).toHaveLength(1)
+  })
+
+  it('配置体检健康状态徽标展示健康 / 警告 / 建议，点击抛出 open-doctor', async () => {
+    const healthyCard = mountCard(
+      {},
+      {
+        overview: {
+          sensitivityText: '1.6',
+          radarScaleText: '0.45',
+          boundKeyCount: 28,
+          autoexecMissingLaunch: false,
+          loading: false,
+          doctorLoaded: true,
+          doctorHealthy: true,
+          doctorWarningCount: 0,
+          doctorSuggestionCount: 0,
+        },
+      },
+    )
+    const healthyPill = healthyCard.find('[data-testid="overview-health-pill"]')
+    expect(healthyPill.exists()).toBe(true)
+    expect(healthyPill.text()).toContain('配置健康')
+    await healthyPill.trigger('click')
+    expect(healthyCard.emitted('open-doctor')).toHaveLength(1)
+
+    const warningCard = mountCard(
+      {},
+      {
+        overview: {
+          sensitivityText: '1.6',
+          radarScaleText: '0.45',
+          boundKeyCount: 28,
+          autoexecMissingLaunch: false,
+          loading: false,
+          doctorLoaded: true,
+          doctorHealthy: false,
+          doctorWarningCount: 2,
+          doctorSuggestionCount: 1,
+        },
+      },
+    )
+    const warningPill = warningCard.find('[data-testid="overview-health-pill"]')
+    expect(warningPill.text()).toContain('2')
+    expect(warningPill.text()).toContain('警告')
+    await warningPill.trigger('click')
+    expect(warningCard.emitted('open-doctor')).toHaveLength(1)
+
+    const suggestionCard = mountCard(
+      {},
+      {
+        overview: {
+          sensitivityText: '1.6',
+          radarScaleText: '0.45',
+          boundKeyCount: 28,
+          autoexecMissingLaunch: false,
+          loading: false,
+          doctorLoaded: true,
+          doctorHealthy: false,
+          doctorWarningCount: 0,
+          doctorSuggestionCount: 2,
+        },
+      },
+    )
+    const sugPill = suggestionCard.find('[data-testid="overview-health-pill"]')
+    expect(sugPill.text()).toContain('2')
+    expect(sugPill.text()).toContain('建议')
   })
 })
 
