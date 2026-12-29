@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import wailsSource from './wails.ts?raw'
+import wailsMockSource from './wailsMock.ts?raw'
 
 /**
  * 绑定层（`utils/wails.ts`）的唯一直接测试。
@@ -241,6 +243,19 @@ describe('绑定层', () => {
       await removeManualDevice('10.0.0.88', 8765)
       const devs = await getDiscoveredDevices()
       expect(devs.some((d) => d.ip === '10.0.0.88' && d.port === 8765)).toBe(false)
+    })
+  })
+
+  describe('懒加载分块守卫', () => {
+    it('wails.ts 不静态导入 mocks/data 或 wailsMock，仅按需动态加载 ./wailsMock', () => {
+      expect(wailsSource).not.toMatch(/from\s+['"][^'"]*mocks\/data['"]/)
+      expect(wailsSource).not.toMatch(/import\s+[\s\S]*?from\s+['"]\.\/wailsMock['"]/)
+      expect(wailsSource).toMatch(/import\(['"]\.\/wailsMock['"]\)/)
+    })
+
+    it('wailsMock.ts 不反向导入 ./wails，避免循环依赖', () => {
+      expect(wailsMockSource).not.toMatch(/from\s+['"]\.\/wails['"]/)
+      expect(wailsMockSource).not.toMatch(/import\(['"]\.\/wails['"]\)/)
     })
   })
 })

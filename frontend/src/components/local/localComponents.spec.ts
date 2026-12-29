@@ -1,0 +1,230 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { mount, flushPromises } from '@vue/test-utils'
+import { resetEscapeStackForTesting } from '../../utils/modalStack'
+import type { SnapshotInfo, UserCardInfo } from '../../types'
+import LocalToastStack from './LocalToastStack.vue'
+import AccountMasterPanel from './AccountMasterPanel.vue'
+import LocalCommandBar from './LocalCommandBar.vue'
+import SnapshotsModal from './SnapshotsModal.vue'
+import LaunchOptionsModal from './LaunchOptionsModal.vue'
+import SwitchAccountModal from './SwitchAccountModal.vue'
+
+const sampleUser: UserCardInfo = {
+  account_id: '123456',
+  steam64: '76561197960389184',
+  username: 'PlayerOne',
+  account_name: 'player_one',
+  avatar_url: '',
+  is_recent: false,
+  remember_password: true,
+  notes: 'Main smurf',
+}
+
+const sampleSnapshots: SnapshotInfo[] = [
+  {
+    id: '20260401_120000',
+    account_id: '123456',
+    created_at: '2026-04-01T12:00:00Z',
+    note: 'Before major',
+    total_files: 5,
+    total_bytes: 2048,
+    pinned: false,
+    file_hashes: {},
+  },
+  {
+    id: '20260330_080000',
+    account_id: '123456',
+    created_at: '2026-03-30T08:00:00Z',
+    note: '',
+    total_files: 3,
+    total_bytes: 1024,
+    pinned: true,
+    file_hashes: {},
+  },
+]
+
+function pressEscape() {
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))
+}
+
+describe('LocalBackupView extracted components', () => {
+  beforeEach(() => {
+    resetEscapeStackForTesting()
+  })
+
+  it('LocalToastStack renders messages and emits dismiss events', async () => {
+    const wrapper = mount(LocalToastStack, {
+      props: { successMsg: 'Saved OK', errorMsg: 'Warn msg' },
+    })
+
+    expect(wrapper.text()).toContain('Saved OK')
+    expect(wrapper.text()).toContain('Warn msg')
+
+    const closeBtns = wrapper.findAll('.toast-close-btn')
+    await closeBtns[0].trigger('click')
+    await closeBtns[1].trigger('click')
+
+    expect(wrapper.emitted('dismiss-success')).toHaveLength(1)
+    expect(wrapper.emitted('dismiss-error')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('SnapshotsModal cancels inline note edit on first Escape and closes on second Escape', async () => {
+    const saveNote = vi.fn().mockResolvedValue(true)
+    const wrapper = mount(SnapshotsModal, {
+      props: {
+        visible: true,
+        selectedUser: sampleUser,
+        selectedAccountId: '123456',
+        snapshots: sampleSnapshots,
+        snapshotsLoading: false,
+        actionLoading: false,
+        diffLoading: false,
+        newSnapshotNote: '',
+        compareBaseId: '',
+        saveNote,
+      },
+    })
+
+    // Enter inline note edit mode on first snapshot
+    await wrapper.find('.snap-note-edit-btn').trigger('click')
+    expect(wrapper.find('.snap-inline-note-input').exists()).toBe(true)
+
+    // First Escape cancels note editing, must NOT emit close
+    pressEscape()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.snap-inline-note-input').exists()).toBe(false)
+    expect(wrapper.emitted('close')).toBeUndefined()
+
+    // Second Escape closes the modal
+    pressEscape()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.emitted('close')).toHaveLength(1)
+
+    // Inline save calls saveNote and exits edit mode on success
+    await wrapper.find('.snap-note-edit-btn').trigger('click')
+    await wrapper.find('.snap-inline-note-input').setValue('Updated note')
+    await wrapper.find('.snap-note-edit-row .btn-winui-primary').trigger('click')
+    await flushPromises()
+    expect(saveNote).toHaveBeenCalledWith(sampleSnapshots[0], 'Updated note')
+    expect(wrapper.find('.snap-inline-note-input').exists()).toBe(false)
+
+    wrapper.unmount()
+  })
+
+  it('LaunchOptionsModal respects LIFO Escape stack between editor and Steam exit prompt', async () => {
+    const wrapper = mount(LaunchOptionsModal, {
+      props: {
+        visible: true,
+        steamPromptVisible: false,
+        modelValue: '-freq 240 +fps_max 0',
+        selectedUser: sampleUser,
+        selectedAccountId: '123456',
+        actionLoading: false,
+      },
+    })
+
+    const activeChips = wrapper.findAll('.preset-chip.active')
+    expect(activeChips).toHaveLength(2)
+
+    // Open Steam exit confirmation on top of LaunchOptions editor
+    await wrapper.setProps({ steamPromptVisible: true })
+    pressEscape()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.emitted('confirm-steam-exit')).toEqual([[false]])
+    expect(wrapper.emitted('close')).toBeUndefined()
+
+    // Once Steam prompt closes, Escape dismisses LaunchOptions editor
+    await wrapper.setProps({ steamPromptVisible: false })
+    pressEscape()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.emitted('close')).toHaveLength(1)
+
+    wrapper.unmount()
+  })
+
+  it('SwitchAccountModal renders account info and closes on Escape', async () => {
+    const wrapper = mount(SwitchAccountModal, {
+      props: {
+        visible: true,
+        targetUser: sampleUser,
+        loading: false,
+      },
+    })
+
+    expect(wrapper.text()).toContain('PlayerOne')
+    expect(wrapper.text()).toContain('player_one')
+
+    await wrapper.find('.btn-primary').trigger('click')
+    expect(wrapper.emitted('confirm')).toHaveLength(1)
+
+    pressEscape()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.emitted('close')).toHaveLength(1)
+
+    wrapper.unmount()
+  })
+
+  it('AccountMasterPanel isolates action clicks from row selection and forwards sidebar events', async () => {
+    const wrapper = mount(AccountMasterPanel, {
+      props: {
+        isSteamActive: true,
+        steamCheckLoading: false,
+        steamActionLoading: false,
+        steamPath: 'C:\\Steam',
+        backupPath: 'D:\\Backups',
+        users: [sampleUser],
+        filteredUsers: [sampleUser],
+        loading: false,
+        selectedAccountId: '',
+        backedUpAccounts: ['123456'],
+        searchQuery: '',
+        filterMode: 'all',
+        rememberedCount: 1,
+        backedUpCount: 1,
+        editingAccountId: null,
+        editingNoteText: '',
+        copySuccessId: null,
+      },
+    })
+
+    await wrapper.find('.btn-copy-id').trigger('click')
+    expect(wrapper.emitted('copy-account-id')?.[0]?.[0]).toBe('123456')
+    expect(wrapper.emitted('select-user')).toBeUndefined()
+
+    await wrapper.find('.btn-switch-account').trigger('click')
+    expect(wrapper.emitted('switch-account')?.[0]?.[0]).toEqual(sampleUser)
+    expect(wrapper.emitted('select-user')).toBeUndefined()
+
+    await wrapper.find('.account-card').trigger('click')
+    expect(wrapper.emitted('select-user')?.[0]?.[0]).toEqual(sampleUser)
+
+    await wrapper.find('.btn-shutdown').trigger('click')
+    expect(wrapper.emitted('shutdown-steam')).toHaveLength(1)
+
+    wrapper.unmount()
+  })
+
+  it('LocalCommandBar disables buttons without selected user and emits command actions', async () => {
+    const wrapper = mount(LocalCommandBar, {
+      props: { hasSelectedUser: false, snapshotCount: 3 },
+    })
+
+    const buttons = wrapper.findAll('.command-bar-btn')
+    expect(buttons).toHaveLength(4)
+    expect(buttons.every((b) => b.attributes('disabled') !== undefined)).toBe(true)
+    expect(wrapper.find('.command-badge').text()).toBe('3')
+
+    await wrapper.setProps({ hasSelectedUser: true })
+    await buttons[0].trigger('click')
+    await buttons[1].trigger('click')
+    await buttons[2].trigger('click')
+    await buttons[3].trigger('click')
+
+    expect(wrapper.emitted('open-video')).toHaveLength(1)
+    expect(wrapper.emitted('open-launch-options')).toHaveLength(1)
+    expect(wrapper.emitted('open-text-editor')).toHaveLength(1)
+    expect(wrapper.emitted('open-snapshots')).toHaveLength(1)
+    wrapper.unmount()
+  })
+})
