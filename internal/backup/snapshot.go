@@ -507,6 +507,7 @@ func restoreSnapshotSelectiveCore(steamPath, backupPath, targetAccountID, snapsh
 		// Save rollback point of existing destination data if present
 		if dstFi, statErr := os.Stat(dst); statErr == nil && dstFi.IsDir() {
 			if _, rbErr := os.Stat(rollbackDir); rbErr == nil {
+				atomicfile.ClearReadOnlyTree(rollbackDir)
 				_ = os.RemoveAll(rollbackDir)
 			}
 			if err := CopyDir(dst, rollbackDir); err != nil {
@@ -514,16 +515,17 @@ func restoreSnapshotSelectiveCore(steamPath, backupPath, targetAccountID, snapsh
 			}
 			filesModified = true
 			if sel.isFullFiles {
-				if err := os.RemoveAll(dst); err != nil {
+				if err := clearUserdataDirPreservingCloud(dst); err != nil {
 					return nil, fmt.Errorf("failed to clear destination directory %s: %w", dst, err)
 				}
 			}
 		} else {
+			atomicfile.ClearReadOnlyTree(rollbackDir)
 			_ = os.RemoveAll(rollbackDir)
 		}
 
 		if sel.isFullFiles {
-			if err := CopyDir(snapDir, dst); err != nil {
+			if err := CopyDirExcludingCloud(snapDir, dst); err != nil {
 				return nil, err
 			}
 		} else {
@@ -533,6 +535,7 @@ func restoreSnapshotSelectiveCore(steamPath, backupPath, targetAccountID, snapsh
 		}
 	} else {
 		// Launch-options-only restore: clear stale file rollback dir so rollback only reverts launch options
+		atomicfile.ClearReadOnlyTree(rollbackDir)
 		_ = os.RemoveAll(rollbackDir)
 	}
 
@@ -710,7 +713,10 @@ func RestoreVersionSelective(steamPath, backupPath, accountID, versionID string,
 		return nil, fmt.Errorf("版本不存在: %s", versionID)
 	}
 
-	cloudStatus := steam.DetectSteamCloudStatus(steamPath, accountID)
+	var cloudStatus *steam.SteamCloudStatus
+	if sel.hasAnyFileCategory {
+		cloudStatus = steam.DetectSteamCloudStatus(steamPath, accountID)
+	}
 
 	// 1. 还原前留底：这一步失败就不该继续，否则还原不可撤销。
 	_, dropped, err := createSnapshotInternal(
@@ -745,7 +751,7 @@ func RestoreVersionSelective(steamPath, backupPath, accountID, versionID string,
 		}
 	}
 	postLO, postCaptured := captureAccountLaunchOptions(steamPath, accountID)
-	if postCaptured {
+	if postCaptured && mirror730Exists(backupPath, accountID) {
 		_ = writeMirrorMetadata(backupPath, accountID, versionID, postLO, true)
 	}
 

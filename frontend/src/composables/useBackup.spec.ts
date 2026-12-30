@@ -23,9 +23,10 @@ const h = vi.hoisted(() => ({
 
 vi.mock('../utils/wails', () => h)
 
-import { useBackup } from './useBackup'
+import { useBackup, type UseBackupOptions } from './useBackup'
+import type { SnapshotInfo } from '../types'
 
-function setup() {
+function setup(extra?: Partial<UseBackupOptions>) {
   const showMessage = vi.fn()
   const showNotice = vi.fn()
   const logAction = vi.fn()
@@ -43,6 +44,7 @@ function setup() {
     reloadSnapshots,
     reloadAccountDetail,
     markSteamStopped,
+    ...extra,
   })
   return { api, showMessage, showNotice, logAction, setBusy, confirm, reloadSnapshots, reloadAccountDetail, markSteamStopped }
 }
@@ -159,10 +161,77 @@ describe('useBackup', () => {
       expect(api.restoreSourceModalVisible.value).toBe(false)
     })
 
-    it('选了账号才开弹窗', () => {
+    it('选了账号才开弹窗，并主动刷新备份清单与启动项预览元数据', async () => {
+      h.getBackedUpAccounts.mockResolvedValue(['123'])
+      h.getBackedUpLaunchOptions.mockResolvedValue([
+        { account_id: '123', launch_options: '-freq 240', launch_options_captured: true },
+      ])
+      h.getRemoteBackups.mockResolvedValue([])
       const { api } = setup()
       api.openRestoreSource('123')
       expect(api.restoreSourceModalVisible.value).toBe(true)
+      await vi.waitFor(() => {
+        expect(api.backupLaunchOptions.value['123']?.launch_options).toBe('-freq 240')
+      })
+      expect(h.getBackedUpAccounts).toHaveBeenCalledTimes(1)
+      expect(h.getBackedUpLaunchOptions).toHaveBeenCalledTimes(1)
+    })
+
+    it('旧版未采集启动项备份选满 5 类还原时，按后端 selective=false 报告完整还原而非选择性还原', async () => {
+      const fiveFileCategories = ['keys', 'convars', 'video', 'machine', 'other']
+      h.isCS2Running.mockResolvedValue(false)
+      h.restoreUserSelective.mockResolvedValue({
+        dropped_versions: [],
+        selective: false,
+        categories: fiveFileCategories,
+      })
+      h.restoreVersionSelective.mockResolvedValue({
+        dropped_versions: [],
+        selective: false,
+        categories: fiveFileCategories,
+      })
+      h.getBackedUpAccounts.mockResolvedValue(['123', '456'])
+      h.getBackedUpLaunchOptions.mockResolvedValue([])
+      h.getRemoteBackups.mockResolvedValue([])
+      h.hasUserRollback.mockResolvedValue(true)
+      h.hasGameCFGRollback.mockResolvedValue(false)
+      const { api, showMessage } = setup()
+
+      await api.confirmRestore('123', { type: 'self', sourceId: '123', categories: fiveFileCategories })
+      expect(showMessage).toHaveBeenLastCalledWith('账号 [123] 配置已还原，原配置已留底备份。')
+
+      await api.confirmRestore('123', { type: 'other', sourceId: '456', categories: fiveFileCategories })
+      expect(showMessage).toHaveBeenLastCalledWith('已成功将账号 [456] 的配置克隆还原至账号 [123]！')
+
+      await api.confirmRestore('123', { type: 'snapshot', sourceId: 'snap1', categories: fiveFileCategories })
+      expect(showMessage).toHaveBeenLastCalledWith('快照 [snap1] 已成功还原至账号 [123]！')
+    })
+
+    it('confirmRestore 与 rollbackUser 成功后都会刷新 backupLaunchOptions 避免预览过期', async () => {
+      h.isCS2Running.mockResolvedValue(false)
+      h.restoreUser.mockResolvedValue({ dropped_versions: [], selective: false, categories: [] })
+      h.rollbackUserRestore.mockResolvedValue(undefined)
+      h.getUserRollbackInfo.mockResolvedValue({ has_rollback: true, has_files_rollback: true, has_launch_options: false, previous_launch_options: '' })
+      h.hasUserRollback.mockResolvedValue(true)
+      h.hasGameCFGRollback.mockResolvedValue(false)
+      h.getBackedUpAccounts.mockResolvedValue(['123'])
+      h.getRemoteBackups.mockResolvedValue([])
+      h.getBackedUpLaunchOptions
+        .mockResolvedValueOnce([
+          { account_id: '123', launch_options: '-after-restore', launch_options_captured: true },
+        ])
+        .mockResolvedValueOnce([
+          { account_id: '123', launch_options: '-after-rollback', launch_options_captured: true },
+        ])
+
+      const { api, confirm } = setup()
+
+      await api.confirmRestore('123', { type: 'self', sourceId: '123' })
+      expect(api.backupLaunchOptions.value['123']?.launch_options).toBe('-after-restore')
+
+      api.rollbackUser('123')
+      await confirm.mock.calls[0][0].onConfirm()
+      expect(api.backupLaunchOptions.value['123']?.launch_options).toBe('-after-rollback')
     })
 
     it('来源是快照时调 restoreSnapshot', async () => {
@@ -642,5 +711,62 @@ describe('useBackup 启动项还原与撤销 Steam 运行保护', () => {
     expect(h.shutdownSteam).toHaveBeenCalledTimes(1)
     expect(markSteamStopped).toHaveBeenCalledTimes(1)
     expect(h.rollbackUserRestore).toHaveBeenCalledWith('123')
+  })
+
+  it('省略 categories 还原已采集启动项的快照时，Steam 运行中保护不能被绕过（ADR-0017）', async () => {
+    const capturedSnap = {
+      id: 'snap_lo',
+      account_id: '123',
+      created_at: '',
+      note: 'with-lo',
+      total_files: 2,
+      total_bytes: 100,
+      file_hashes: {},
+      launch_options: '-freq 240',
+      launch_options_captured: true,
+    } as SnapshotInfo
+
+    h.isSteamRunning.mockResolvedValue(true)
+    h.isCS2Running.mockResolvedValue(false)
+    h.restoreVersionSelective.mockResolvedValue({
+      dropped_versions: [],
+      selective: true,
+      categories: ['keys', 'convars', 'video', 'machine', 'other'],
+    })
+    h.restoreSnapshot.mockResolvedValue({
+      dropped_versions: [],
+      selective: false,
+      categories: ['keys', 'convars', 'video', 'machine', 'other', 'launch_options'],
+    })
+    h.shutdownSteam.mockResolvedValue(undefined)
+    h.hasUserRollback.mockResolvedValue(true)
+    h.hasGameCFGRollback.mockResolvedValue(false)
+
+    const { api, confirm, markSteamStopped } = setup({
+      getSnapshots: () => [capturedSnap],
+    })
+
+    // 1. 选择「跳过启动项，仅还原其余配置」
+    confirm.mockImplementationOnce((opts) => {
+      expect(opts.secondaryText).toBe('跳过启动项，仅还原其余配置')
+      opts.onSecondary?.()
+    })
+    await api.confirmRestore('123', { type: 'snapshot', sourceId: 'snap_lo' })
+    expect(h.shutdownSteam).not.toHaveBeenCalled()
+    expect(h.restoreSnapshot).not.toHaveBeenCalled()
+    expect(h.restoreVersionSelective).toHaveBeenCalledWith('123', 'snap_lo', [
+      'keys',
+      'convars',
+      'video',
+      'machine',
+      'other',
+    ])
+
+    // 2. 选择「关闭 Steam 后完整还原」
+    confirm.mockImplementationOnce((opts) => opts.onConfirm?.())
+    await api.confirmRestore('123', { type: 'snapshot', sourceId: 'snap_lo' })
+    expect(h.shutdownSteam).toHaveBeenCalledTimes(1)
+    expect(markSteamStopped).toHaveBeenCalledTimes(1)
+    expect(h.restoreSnapshot).toHaveBeenCalledWith('123', 'snap_lo')
   })
 })

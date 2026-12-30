@@ -2,10 +2,12 @@ package backup
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"cs2backup/internal/atomicfile"
 	"cs2backup/internal/logger"
 	"cs2backup/internal/steam"
 )
@@ -31,14 +33,15 @@ type AutoExitSnapshotResult struct {
 //
 // It never touches Game CFG (game/csgo/cfg, cs2_cfg, or cs2_cfg_versions).
 func (s *Service) CreateAutoExitSnapshotIfChanged(accountID, note string) (*AutoExitSnapshotResult, error) {
-	if strings.TrimSpace(accountID) == "" {
+	trimmedID := strings.TrimSpace(accountID)
+	if trimmedID == "" {
 		return nil, errors.New("account ID cannot be empty")
 	}
 	if strings.TrimSpace(note) == "" {
 		note = AutoExitSnapshotNote
 	}
 
-	unlock := s.lockAccount(accountID)
+	unlock := s.lockAccount(trimmedID)
 	defer unlock()
 
 	sp := s.effectiveSteamPath()
@@ -51,12 +54,20 @@ func (s *Service) CreateAutoExitSnapshotIfChanged(accountID, note string) (*Auto
 		return nil, errors.New("steam path or backup path is not configured")
 	}
 
-	liveDir := filepath.Join(sp, "userdata", accountID, "730")
+	accDir, relID, err := atomicfile.ResolveSingleChild(filepath.Join(sp, "userdata"), trimmedID)
+	if err != nil || relID != trimmedID {
+		return nil, fmt.Errorf("invalid account ID %q: path escapes userdata directory", accountID)
+	}
+	if _, snapRel, snapErr := atomicfile.ResolveSingleChild(filepath.Join(bp, "snapshots"), trimmedID); snapErr != nil || snapRel != trimmedID {
+		return nil, fmt.Errorf("invalid account ID %q: path escapes snapshots directory", accountID)
+	}
+
+	liveDir := filepath.Join(accDir, "730")
 	if fi, err := os.Stat(liveDir); err != nil || !fi.IsDir() {
 		return &AutoExitSnapshotResult{Created: false, Reason: "no_live_data"}, nil
 	}
 
-	summary, err := DetectAccountChanges(sp, bp, accountID)
+	summary, err := DetectAccountChanges(sp, bp, relID)
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +85,7 @@ func (s *Service) CreateAutoExitSnapshotIfChanged(accountID, note string) (*Auto
 		reason = "baseline"
 	} else {
 		userdataChanged := summary.HasChanges
-		launchOptionsChanged, prevLO, currentLO, legacyCaptureUpgrade = detectLaunchOptionsChanged(sp, bp, accountID)
+		launchOptionsChanged, prevLO, currentLO, legacyCaptureUpgrade = detectLaunchOptionsChanged(sp, bp, relID)
 		switch {
 		case userdataChanged && launchOptionsChanged:
 			reason = "userdata_and_launch_options_changed"
@@ -87,7 +98,7 @@ func (s *Service) CreateAutoExitSnapshotIfChanged(accountID, note string) (*Auto
 		}
 	}
 
-	snap, dropped, changes, err := CreateSnapshotWithDiff(sp, bp, accountID, note, keep)
+	snap, dropped, changes, err := CreateSnapshotWithDiff(sp, bp, relID, note, keep)
 	if err != nil {
 		return nil, err
 	}

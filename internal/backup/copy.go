@@ -5,8 +5,12 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
+	"strings"
 	"sync"
+
+	"cs2backup/internal/atomicfile"
 )
 
 const copyBufferSize = 64 * 1024 // 64KB per ADR 0002
@@ -101,5 +105,109 @@ func CopyDir(src, dst string) error {
 		}
 
 		return CopyFile(path, targetPath)
+	})
+}
+
+// isSteamCloudMetaFile reports whether a filename or relative path is a Steam Cloud
+// tracking artifact (remotecache.vdf or *_lastclouded) that must never be deleted or mutated.
+func isSteamCloudMetaFile(name string) bool {
+	normalized := strings.ReplaceAll(name, "\\", "/")
+	base := strings.ToLower(path.Base(normalized))
+	return base == "remotecache.vdf" || strings.HasSuffix(base, "_lastclouded")
+}
+
+// clearUserdataDirPreservingCloud removes every file and subdirectory under dst
+// (userdata/<AccountID>/730) EXCEPT remotecache.vdf and *_lastclouded files (at any depth),
+// clearing read-only attributes on entries slated for removal so locked cs2_video.txt never fails cleanup.
+func clearUserdataDirPreservingCloud(dst string) error {
+	_, err := clearDirPreservingCloud(dst, true)
+	return err
+}
+
+func clearDirPreservingCloud(dir string, isRoot bool) (bool, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
+	}
+
+	preserved := false
+	for _, entry := range entries {
+		entryPath := filepath.Join(dir, entry.Name())
+		if entry.Type()&os.ModeSymlink != 0 {
+			if err := os.Remove(entryPath); err != nil {
+				return preserved, err
+			}
+			continue
+		}
+
+		if entry.IsDir() {
+			childPreserved, err := clearDirPreservingCloud(entryPath, false)
+			if err != nil {
+				return preserved, err
+			}
+			if childPreserved {
+				preserved = true
+				continue
+			}
+			atomicfile.ClearReadOnlyTree(entryPath)
+			if err := os.RemoveAll(entryPath); err != nil {
+				return preserved, err
+			}
+			continue
+		}
+
+		if isSteamCloudMetaFile(entry.Name()) {
+			preserved = true
+			continue
+		}
+
+		atomicfile.ClearReadOnlyTree(entryPath)
+		if err := os.Remove(entryPath); err != nil {
+			return preserved, err
+		}
+	}
+
+	if !isRoot && !preserved {
+		atomicfile.ClearReadOnlyTree(dir)
+	}
+	return preserved, nil
+}
+
+// CopyDirExcludingCloud recursively copies src to dst while skipping symlinks and
+// Steam Cloud metadata files (remotecache.vdf and *_lastclouded) so live cloud state is never overwritten.
+func CopyDirExcludingCloud(src, dst string) error {
+	srcInfo, err := os.Stat(src)
+	if err != nil {
+		return fmt.Errorf("source directory %s stat error: %w", src, err)
+	}
+	if !srcInfo.IsDir() {
+		return fmt.Errorf("source %s is not a directory", src)
+	}
+
+	if err := os.MkdirAll(dst, 0755); err != nil {
+		return fmt.Errorf("failed to create destination root dir %s: %w", dst, err)
+	}
+
+	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Type()&os.ModeSymlink != 0 || d.IsDir() {
+			return nil
+		}
+
+		relPath, err := filepath.Rel(src, p)
+		if err != nil {
+			return err
+		}
+		if relPath == "." || isSteamCloudMetaFile(relPath) {
+			return nil
+		}
+
+		targetPath := filepath.Join(dst, relPath)
+		return CopyFile(p, targetPath)
 	})
 }

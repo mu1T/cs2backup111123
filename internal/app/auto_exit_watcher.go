@@ -33,7 +33,6 @@ type AutoExitWatcherOptions struct {
 	ActiveAccountID func() string
 	PollInterval    time.Duration
 	SettleDelay     time.Duration
-	Now             func() time.Time
 	EventEmitter    EventEmitterFunc
 }
 
@@ -42,7 +41,6 @@ type resolvedWatcherOptions struct {
 	activeAccountID func() string
 	pollInterval    time.Duration
 	settleDelay     time.Duration
-	now             func() time.Time
 	eventEmitter    EventEmitterFunc
 }
 
@@ -96,17 +94,11 @@ func (s *AppService) resolveAutoExitWatcherOptions() resolvedWatcherOptions {
 		settleDelay = DefaultAutoExitSettleDelay
 	}
 
-	nowFn := opts.Now
-	if nowFn == nil {
-		nowFn = time.Now
-	}
-
 	return resolvedWatcherOptions{
 		isCS2Running:    isRunning,
 		activeAccountID: activeAccount,
 		pollInterval:    pollInterval,
 		settleDelay:     settleDelay,
-		now:             nowFn,
 		eventEmitter:    opts.EventEmitter,
 	}
 }

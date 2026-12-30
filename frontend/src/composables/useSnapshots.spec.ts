@@ -153,14 +153,19 @@ describe('useSnapshots', () => {
       expect(h.restoreVersion).not.toHaveBeenCalled()
     })
 
-    it('确认后才还原，并重读账号摘要', async () => {
+    it('确认后才还原，并刷新快照列表、备份元数据与账号摘要', async () => {
+      const preRestoreSnap = { ...SNAP, id: 'snap_pre', note: '还原前自动留底' } as SnapshotInfo
       h.restoreVersion.mockResolvedValue(undefined)
-      const { api, confirm, reloadAccountDetail, showMessage } = setup()
+      h.getSnapshots.mockResolvedValue([preRestoreSnap, SNAP])
+      const { api, confirm, reloadBackedUpAccounts, reloadAccountDetail, showMessage } = setup()
 
       api.restore('123', SNAP)
       await confirm.mock.calls[0][0].onConfirm()
 
       expect(h.restoreVersion).toHaveBeenCalledWith('123', 'snap_1')
+      expect(h.getSnapshots).toHaveBeenCalledWith('123')
+      expect(api.list.value).toEqual([preRestoreSnap, SNAP])
+      expect(reloadBackedUpAccounts).toHaveBeenCalledTimes(1)
       expect(reloadAccountDetail).toHaveBeenCalledWith('123')
       expect(showMessage).toHaveBeenCalledWith('快照 [snap_1] 已安全恢复至本地账号 [123]！')
     })

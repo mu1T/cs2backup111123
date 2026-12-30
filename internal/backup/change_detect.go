@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -165,9 +164,7 @@ func DetectAccountChanges(steamPath, backupPath, accountID string) (*AccountChan
 const preRestoreSnapshotNote = "还原前自动留底"
 
 func isIgnoredChangeDetectFile(relPath string) bool {
-	normalized := strings.ReplaceAll(relPath, "\\", "/")
-	base := strings.ToLower(path.Base(normalized))
-	return base == "remotecache.vdf" || strings.HasSuffix(base, "_lastclouded")
+	return isSteamCloudMetaFile(relPath)
 }
 
 func filterIgnoredFileHashes(hashes map[string]string) map[string]string {

@@ -242,7 +242,7 @@ func CopyDirFiltered(src, dst string, selected map[string]bool) error {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() {
+		if d.Type()&os.ModeSymlink != 0 || d.IsDir() {
 			return nil
 		}
 
@@ -251,6 +251,9 @@ func CopyDirFiltered(src, dst string, selected map[string]bool) error {
 			return err
 		}
 		if relPath == "." {
+			return nil
+		}
+		if isSteamCloudMetaFile(relPath) {
 			return nil
 		}
 

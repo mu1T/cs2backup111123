@@ -116,7 +116,6 @@ function splitLaunchTokens(input: string): string[] {
 function parseLaunchItems(raw: string): ParsedLaunchItem[] {
   const tokens = splitLaunchTokens(raw)
   const items: ParsedLaunchItem[] = []
-  const seen = new Map<string, number>()
 
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i]
@@ -128,19 +127,11 @@ function parseLaunchItems(raw: string): ParsedLaunchItem[] {
         i++
       }
     }
-    const item: ParsedLaunchItem = {
+    items.push({
       key: tok,
       val,
       display: val !== null ? `${tok} ${val}` : tok,
-    }
-    const lowerKey = tok.toLowerCase()
-    const existingIdx = seen.get(lowerKey)
-    if (existingIdx !== undefined) {
-      items[existingIdx] = item
-    } else {
-      seen.set(lowerKey, items.length)
-      items.push(item)
-    }
+    })
   }
   return items
 }
@@ -155,30 +146,83 @@ export function diffLaunchOptions(current: string, next: string): LaunchOptionsD
 
   const oldItems = parseLaunchItems(oldClean)
   const newItems = parseLaunchItems(newClean)
-  const oldMap = new Map(oldItems.map((it) => [it.key.toLowerCase(), it]))
-  const newMap = new Map(newItems.map((it) => [it.key.toLowerCase(), it]))
+
+  const oldGroups = new Map<string, number[]>()
+  oldItems.forEach((it, idx) => {
+    const key = it.key.toLowerCase()
+    const list = oldGroups.get(key)
+    if (list) {
+      list.push(idx)
+    } else {
+      oldGroups.set(key, [idx])
+    }
+  })
+
+  const newGroups = new Map<string, number[]>()
+  newItems.forEach((it, idx) => {
+    const key = it.key.toLowerCase()
+    const list = newGroups.get(key)
+    if (list) {
+      list.push(idx)
+    } else {
+      newGroups.set(key, [idx])
+    }
+  })
+
+  const matchedOld = new Set<number>()
+  const matchedNew = new Set<number>()
+  const changedByNewIdx = new Map<number, LaunchOptionDiffChange>()
+
+  for (const [key, oldIdxs] of oldGroups.entries()) {
+    const newIdxs = newGroups.get(key)
+    if (!newIdxs || newIdxs.length === 0) continue
+
+    if (oldIdxs.length === 1 && newIdxs.length === 1) {
+      const oldItem = oldItems[oldIdxs[0]]
+      const newItem = newItems[newIdxs[0]]
+      matchedOld.add(oldIdxs[0])
+      matchedNew.add(newIdxs[0])
+      if ((oldItem.val ?? '') !== (newItem.val ?? '')) {
+        changedByNewIdx.set(newIdxs[0], {
+          key: newItem.key,
+          from: oldItem.val ?? '启用',
+          to: newItem.val ?? '启用',
+        })
+      }
+      continue
+    }
+
+    // Repeatable flags (e.g. multiple +exec entries): pair exact values 1-to-1
+    // so every distinct added or removed occurrence surfaces in the diff.
+    const remainingNew = [...newIdxs]
+    for (const oi of oldIdxs) {
+      const oldVal = oldItems[oi].val ?? ''
+      const matchPos = remainingNew.findIndex((ni) => (newItems[ni].val ?? '') === oldVal)
+      if (matchPos !== -1) {
+        matchedOld.add(oi)
+        matchedNew.add(remainingNew[matchPos])
+        remainingNew.splice(matchPos, 1)
+      }
+    }
+  }
 
   const removed: string[] = []
   const added: string[] = []
   const changed: LaunchOptionDiffChange[] = []
 
-  for (const item of oldItems) {
-    if (!newMap.has(item.key.toLowerCase())) {
+  oldItems.forEach((item, idx) => {
+    if (!matchedOld.has(idx)) {
       removed.push(item.display)
     }
-  }
-  for (const item of newItems) {
-    const prev = oldMap.get(item.key.toLowerCase())
-    if (!prev) {
+  })
+  newItems.forEach((item, idx) => {
+    const ch = changedByNewIdx.get(idx)
+    if (ch) {
+      changed.push(ch)
+    } else if (!matchedNew.has(idx)) {
       added.push(item.display)
-    } else if ((prev.val ?? '') !== (item.val ?? '')) {
-      changed.push({
-        key: item.key,
-        from: prev.val ?? '启用',
-        to: item.val ?? '启用',
-      })
     }
-  }
+  })
 
   return {
     same: added.length === 0 && removed.length === 0 && changed.length === 0,

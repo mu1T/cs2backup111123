@@ -516,6 +516,131 @@ func TestRestoreLaunchOptions_MirrorAndRemoteBackup(t *testing.T) {
 	}
 }
 
+func TestLaunchOptionsOnlyRestoreAndRollback_NoOrphanMetaOrPhantomBackedUpAccount(t *testing.T) {
+	steamDir, backupDir, configDir := setupTestEnvironment(t)
+	svc, err := NewService(configDir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.SetSteamPath(steamDir)
+	if err := svc.SetBackupPath(backupDir); err != nil {
+		t.Fatal(err)
+	}
+
+	const srcAcc = "400100"
+	const unbackedTarget = "400200"
+
+	// Back up source account (creates userdata_backup/400100/730 + backup_meta.json)
+	setupTestSteamUserdata(t, steamDir, srcAcc)
+	writeTestLocalConfigVDF(t, steamDir, srcAcc, "-freq 240 +exec pro.cfg")
+	if err := svc.BackupUser(srcAcc); err != nil {
+		t.Fatalf("BackupUser(src) failed: %v", err)
+	}
+
+	// Target account has live Steam files & LaunchOptions, but NO backup mirror yet.
+	setupTestSteamUserdata(t, steamDir, unbackedTarget)
+	writeTestLocalConfigVDF(t, steamDir, unbackedTarget, "-old-opt")
+
+	// Launch-options-only restore from srcAcc onto unbackedTarget
+	res, err := svc.RestoreUserSelectiveWithReport(unbackedTarget, srcAcc, []string{RestoreCategoryLaunchOptions})
+	if err != nil {
+		t.Fatalf("RestoreUserSelectiveWithReport(launch_options only) failed: %v", err)
+	}
+	if !res.LaunchOptionsRestored {
+		t.Fatalf("expected LaunchOptionsRestored=true")
+	}
+	mgr := steam.NewLaunchOptionsManager(steamDir)
+	if got, _ := mgr.GetLaunchOptions(unbackedTarget); got != "-freq 240 +exec pro.cfg" {
+		t.Fatalf("target LaunchOptions = %q, want %q", got, "-freq 240 +exec pro.cfg")
+	}
+
+	// Must NOT have created orphan backup_meta.json under userdata_backup/400200
+	orphanMeta := filepath.Join(backupDir, "userdata_backup", unbackedTarget, "backup_meta.json")
+	if _, statErr := os.Stat(orphanMeta); !os.IsNotExist(statErr) {
+		t.Fatalf("expected no orphan backup_meta.json at %s, statErr=%v", orphanMeta, statErr)
+	}
+
+	// GetBackedUpAccounts must NOT list unbackedTarget
+	accounts, err := svc.GetBackedUpAccounts()
+	if err != nil {
+		t.Fatalf("GetBackedUpAccounts failed: %v", err)
+	}
+	if len(accounts) != 1 || accounts[0] != srcAcc {
+		t.Fatalf("GetBackedUpAccounts = %v, want [%s]", accounts, srcAcc)
+	}
+
+	// Rollback launch-options-only restore must also NOT create orphan backup_meta.json
+	if err := svc.RollbackUserRestore(unbackedTarget); err != nil {
+		t.Fatalf("RollbackUserRestore failed: %v", err)
+	}
+	if got, _ := mgr.GetLaunchOptions(unbackedTarget); got != "-old-opt" {
+		t.Fatalf("after rollback LaunchOptions = %q, want %q", got, "-old-opt")
+	}
+	if _, statErr := os.Stat(orphanMeta); !os.IsNotExist(statErr) {
+		t.Fatalf("rollback created orphan backup_meta.json at %s", orphanMeta)
+	}
+
+	// Even if a pre-existing orphan metadata directory lacks 730/, GetBackedUpAccounts must ignore it.
+	const preExistingOrphan = "400999"
+	orphanDir := filepath.Join(backupDir, "userdata_backup", preExistingOrphan)
+	if err := os.MkdirAll(orphanDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(orphanDir, "backup_meta.json"), []byte(`{"account_id":"400999","launch_options":"-novid","launch_options_captured":true}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	accountsAfter, err := svc.GetBackedUpAccounts()
+	if err != nil {
+		t.Fatalf("GetBackedUpAccounts failed: %v", err)
+	}
+	if len(accountsAfter) != 1 || accountsAfter[0] != srcAcc {
+		t.Fatalf("orphan numeric dir leaked into GetBackedUpAccounts: got %v, want [%s]", accountsAfter, srcAcc)
+	}
+}
+
+func TestLaunchMeta_RejectsPathTraversalAccountID(t *testing.T) {
+	steamDir, backupDir, configDir := setupTestEnvironment(t)
+	svc, err := NewService(configDir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.SetSteamPath(steamDir)
+	if err := svc.SetBackupPath(backupDir); err != nil {
+		t.Fatal(err)
+	}
+
+	badIDs := []string{
+		"..",
+		"../evil",
+		`..\evil`,
+		"123/456",
+		`123\456`,
+		filepath.Join(backupDir, "userdata_backup", "123"),
+	}
+	for _, bad := range badIDs {
+		if err := writeMirrorMetadata(backupDir, bad, "s1", "-novid", true); err == nil {
+			t.Errorf("writeMirrorMetadata(%q) should have failed", bad)
+		}
+		if err := saveUserRollbackMetadata(backupDir, bad, UserRollbackMetadata{LaunchOptionsModified: true}); err == nil {
+			t.Errorf("saveUserRollbackMetadata(%q) should have failed", bad)
+		}
+		if _, err := svc.GetUserRollbackInfo(bad); err == nil {
+			t.Errorf("GetUserRollbackInfo(%q) should have failed", bad)
+		}
+		if opts, captured := LoadMirrorLaunchOptions(backupDir, bad); captured || opts != "" {
+			t.Errorf("LoadMirrorLaunchOptions(%q) = (%q, %v), want empty/false", bad, opts, captured)
+		}
+		if opts, captured := LoadSnapshotLaunchOptions(backupDir, bad, "snap1"); captured || opts != "" {
+			t.Errorf("LoadSnapshotLaunchOptions(%q) = (%q, %v), want empty/false", bad, opts, captured)
+		}
+	}
+
+	// Ensure no escaped evil file was written in backupDir or parent.
+	if _, err := os.Stat(filepath.Join(backupDir, "evil", "backup_meta.json")); !os.IsNotExist(err) {
+		t.Fatalf("traversal wrote outside userdata_backup")
+	}
+}
+
 func containsString(s, sub string) bool {
 	return len(sub) == 0 || (len(s) >= len(sub) && indexString(s, sub) >= 0)
 }

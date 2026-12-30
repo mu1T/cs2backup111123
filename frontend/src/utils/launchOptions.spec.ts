@@ -135,4 +135,34 @@ describe('diffLaunchOptions', () => {
       changed: [],
     })
   })
+
+  it('不折叠可重复出现的参数（如多个 +exec），准确标出新增与移除项', () => {
+    expect(diffLaunchOptions('+exec a.cfg +exec b.cfg', '+exec b.cfg')).toEqual({
+      same: false,
+      added: [],
+      removed: ['+exec a.cfg'],
+      changed: [],
+    })
+
+    expect(diffLaunchOptions('+exec b.cfg', '+exec a.cfg +exec b.cfg')).toEqual({
+      same: false,
+      added: ['+exec a.cfg'],
+      removed: [],
+      changed: [],
+    })
+
+    expect(diffLaunchOptions('+exec a.cfg +exec b.cfg', '+exec a.cfg +exec c.cfg')).toEqual({
+      same: false,
+      added: ['+exec c.cfg'],
+      removed: ['+exec b.cfg'],
+      changed: [],
+    })
+
+    expect(diffLaunchOptions('+exec a.cfg +exec a.cfg', '+exec a.cfg')).toEqual({
+      same: false,
+      added: [],
+      removed: ['+exec a.cfg'],
+      changed: [],
+    })
+  })
 })

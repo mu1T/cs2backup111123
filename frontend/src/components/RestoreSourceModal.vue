@@ -98,7 +98,7 @@ const visibleCategoryOptions = computed<RestoreCategoryOption[]>(() => {
   }
   return [
     ...FILE_RESTORE_CATEGORY_OPTIONS,
-    { id: 'launch_options', label: '启动项', hint: 'Steam 启动参数' },
+    { id: 'launch_options', label: '启动项', hint: 'Steam 启动项' },
   ]
 })
 

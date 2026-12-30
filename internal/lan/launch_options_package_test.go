@@ -254,7 +254,7 @@ func TestLANPackageLaunchOptions_EmptyCapturedVsLegacyAndServerStreaming(t *test
 	if err := os.WriteFile(filepath.Join(localBackupDir, "730", "local", "cfg", "cs2_video.txt"), []byte("v"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	metaJSON := `{"account_id":"555666","launch_options":"-freq 240 -high","launch_options_captured":true}`
+	metaJSON := `{"account_id":"555666","launch_options":"  -freq 240\r\n\t-high  ","launch_options_captured":true}`
 	if err := os.WriteFile(filepath.Join(localBackupDir, "backup_meta.json"), []byte(metaJSON), 0o644); err != nil {
 		t.Fatal(err)
 	}

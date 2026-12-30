@@ -115,3 +115,67 @@ func TestSyncLaunchOptions_MultiAccountAndPartialFailure(t *testing.T) {
 		t.Fatalf("expected error for empty valid target list")
 	}
 }
+
+func TestLaunchOptionsManager_RejectsPathTraversalAccountID(t *testing.T) {
+	tmp := testutil.TempDir(t)
+	mgr := NewLaunchOptionsManager(tmp)
+
+	// Seed valid account 1001 to verify SyncLaunchOptions fails closed before mutating any account.
+	if err := os.MkdirAll(filepath.Join(tmp, "userdata", "1001", "config"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	origVDF := `"UserLocalConfigStore"
+{
+	"Software"
+	{
+		"Valve"
+		{
+			"Steam"
+			{
+				"Apps"
+				{
+					"730"
+					{
+						"LaunchOptions"		"-keep-me"
+					}
+				}
+			}
+		}
+	}
+}
+`
+	if err := os.WriteFile(mgr.GetLocalConfigPath("1001"), []byte(origVDF), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	badIDs := []string{
+		"",
+		"..",
+		"../evil",
+		`..\evil`,
+		"1001/../../evil",
+		`1001\..\..\evil`,
+		filepath.Join(tmp, "userdata", "1001"),
+	}
+	for _, bad := range badIDs {
+		if _, err := mgr.GetLaunchOptions(bad); err == nil {
+			t.Errorf("GetLaunchOptions(%q) should have failed", bad)
+		}
+		if err := mgr.SetLaunchOptions(bad, "-novid"); err == nil {
+			t.Errorf("SetLaunchOptions(%q) should have failed", bad)
+		}
+		if bad != "" {
+			if _, err := mgr.SyncLaunchOptions([]string{"1001", bad}, "-changed"); err == nil {
+				t.Errorf("SyncLaunchOptions([1001, %q]) should have failed", bad)
+			}
+		}
+	}
+
+	// Verify 1001 was NOT mutated and no escaped file was created.
+	if got, err := mgr.GetLaunchOptions("1001"); err != nil || got != "-keep-me" {
+		t.Fatalf("expected 1001 untouched (-keep-me), got (%q, %v)", got, err)
+	}
+	if _, statErr := os.Stat(filepath.Join(tmp, "evil", "config", "localconfig.vdf")); !os.IsNotExist(statErr) {
+		t.Fatalf("traversal created localconfig.vdf outside userdata/")
+	}
+}

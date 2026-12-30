@@ -455,7 +455,10 @@ func (s *Service) RestoreUserSelectiveWithReport(targetAccountID, sourceAccountI
 	srcLO, srcLOCaptured := LoadMirrorLaunchOptions(bp, sourceAccountID)
 
 	dst := filepath.Join(sp, "userdata", targetAccountID, "730")
-	cloudStatus := steam.DetectSteamCloudStatus(sp, targetAccountID)
+	var cloudStatus *steam.SteamCloudStatus
+	if sel.hasAnyFileCategory {
+		cloudStatus = steam.DetectSteamCloudStatus(sp, targetAccountID)
+	}
 	rollbackDir := filepath.Join(bp, "restore_originals", "user_730", targetAccountID)
 
 	var restoredFiles []string
@@ -475,6 +478,7 @@ func (s *Service) RestoreUserSelectiveWithReport(targetAccountID, sourceAccountI
 		}
 		if sel.hasAnyFileCategory {
 			if _, rbErr := os.Stat(rollbackDir); rbErr == nil {
+				atomicfile.ClearReadOnlyTree(rollbackDir)
 				_ = os.RemoveAll(rollbackDir)
 			}
 			if err := CopyDir(dst, rollbackDir); err != nil {
@@ -482,20 +486,22 @@ func (s *Service) RestoreUserSelectiveWithReport(targetAccountID, sourceAccountI
 			}
 			filesModified = true
 			if sel.isFullFiles {
-				if err := os.RemoveAll(dst); err != nil {
+				if err := clearUserdataDirPreservingCloud(dst); err != nil {
 					return nil, fmt.Errorf("failed to clear destination directory %s: %w", dst, err)
 				}
 			}
 		} else {
+			atomicfile.ClearReadOnlyTree(rollbackDir)
 			_ = os.RemoveAll(rollbackDir)
 		}
 	} else {
+		atomicfile.ClearReadOnlyTree(rollbackDir)
 		_ = os.RemoveAll(rollbackDir)
 	}
 
 	if sel.hasAnyFileCategory {
 		if sel.isFullFiles {
-			if err := CopyDir(src, dst); err != nil {
+			if err := CopyDirExcludingCloud(src, dst); err != nil {
 				return nil, err
 			}
 		} else {
@@ -528,7 +534,7 @@ func (s *Service) RestoreUserSelectiveWithReport(targetAccountID, sourceAccountI
 		}
 	}
 	postLO, postCaptured := captureAccountLaunchOptions(sp, targetAccountID)
-	if postCaptured {
+	if postCaptured && mirror730Exists(bp, targetAccountID) {
 		_ = writeMirrorMetadata(bp, targetAccountID, "", postLO, true)
 	}
 
@@ -944,11 +950,11 @@ func (s *Service) rollbackUserRestoreInternal(accountID string, restoreLaunchOpt
 	if hasFiles {
 		dst := filepath.Join(sp, "userdata", accountID, "730")
 		if _, err := os.Stat(dst); err == nil {
-			if err := os.RemoveAll(dst); err != nil {
+			if err := clearUserdataDirPreservingCloud(dst); err != nil {
 				return fmt.Errorf("failed to clear destination directory %s: %w", dst, err)
 			}
 		}
-		if err := CopyDir(rollbackDir, dst); err != nil {
+		if err := CopyDirExcludingCloud(rollbackDir, dst); err != nil {
 			return err
 		}
 		legacyDst := filepath.Join(bp, "userdata_backup", accountID, "730")
@@ -963,7 +969,7 @@ func (s *Service) rollbackUserRestoreInternal(accountID string, restoreLaunchOpt
 	}
 
 	postLO, postCaptured := captureAccountLaunchOptions(sp, accountID)
-	if postCaptured {
+	if postCaptured && mirror730Exists(bp, accountID) {
 		_ = writeMirrorMetadata(bp, accountID, "", postLO, true)
 	}
 	return nil
@@ -1062,7 +1068,9 @@ func (s *Service) GetBackedUpAccounts() ([]string, error) {
 		name := entry.Name()
 
 		if aid, err := strconv.ParseUint(name, 10, 32); err == nil {
-			numericAccounts = append(numericAccounts, uint32(aid))
+			if fi, statErr := os.Stat(filepath.Join(backupUserdata, name, "730")); statErr == nil && fi.IsDir() {
+				numericAccounts = append(numericAccounts, uint32(aid))
+			}
 		} else if isValidRemoteBackupID(name) {
 			if fi, statErr := os.Stat(filepath.Join(backupUserdata, name, "730")); statErr == nil && fi.IsDir() {
 				remoteAccounts = append(remoteAccounts, name)

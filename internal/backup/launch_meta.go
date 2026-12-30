@@ -2,9 +2,11 @@ package backup
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"cs2backup/internal/atomicfile"
@@ -48,12 +50,50 @@ type UserRollbackInfo struct {
 	PreviousLaunchOptions string `json:"previous_launch_options"`
 }
 
-func mirrorMetaPath(backupPath, accountID string) string {
-	return filepath.Join(backupPath, "userdata_backup", accountID, "backup_meta.json")
+func resolveMirrorAccountDir(backupPath, accountID string) (string, error) {
+	trimmed := strings.TrimSpace(accountID)
+	if backupPath == "" || trimmed == "" {
+		return "", errors.New("backup path and account ID cannot be empty")
+	}
+	absDir, rel, err := atomicfile.ResolveSingleChild(filepath.Join(backupPath, "userdata_backup"), trimmed)
+	if err != nil || rel != trimmed {
+		return "", fmt.Errorf("invalid account ID %q: path escapes userdata_backup", accountID)
+	}
+	return absDir, nil
 }
 
-func userRollbackMetaPath(backupPath, accountID string) string {
-	return filepath.Join(backupPath, "restore_originals", "user_730_meta", accountID+".json")
+func mirror730Exists(backupPath, accountID string) bool {
+	accDir, err := resolveMirrorAccountDir(backupPath, accountID)
+	if err != nil {
+		return false
+	}
+	fi, statErr := os.Stat(filepath.Join(accDir, "730"))
+	return statErr == nil && fi.IsDir()
+}
+
+func mirrorMetaPath(backupPath, accountID string) (string, error) {
+	accDir, err := resolveMirrorAccountDir(backupPath, accountID)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(accDir, "backup_meta.json"), nil
+}
+
+func userRollbackMetaPath(backupPath, accountID string) (string, error) {
+	trimmed := strings.TrimSpace(accountID)
+	if backupPath == "" || trimmed == "" {
+		return "", errors.New("backup path and account ID cannot be empty")
+	}
+	metaRoot := filepath.Join(backupPath, "restore_originals", "user_730_meta")
+	_, rel, err := atomicfile.ResolveSingleChild(metaRoot, trimmed)
+	if err != nil || rel != trimmed {
+		return "", fmt.Errorf("invalid account ID %q: path escapes rollback metadata dir", accountID)
+	}
+	metaPath, _, err := atomicfile.ResolveSingleChild(metaRoot, rel+".json")
+	if err != nil {
+		return "", fmt.Errorf("invalid rollback metadata path for %q: %w", accountID, err)
+	}
+	return metaPath, nil
 }
 
 // captureAccountLaunchOptions reads AppID 730 LaunchOptions from localconfig.vdf (read-only).
@@ -75,6 +115,10 @@ func writeMirrorMetadata(backupPath, accountID, snapshotID, launchOptions string
 	if backupPath == "" || accountID == "" {
 		return nil
 	}
+	metaPath, err := mirrorMetaPath(backupPath, accountID)
+	if err != nil {
+		return err
+	}
 	meta := MirrorMetadata{
 		AccountID:             accountID,
 		SnapshotID:            snapshotID,
@@ -86,13 +130,17 @@ func writeMirrorMetadata(backupPath, accountID, snapshotID, launchOptions string
 	if err != nil {
 		return err
 	}
-	_, err = atomicfile.Write(mirrorMetaPath(backupPath, accountID), data, atomicfile.Options{})
+	_, err = atomicfile.Write(metaPath, data, atomicfile.Options{})
 	return err
 }
 
 func saveUserRollbackMetadata(backupPath, accountID string, meta UserRollbackMetadata) error {
 	if backupPath == "" || accountID == "" {
 		return nil
+	}
+	metaPath, err := userRollbackMetaPath(backupPath, accountID)
+	if err != nil {
+		return err
 	}
 	meta.AccountID = accountID
 	if meta.CreatedAt == "" {
@@ -102,7 +150,7 @@ func saveUserRollbackMetadata(backupPath, accountID string, meta UserRollbackMet
 	if err != nil {
 		return err
 	}
-	_, err = atomicfile.Write(userRollbackMetaPath(backupPath, accountID), data, atomicfile.Options{})
+	_, err = atomicfile.Write(metaPath, data, atomicfile.Options{})
 	return err
 }
 
@@ -110,7 +158,11 @@ func loadUserRollbackMetadata(backupPath, accountID string) *UserRollbackMetadat
 	if backupPath == "" || accountID == "" {
 		return nil
 	}
-	data, err := os.ReadFile(userRollbackMetaPath(backupPath, accountID))
+	metaPath, err := userRollbackMetaPath(backupPath, accountID)
+	if err != nil {
+		return nil
+	}
+	data, err := os.ReadFile(metaPath)
 	if err != nil {
 		return nil
 	}
@@ -160,7 +212,8 @@ func applyRestoredLaunchOptions(
 // LoadMirrorLaunchOptions inspects mirror or imported remote backup metadata for captured Launch Options.
 // Legacy mirrors and packages without launch_options_captured return ("", false).
 func LoadMirrorLaunchOptions(backupPath, sourceID string) (string, bool) {
-	if backupPath == "" || sourceID == "" {
+	sourceDir, err := resolveMirrorAccountDir(backupPath, sourceID)
+	if err != nil {
 		return "", false
 	}
 
@@ -170,9 +223,9 @@ func LoadMirrorLaunchOptions(backupPath, sourceID string) (string, bool) {
 	}
 
 	candidates := []string{
-		mirrorMetaPath(backupPath, sourceID),
-		filepath.Join(backupPath, "userdata_backup", sourceID, "remote_info.json"),
-		filepath.Join(backupPath, "userdata_backup", sourceID, "metadata.json"),
+		filepath.Join(sourceDir, "backup_meta.json"),
+		filepath.Join(sourceDir, "remote_info.json"),
+		filepath.Join(sourceDir, "metadata.json"),
 	}
 
 	for _, candidate := range candidates {
@@ -194,10 +247,14 @@ func LoadMirrorLaunchOptions(backupPath, sourceID string) (string, bool) {
 
 // LoadSnapshotLaunchOptions reads Launch Options metadata for a specific snapshot from its manifest.
 func LoadSnapshotLaunchOptions(backupPath, accountID, snapshotID string) (string, bool) {
-	if backupPath == "" || accountID == "" || snapshotID == "" {
+	trimmed := strings.TrimSpace(accountID)
+	if backupPath == "" || trimmed == "" || snapshotID == "" {
 		return "", false
 	}
-	m, err := loadManifest(backupPath, accountID)
+	if _, rel, err := atomicfile.ResolveSingleChild(filepath.Join(backupPath, "snapshots"), trimmed); err != nil || rel != trimmed {
+		return "", false
+	}
+	m, err := loadManifest(backupPath, trimmed)
 	if err != nil || m == nil {
 		return "", false
 	}
@@ -245,12 +302,16 @@ func (s *Service) GetUserRollbackInfo(accountID string) (*UserRollbackInfo, erro
 		return info, nil
 	}
 
-	rollbackDir := filepath.Join(bp, "restore_originals", "user_730", accountID)
+	trimmed := strings.TrimSpace(accountID)
+	rollbackDir, rel, err := atomicfile.ResolveSingleChild(filepath.Join(bp, "restore_originals", "user_730"), trimmed)
+	if err != nil || rel != trimmed {
+		return nil, fmt.Errorf("invalid account ID %q: path escapes rollback directory", accountID)
+	}
 	if fi, err := os.Stat(rollbackDir); err == nil && fi.IsDir() {
 		info.HasFilesRollback = true
 	}
 
-	if meta := loadUserRollbackMetadata(bp, accountID); meta != nil {
+	if meta := loadUserRollbackMetadata(bp, trimmed); meta != nil {
 		if meta.LaunchOptionsModified {
 			info.HasLaunchOptions = true
 			info.PreviousLaunchOptions = meta.PreviousLaunchOptions

@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"cs2backup/internal/steam"
 	"cs2backup/internal/version"
 )
 
@@ -998,7 +999,7 @@ func readLocalDirLaunchOptions(dir string) (string, bool) {
 			continue
 		}
 		if payload.LaunchOptionsCaptured {
-			return payload.LaunchOptions, true
+			return steam.SanitizeLaunchOptions(payload.LaunchOptions), true
 		}
 	}
 	return "", false

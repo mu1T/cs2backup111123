@@ -286,6 +286,7 @@ describe('RestoreSourceModal 选择性还原', () => {
     const loCheckbox = wrapper.find('[data-testid="category-launch_options"]')
     expect(loCheckbox.exists()).toBe(true)
     expect((loCheckbox.element as HTMLInputElement).checked).toBe(true)
+    expect(wrapper.text()).not.toContain('启动参数')
     expect(wrapper.find('[data-testid="launch-options-preview"]').text()).toContain('-freq 240 +exec autoexec.cfg')
 
     // 点击「保留画质」仅取消画质设置，保留启动项勾选

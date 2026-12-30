@@ -165,13 +165,28 @@ func (m *LaunchOptionsManager) GetLocalConfigPath(accountID string) string {
 	return filepath.Join(m.steamPath, "userdata", accountID, "config", "localconfig.vdf")
 }
 
-// GetLaunchOptions retrieves CS2 launch options from userdata/<accountID>/config/localconfig.vdf.
-func (m *LaunchOptionsManager) GetLaunchOptions(accountID string) (string, error) {
+func (m *LaunchOptionsManager) resolveLocalConfigPath(accountID string) (string, error) {
 	if m.steamPath == "" {
 		return "", ErrSteamNotFound
 	}
+	trimmed := strings.TrimSpace(accountID)
+	if trimmed == "" {
+		return "", errors.New("account ID cannot be empty")
+	}
+	accDir, rel, err := atomicfile.ResolveSingleChild(filepath.Join(m.steamPath, "userdata"), trimmed)
+	if err != nil || rel != trimmed {
+		return "", fmt.Errorf("invalid account ID %q: path escapes userdata directory", accountID)
+	}
+	return filepath.Join(accDir, "config", "localconfig.vdf"), nil
+}
 
-	filePath := m.GetLocalConfigPath(accountID)
+// GetLaunchOptions retrieves CS2 launch options from userdata/<accountID>/config/localconfig.vdf.
+func (m *LaunchOptionsManager) GetLaunchOptions(accountID string) (string, error) {
+	filePath, err := m.resolveLocalConfigPath(accountID)
+	if err != nil {
+		return "", err
+	}
+
 	f, err := os.Open(filePath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -297,11 +312,10 @@ func (m *LaunchOptionsManager) SetLaunchOptions(accountID, options string) error
 
 // SetLaunchOptionsWithReport updates AppID 730 LaunchOptions and returns exact flag-level changes.
 func (m *LaunchOptionsManager) SetLaunchOptionsWithReport(accountID, options string) ([]logger.LogChange, error) {
-	if m.steamPath == "" {
-		return nil, ErrSteamNotFound
+	filePath, err := m.resolveLocalConfigPath(accountID)
+	if err != nil {
+		return nil, err
 	}
-
-	filePath := m.GetLocalConfigPath(accountID)
 	cfgDir := filepath.Dir(filePath)
 	if err := os.MkdirAll(cfgDir, 0755); err != nil {
 		return nil, fmt.Errorf("failed to create config directory: %w", err)
@@ -597,6 +611,13 @@ func (m *LaunchOptionsManager) SyncLaunchOptions(accountIDs []string, options st
 	}
 	if len(targets) == 0 {
 		return nil, errors.New("请至少选择一个目标账号")
+	}
+
+	// Validate every target account ID against userdata/ before mutating any file.
+	for _, aid := range targets {
+		if _, err := m.resolveLocalConfigPath(aid); err != nil {
+			return nil, err
+		}
 	}
 
 	sanitized := SanitizeLaunchOptions(options)

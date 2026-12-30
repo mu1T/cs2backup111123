@@ -391,6 +391,7 @@ const backupHook = useBackup({
   },
   confirm: (opts) => showConfirm(opts),
   reloadSnapshots: (aid) => loadSnapshots(aid),
+  getSnapshots: () => snapshots.value,
   reloadAccountDetail: async (aid) => {
     await loadAccountVideoSummary(aid)
     await loadLaunchOptions(aid)

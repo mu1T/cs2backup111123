@@ -324,7 +324,11 @@ func TestAutoExitSnapshot_LegacyUncapturedSnapshotCompatibility(t *testing.T) {
 	if err := saveManifest(backupDir, accountID, m); err != nil {
 		t.Fatal(err)
 	}
-	_ = os.Remove(mirrorMetaPath(backupDir, accountID))
+	metaP, err := mirrorMetaPath(backupDir, accountID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(metaP)
 
 	// When live Launch Options are empty on a legacy snapshot, do NOT create a redundant snapshot.
 	resEmpty, err := svc.CreateAutoExitSnapshotIfChanged(accountID, AutoExitSnapshotNote)
@@ -349,5 +353,23 @@ func TestAutoExitSnapshot_LegacyUncapturedSnapshotCompatibility(t *testing.T) {
 	}
 	if !resNonEmpty.Snapshot.LaunchOptionsCaptured || resNonEmpty.Snapshot.LaunchOptions != "+exec autoexec.cfg" {
 		t.Fatalf("unexpected captured launch options: %+v", resNonEmpty.Snapshot)
+	}
+}
+
+func TestAutoExitSnapshot_RejectsPathTraversalAccountID(t *testing.T) {
+	svc, steamDir, _, _ := setupAutoExitFixture(t, "123456789", "v", "-novid")
+
+	badIDs := []string{
+		"..",
+		"../evil",
+		`..\evil`,
+		"123/456",
+		`123\456`,
+		filepath.Join(steamDir, "userdata", "123456789"),
+	}
+	for _, bad := range badIDs {
+		if _, err := svc.CreateAutoExitSnapshotIfChanged(bad, AutoExitSnapshotNote); err == nil {
+			t.Errorf("CreateAutoExitSnapshotIfChanged(%q) should have failed", bad)
+		}
 	}
 }
