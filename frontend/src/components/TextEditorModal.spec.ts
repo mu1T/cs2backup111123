@@ -4,12 +4,12 @@ import { defineComponent } from 'vue'
 import { resetEscapeStackForTesting } from '../utils/modalStack'
 
 const h = vi.hoisted(() => ({
-  getUserCFGFiles: vi.fn(async () => [
+  getUserCFGFiles: vi.fn(async (): Promise<Array<{ name: string; size: number; source: string; read_only: boolean }>> => [
     { name: 'autoexec.cfg', size: 120, source: 'custom', read_only: false },
     { name: 'cs2_video.txt', size: 512, source: 'valve', read_only: false },
   ]),
-  getGameCFGFiles: vi.fn(async () => []),
-  readConfigFile: vi.fn(async (_accountId: string, relPath: string) => {
+  getGameCFGFiles: vi.fn(async (): Promise<Array<{ name: string; size: number; source: string; read_only: boolean }>> => []),
+  readConfigFile: vi.fn(async (_accountId: string, relPath: string): Promise<string> => {
     if (relPath === 'autoexec.cfg') return 'echo old-autoexec\n'
     if (relPath === 'cs2_video.txt') return '"video.cfg"\n{\n}\n'
     if (relPath === 'external_diff.cfg') return 'echo external\n'
@@ -395,6 +395,64 @@ describe('TextEditorModal', () => {
       expect(confirmModal.props('visible')).toBe(false)
       expect(h.saveConfigFileText).toHaveBeenCalledTimes(1)
       expect(h.saveConfigFileText).toHaveBeenCalledWith('123456', 'autoexec.cfg', 'echo normal-save\n', false)
+
+      wrapper.unmount()
+    })
+  })
+
+  describe('Game CFG 子目录文件打开、切换与保存', () => {
+    it('支持在 game 作用域打开与保存子目录 .cfg 文件并完整显示 POSIX 相对路径', async () => {
+      h.getGameCFGFiles.mockResolvedValue([
+        { name: 'autoexec.cfg', size: 120, source: 'player', read_only: false },
+        { name: 'mycfg/nades.cfg', size: 256, source: 'player', read_only: false },
+        { name: 'a/b/c/deep.cfg', size: 64, source: 'player', read_only: false },
+      ])
+      h.readConfigFile.mockImplementation(async (_accountId: string, relPath: string) => {
+        if (relPath === 'mycfg/nades.cfg') return 'sv_cheats 1\n'
+        if (relPath === 'a/b/c/deep.cfg') return 'echo deep\n'
+        if (relPath === 'autoexec.cfg') return 'echo root\n'
+        return ''
+      })
+
+      const wrapper = mountEditor({
+        accountId: '123456',
+        initialScope: 'game',
+        initialFile: 'game/csgo/cfg/mycfg/nades.cfg',
+      })
+      await flushPromises()
+
+      expect(h.readConfigFile).toHaveBeenCalledWith('game_cfg', 'mycfg/nades.cfg')
+      const pathBadge = wrapper.find('.file-path-badge')
+      expect(pathBadge.text()).toBe('mycfg/nades.cfg')
+      expect(pathBadge.attributes('title')).toBe('mycfg/nades.cfg')
+
+      const select = wrapper.find('select.preset-select')
+      expect((select.element as HTMLSelectElement).value).toBe('mycfg/nades.cfg')
+      expect(select.attributes('title')).toBe('mycfg/nades.cfg')
+
+      // 编辑并保存子目录文件
+      await wrapper.find('.mock-cfg-editor').setValue('sv_cheats 1\nsv_infinite_ammo 1\n')
+      await wrapper.find('.footer-actions .btn-primary').trigger('click')
+      await flushPromises()
+
+      expect(h.saveConfigFileText).toHaveBeenCalledWith(
+        'game_cfg',
+        'mycfg/nades.cfg',
+        'sv_cheats 1\nsv_infinite_ammo 1\n',
+        false
+      )
+      expect(wrapper.emitted('saved')).toEqual([['mycfg/nades.cfg']])
+
+      // 切换到三级子目录文件与根目录平铺文件
+      await select.setValue('a/b/c/deep.cfg')
+      await flushPromises()
+      expect(h.readConfigFile).toHaveBeenCalledWith('game_cfg', 'a/b/c/deep.cfg')
+      expect((wrapper.find('.mock-cfg-editor').element as HTMLTextAreaElement).value).toBe('echo deep\n')
+
+      await select.setValue('autoexec.cfg')
+      await flushPromises()
+      expect(h.readConfigFile).toHaveBeenCalledWith('game_cfg', 'autoexec.cfg')
+      expect((wrapper.find('.mock-cfg-editor').element as HTMLTextAreaElement).value).toBe('echo root\n')
 
       wrapper.unmount()
     })

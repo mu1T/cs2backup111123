@@ -45,6 +45,7 @@ export const mockUsers: BindingResult<'GetUsers'> = [
 /** game/csgo/cfg 的样例目录：五个来源都有代表文件，便于检查徽标与筛选。 */
 const GAME_CFG_SAMPLES: Array<[string, number, GameCFGFile['source'], number]> = [
   ['autoexec.cfg', 9232, 'player', 2],
+  ['mycfg/nades.cfg', 640, 'player', 5],
   ['surf.cfg', 128, 'player', 30],
   ['pt.cfg', 3419, 'player', 12],
   ['pwa.cfg', 53, 'pwa', 1],

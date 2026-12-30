@@ -447,3 +447,123 @@ func TestConfigEditor_GetReadOnlyAndSaveWithOptions(t *testing.T) {
 	}
 }
 
+func TestConfigEditor_GameCFGSubdirectoriesOpenSaveAndTraversal(t *testing.T) {
+	svc, _, gameCfgDir := setupTestBackupService(t)
+
+	nestedPath := filepath.Join(gameCfgDir, "mycfg", "nades.cfg")
+	if err := os.MkdirAll(filepath.Dir(nestedPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(nestedPath, []byte("sv_cheats 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Open existing nested file via POSIX relative path
+	content, err := svc.ReadConfigFile("game_cfg", "mycfg/nades.cfg")
+	if err != nil {
+		t.Fatalf("ReadConfigFile(game_cfg, mycfg/nades.cfg) failed: %v", err)
+	}
+	if content != "sv_cheats 1\n" {
+		t.Fatalf("content = %q, want %q", content, "sv_cheats 1\n")
+	}
+
+	// Save modified content with report & read-only lock option
+	changes, err := svc.SaveConfigFileTextWithReportAndOptions("game_cfg", "mycfg/nades.cfg", "sv_cheats 1\nsv_infinite_ammo 1\n", true)
+	if err != nil {
+		t.Fatalf("SaveConfigFileTextWithReportAndOptions nested failed: %v", err)
+	}
+	if len(changes) == 0 {
+		t.Errorf("expected semantic changes reported for nested cfg save")
+	}
+	for _, ch := range changes {
+		if ch.Note != "" && ch.Note != "mycfg/nades.cfg" {
+			t.Errorf("expected POSIX note mycfg/nades.cfg, got %q", ch.Note)
+		}
+	}
+
+	ro, err := svc.GetConfigFileReadOnly("game_cfg", "mycfg/nades.cfg")
+	if err != nil {
+		t.Fatalf("GetConfigFileReadOnly nested failed: %v", err)
+	}
+	if !ro {
+		t.Errorf("expected nested file to be read-only after save with restoreReadOnly=true")
+	}
+
+	// Unlock on subsequent save
+	if err := svc.SaveConfigFileText("game_cfg", "mycfg/nades.cfg", "sv_cheats 0\n"); err != nil {
+		t.Fatalf("SaveConfigFileText unlock failed: %v", err)
+	}
+	got, _ := os.ReadFile(nestedPath)
+	if string(got) != "sv_cheats 0\n" {
+		t.Errorf("saved nested content = %q, want %q", string(got), "sv_cheats 0\n")
+	}
+
+	// Reject traversals on game_cfg scope
+	for _, bad := range []string{
+		"../outside.cfg",
+		`..\outside.cfg`,
+		"mycfg/../../outside.cfg",
+		"/etc/passwd",
+		`C:\Windows\win.ini`,
+		"C:secret.cfg",
+	} {
+		if _, err := svc.ReadConfigFile("game_cfg", bad); err == nil {
+			t.Errorf("ReadConfigFile(game_cfg, %q) should fail", bad)
+		}
+		if err := svc.SaveConfigFileText("game_cfg", bad, "evil"); err == nil {
+			t.Errorf("SaveConfigFileText(game_cfg, %q) should fail", bad)
+		}
+	}
+}
+
+func TestConfigEditor_RejectsSymlinkAndJunctionEscape(t *testing.T) {
+	svc, _, gameCfgDir := setupTestBackupService(t)
+
+	outsideDir := filepath.Join(testutil.TempDir(t), "outside_secret")
+	if err := os.MkdirAll(outsideDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outsideSecret := filepath.Join(outsideDir, "secret.cfg")
+	if err := os.WriteFile(outsideSecret, []byte("DO_NOT_TOUCH"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	createDirSymlinkOrJunction(t, outsideDir, filepath.Join(gameCfgDir, "escape_dir"))
+
+	if _, err := svc.ReadConfigFile("game_cfg", "escape_dir/secret.cfg"); err == nil {
+		t.Fatal("ReadConfigFile must reject directory symlink/junction escape")
+	}
+	if _, err := svc.GetConfigFileReadOnly("game_cfg", "escape_dir/secret.cfg"); err == nil {
+		t.Fatal("GetConfigFileReadOnly must reject directory symlink/junction escape")
+	}
+	if err := svc.SaveConfigFileText("game_cfg", "escape_dir/secret.cfg", "OVERWRITTEN"); err == nil {
+		t.Fatal("SaveConfigFileText must reject directory symlink/junction escape")
+	}
+	if err := svc.SaveConfigFileText("game_cfg", "escape_dir/new_file.cfg", "CREATED_OUTSIDE"); err == nil {
+		t.Fatal("SaveConfigFileText must reject creating new files through symlink/junction dir")
+	}
+
+	// File symlink test (when OS allows file symlinks)
+	fileLink := filepath.Join(gameCfgDir, "escape_file.cfg")
+	if err := os.Symlink(outsideSecret, fileLink); err == nil {
+		if _, err := svc.ReadConfigFile("game_cfg", "escape_file.cfg"); err == nil {
+			t.Fatal("ReadConfigFile must reject file symlink escape")
+		}
+		if _, err := svc.GetConfigFileReadOnly("game_cfg", "escape_file.cfg"); err == nil {
+			t.Fatal("GetConfigFileReadOnly must reject file symlink escape")
+		}
+		if err := svc.SaveConfigFileText("game_cfg", "escape_file.cfg", "OVERWRITTEN_FILE"); err == nil {
+			t.Fatal("SaveConfigFileText must reject file symlink escape")
+		}
+	}
+
+	// Ensure outside file remained untouched
+	got, err := os.ReadFile(outsideSecret)
+	if err != nil {
+		t.Fatalf("failed reading outside secret: %v", err)
+	}
+	if string(got) != "DO_NOT_TOUCH" {
+		t.Fatalf("outside secret was modified! got %q", string(got))
+	}
+}
+

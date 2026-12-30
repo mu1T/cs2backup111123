@@ -186,7 +186,7 @@ export function useGameCfg(opts: UseGameCfgOptions) {
       return
     }
 
-    const dir = (opts.cfgDir() || '').replace(/\\/g, '/')
+    const dir = (opts.cfgDir() || '').replace(/\\/g, '/').replace(/\/+$/, '')
     const paths = names.map((n) => (dir ? `${dir}/${n}` : n))
 
     mirrorLog(`正在备份勾选的 ${names.length} 个 CS2 配置文件...`)

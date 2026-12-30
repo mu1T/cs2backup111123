@@ -756,6 +756,7 @@ const mockConfigFiles: Record<string, string> = {
   '123456789:cs2_machine_convars.vcfg': `"config"\n{\n\t"convars"\n\t{\n\t\t"cl_crosshaircolor"\t\t"1"\n\t\t"cl_crosshairsize"\t\t"2.5"\n\t\t"cl_crosshairgap"\t\t"-2"\n\t\t"sensitivity"\t\t"1.25"\n\t\t"volume"\t\t"0.6"\n\t\t"fps_max"\t\t"0"\n\t}\n}`,
   '123456789:autoexec.cfg': `// CS2 个人配置 autoexec.cfg (SteamID: 123456789)\n// 每次游戏启动自动载入\nfps_max 0\nbind mwheeldown +jump\nbind mwheelup +jump\nsensitivity 1.25\nvolume 0.65\necho "User autoexec.cfg loaded successfully!"\n`,
   'game_cfg:autoexec.cfg': `// CS2 游戏通用配置 game/csgo/cfg/autoexec.cfg\n// 对本机所有启动 CS2 的玩家全局生效\nrate 1000000\ncl_updaterate 128\ncl_interp 0.015625\ncl_crosshair_friendly_warning 0\necho "CS2 Global Game CFG loaded!"\n`,
+  'game_cfg:mycfg/nades.cfg': `// 跑图道具练习脚本 (game/csgo/cfg/mycfg/nades.cfg)\nsv_cheats 1\nsv_infinite_ammo 1\nsv_grenade_trajectory_prac_pipreview 1\n`,
   'game_cfg:gamemode_competitive.cfg': `// CS2 竞技模式默认参数重载\nmp_roundtime 1.92\nmp_freezetime 15\nmp_maxrounds 24\nmp_overtime_enable 1\nmp_c4timer 40\n`,
   'game_cfg:gamemode_casual.cfg': `// CS2 休闲模式默认参数\nmp_roundtime 2.25\nmp_freezetime 5\nmp_maxrounds 12\nmp_c4timer 45\n`,
 }

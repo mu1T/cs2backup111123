@@ -434,12 +434,13 @@ const initialize = async () => {
   if (targetFile) {
     // 来自 Diff 等外部入口的文件可能不在扫描结果里，补一条以便直接打开
     if (!list.some((f) => f.name === targetFile)) {
+      const dotIdx = targetFile.lastIndexOf('.')
       availableFiles.value = [
         {
           name: targetFile,
           size: 0,
           modified: '',
-          ext: targetFile.slice(targetFile.lastIndexOf('.')).toLowerCase(),
+          ext: dotIdx >= 0 ? targetFile.slice(dotIdx).toLowerCase() : '',
           source: 'player',
           read_only: false,
         },
@@ -542,7 +543,7 @@ onUnmounted(() => {
               <span class="scope-indicator">
                 {{ currentScope === 'game' ? '游戏通用配置' : `账号配置 (${accountId})` }}
               </span>
-              <span class="file-path-badge font-mono">{{ currentRelPath }}</span>
+              <span class="file-path-badge font-mono" :title="currentRelPath">{{ currentRelPath }}</span>
             </div>
           </div>
         </div>
@@ -598,6 +599,7 @@ onUnmounted(() => {
           <select
             :value="selectedPresetPath"
             class="select-control preset-select font-mono"
+            :title="selectedPresetPath"
             :disabled="filesLoading || availableFiles.length === 0"
             @change="handlePresetChange"
           >

@@ -3,7 +3,9 @@ package backup
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -521,6 +523,46 @@ func (s *Service) BackupGameCFGWithReport(mode string, selectedFiles []string) (
 		return 0, nil, errors.New("backup path is not configured")
 	}
 
+	if mode != "all" && mode != "custom" && mode != "selected" {
+		return 0, nil, fmt.Errorf("unknown backup mode: %s", mode)
+	}
+
+	// Pre-validate all selected paths before creating a version directory on disk
+	// so traversal/escape errors fail closed without leaving empty version artifacts.
+	type resolvedSelectedCFG struct {
+		absPath  string
+		relSlash string
+	}
+	var resolvedSelected []resolvedSelectedCFG
+	if mode == "selected" {
+		seen := make(map[string]bool, len(selectedFiles))
+		for _, raw := range selectedFiles {
+			if strings.TrimSpace(raw) == "" {
+				continue
+			}
+			absTarget, relSlash, resolveErr := resolveSelectedGameCFGPath(cfgDir, raw)
+			if resolveErr != nil {
+				return 0, nil, resolveErr
+			}
+			ext := strings.ToLower(path.Ext(relSlash))
+			if !AllowedSelectedCFGExts[ext] {
+				continue
+			}
+			key := strings.ToLower(relSlash)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			resolvedSelected = append(resolvedSelected, resolvedSelectedCFG{
+				absPath:  absTarget,
+				relSlash: relSlash,
+			})
+		}
+		if len(resolvedSelected) == 0 {
+			return 0, nil, errors.New("未选择任何有效的 .cfg/.vcfg/.txt 配置文件")
+		}
+	}
+
 	// 通用 CFG 也走版本化：每次备份写进 cs2_cfg_versions/<时间戳>/，
 	// 再把 cs2_cfg 镜像刷到最新。镜像路径不变，还原与局域网打包都还指着它。
 	versionsRoot := filepath.Join(bp, "cs2_cfg_versions")
@@ -536,76 +578,64 @@ func (s *Service) BackupGameCFGWithReport(mode string, selectedFiles []string) (
 		return 0, nil, fmt.Errorf("failed to create target backup directory: %w", err)
 	}
 
+	cleanupTarget := true
+	defer func() {
+		if cleanupTarget {
+			_ = os.RemoveAll(targetDir)
+		}
+	}()
+
 	fileCount := 0
 	var changes []logger.LogChange
 
 	if mode == "selected" {
-		allowedFiles := FilterSelectedCFGFiles(selectedFiles)
-		if len(allowedFiles) == 0 {
-			return 0, nil, errors.New("未选择任何有效的 .cfg/.vcfg/.txt 配置文件")
-		}
-
-		for _, srcFile := range allowedFiles {
-			if fi, err := os.Stat(srcFile); err == nil && !fi.IsDir() {
-				baseName := filepath.Base(srcFile)
-				dstFile := filepath.Join(targetDir, baseName)
-				if err := CopyFile(srcFile, dstFile); err == nil {
-					fileCount++
-					changes = append(changes, logger.LogChange{
-						Kind:   "file",
-						Action: "add",
-						Key:    baseName,
-						Note:   "来源: " + ClassifyGameCFG(baseName),
-					})
-				}
-			}
-		}
-	} else {
-		entries, err := os.ReadDir(cfgDir)
-		if err != nil {
-			return 0, nil, fmt.Errorf("failed to read CS2 cfg directory %s: %w", cfgDir, err)
-		}
-
-		for _, entry := range entries {
-			if entry.IsDir() {
+		for _, item := range resolvedSelected {
+			fi, statErr := os.Lstat(item.absPath)
+			if statErr != nil || !fi.Mode().IsRegular() {
 				continue
 			}
-
-			filename := entry.Name()
-			shouldBackup := false
-
-			switch mode {
-			case "all":
-				shouldBackup = true
-			case "custom":
-				if !IsDefaultGameCFG(filename) {
-					shouldBackup = true
-				}
-			default:
-				return 0, nil, fmt.Errorf("unknown backup mode: %s", mode)
+			dstFile := filepath.Join(targetDir, filepath.FromSlash(item.relSlash))
+			if err := CopyFile(item.absPath, dstFile); err != nil {
+				return fileCount, nil, fmt.Errorf("failed to copy %s: %w", item.relSlash, err)
 			}
-
-			if shouldBackup {
-				srcFile := filepath.Join(cfgDir, filename)
-				dstFile := filepath.Join(targetDir, filename)
-				if err := CopyFile(srcFile, dstFile); err != nil {
-					return fileCount, nil, fmt.Errorf("failed to copy %s: %w", filename, err)
-				}
-				fileCount++
-				changes = append(changes, logger.LogChange{
-					Kind:   "file",
-					Action: "add",
-					Key:    filename,
-					Note:   "来源: " + ClassifyGameCFG(filename),
-				})
+			fileCount++
+			changes = append(changes, logger.LogChange{
+				Kind:   "file",
+				Action: "add",
+				Key:    item.relSlash,
+				Note:   "来源: " + ClassifyGameCFG(item.relSlash),
+			})
+		}
+	} else {
+		walkErr := walkGameCFGDir(cfgDir, MaxGameCFGScanDepth, func(relSlash, absPath string, _ os.FileInfo) error {
+			shouldBackup := mode == "all" || (mode == "custom" && !IsDefaultGameCFG(relSlash))
+			if !shouldBackup {
+				return nil
 			}
+			dstFile := filepath.Join(targetDir, filepath.FromSlash(relSlash))
+			if err := CopyFile(absPath, dstFile); err != nil {
+				return fmt.Errorf("failed to copy %s: %w", relSlash, err)
+			}
+			fileCount++
+			changes = append(changes, logger.LogChange{
+				Kind:   "file",
+				Action: "add",
+				Key:    relSlash,
+				Note:   "来源: " + ClassifyGameCFG(relSlash),
+			})
+			return nil
+		})
+		if walkErr != nil {
+			return fileCount, nil, fmt.Errorf("failed to backup CS2 cfg directory %s: %w", cfgDir, walkErr)
 		}
 	}
 
 	if fileCount == 0 {
-		_ = os.RemoveAll(targetDir)
 		return 0, nil, fmt.Errorf("备份完成，但没有文件被复制 (模式: %s)", mode)
 	}
+
+	// Version snapshot is complete; keep it even if mirror rotation fails below.
+	cleanupTarget = false
 
 	// 镜像刷到最新版本。先写版本再原子刷镜像：镜像中途失败时保留旧镜像且不影响历史。
 	mirrorDir := filepath.Join(bp, "cs2_cfg")
@@ -794,26 +824,29 @@ func (s *Service) restoreGameCFFromWithReport(cfgDir, bp, srcDir string) (int, [
 	}
 
 	fileCount := 0
-	for _, entry := range entries {
-		src := filepath.Join(srcDir, entry.Name())
-		dst := filepath.Join(cfgDir, entry.Name())
-
-		if entry.IsDir() {
-			if _, err := os.Stat(dst); err == nil {
-				if err := os.RemoveAll(dst); err != nil {
-					return fileCount, changes, fmt.Errorf("failed to clear target cfg dir %s: %w", dst, err)
-				}
-			}
-			if err := CopyDir(src, dst); err != nil {
-				return fileCount, changes, fmt.Errorf("failed to restore cfg dir %s: %w", entry.Name(), err)
-			}
-			fileCount++
-		} else {
-			if err := CopyFile(src, dst); err != nil {
-				return fileCount, changes, fmt.Errorf("failed to restore cfg file %s: %w", entry.Name(), err)
-			}
-			fileCount++
+	walkErr := filepath.WalkDir(srcDir, func(srcPath string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
 		}
+		if d.Type()&os.ModeSymlink != 0 || d.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(srcDir, srcPath)
+		if err != nil || rel == "." {
+			return err
+		}
+		dst := filepath.Join(cfgDir, rel)
+		if err := CopyFile(srcPath, dst); err != nil {
+			return fmt.Errorf("failed to restore cfg file %s: %w", filepath.ToSlash(rel), err)
+		}
+		fileCount++
+		return nil
+	})
+	if walkErr != nil {
+		return fileCount, changes, walkErr
+	}
+	if fileCount == 0 {
+		return 0, changes, errors.New("找不到 CS2 配置备份或备份目录为空")
 	}
 
 	return fileCount, changes, nil
@@ -897,26 +930,29 @@ func (s *Service) RollbackGameCFG() (int, error) {
 	}
 
 	fileCount := 0
-	for _, entry := range entries {
-		src := filepath.Join(rollbackDir, entry.Name())
-		dst := filepath.Join(cfgDir, entry.Name())
-
-		if entry.IsDir() {
-			if _, err := os.Stat(dst); err == nil {
-				if err := os.RemoveAll(dst); err != nil {
-					return fileCount, fmt.Errorf("failed to clear target cfg dir %s: %w", dst, err)
-				}
-			}
-			if err := CopyDir(src, dst); err != nil {
-				return fileCount, fmt.Errorf("failed to rollback cfg dir %s: %w", entry.Name(), err)
-			}
-			fileCount++
-		} else {
-			if err := CopyFile(src, dst); err != nil {
-				return fileCount, fmt.Errorf("failed to rollback cfg file %s: %w", entry.Name(), err)
-			}
-			fileCount++
+	walkErr := filepath.WalkDir(rollbackDir, func(srcPath string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
 		}
+		if d.Type()&os.ModeSymlink != 0 || d.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(rollbackDir, srcPath)
+		if err != nil || rel == "." {
+			return err
+		}
+		dst := filepath.Join(cfgDir, rel)
+		if err := CopyFile(srcPath, dst); err != nil {
+			return fmt.Errorf("failed to rollback cfg file %s: %w", filepath.ToSlash(rel), err)
+		}
+		fileCount++
+		return nil
+	})
+	if walkErr != nil {
+		return fileCount, walkErr
+	}
+	if fileCount == 0 {
+		return 0, errors.New("未找到游戏通用配置的回退备份")
 	}
 
 	return fileCount, nil

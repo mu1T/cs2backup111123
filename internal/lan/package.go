@@ -8,14 +8,84 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 )
 
-// PackageMetadata contains descriptive information and file hashes stored in metadata.json within a LAN Package.
-const copyBufferSize = 64 * 1024 // 64KB per ADR 0002
+const (
+	copyBufferSize     = 64 * 1024 // 64KB per ADR 0002
+	maxPackageCFGDepth = 3
+)
+
+var allowedPackageCFGExts = map[string]bool{
+	".cfg":  true,
+	".vcfg": true,
+	".txt":  true,
+}
+
+func walkPackageCFGDir(cfgDir string, maxDepth int, fn func(relSlash, absPath string) error) error {
+	var walk func(curDir, relPrefix string, depth int) error
+	walk = func(curDir, relPrefix string, depth int) error {
+		entries, err := os.ReadDir(curDir)
+		if err != nil {
+			if depth == 0 {
+				return err
+			}
+			return nil
+		}
+
+		for _, entry := range entries {
+			name := entry.Name()
+			if entry.Type()&os.ModeSymlink != 0 {
+				continue
+			}
+
+			entryPath := filepath.Join(curDir, name)
+			info, err := os.Lstat(entryPath)
+			if err != nil {
+				continue
+			}
+			if info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+				continue
+			}
+
+			relSlash := name
+			if relPrefix != "" {
+				relSlash = relPrefix + "/" + name
+			}
+
+			if info.IsDir() {
+				if strings.HasPrefix(name, ".") || depth >= maxDepth {
+					continue
+				}
+				if err := walk(entryPath, relSlash, depth+1); err != nil {
+					return err
+				}
+				continue
+			}
+
+			if !info.Mode().IsRegular() {
+				continue
+			}
+
+			ext := strings.ToLower(path.Ext(name))
+			if !allowedPackageCFGExts[ext] {
+				continue
+			}
+
+			if err := fn(relSlash, entryPath); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	}
+
+	return walk(cfgDir, "", 0)
+}
 
 var copyBufPool = sync.Pool{
 	New: func() interface{} {
@@ -354,20 +424,13 @@ func StreamLANPackage(w io.Writer, opts PackageOptions) (*PackageMetadata, error
 		}
 	}
 
-	// 2. Add Game CFG
+	// 2. Add Game CFG (recursive up to maxPackageCFGDepth, skipping hidden dot-dirs and symlinks)
 	if opts.IncludeCfg && opts.CfgDir != "" {
 		if fi, err := os.Stat(opts.CfgDir); err == nil && fi.IsDir() {
 			cfgCount := 0
-			err = filepath.Walk(opts.CfgDir, func(path string, info os.FileInfo, walkErr error) error {
-				if walkErr != nil || info.IsDir() {
-					return walkErr
-				}
-				rel, err := filepath.Rel(opts.CfgDir, path)
-				if err != nil {
-					return err
-				}
-				zipEntryName := "cfg/" + filepath.ToSlash(rel)
-				infoEntry, err := writeFileToZip(zw, path, zipEntryName)
+			err = walkPackageCFGDir(opts.CfgDir, maxPackageCFGDepth, func(relSlash, absPath string) error {
+				zipEntryName := "cfg/" + relSlash
+				infoEntry, err := writeFileToZip(zw, absPath, zipEntryName)
 				if err != nil {
 					return err
 				}
@@ -752,10 +815,14 @@ func UnpackValidatedPackage(zipPath, backupPath, sourceLabel string) (*Downloade
 
 		norm := filepath.ToSlash(f.Name)
 		var targetRelPath string
-		if idx := strings.Index(norm, "730/"); idx >= 0 {
-			targetRelPath = norm[idx:]
-		} else if idx := strings.Index(norm, "cfg/"); idx >= 0 {
-			targetRelPath = norm[idx:]
+		if strings.HasPrefix(norm, "730/") {
+			targetRelPath = norm
+		} else if strings.HasPrefix(norm, "cfg/") {
+			targetRelPath = norm
+		} else if idx := strings.Index(norm, "/730/"); idx >= 0 {
+			targetRelPath = norm[idx+1:]
+		} else if idx := strings.Index(norm, "/cfg/"); idx >= 0 {
+			targetRelPath = norm[idx+1:]
 		} else if strings.HasSuffix(norm, "metadata.json") {
 			targetRelPath = "metadata.json"
 		} else if strings.HasSuffix(norm, "restore.bat") {
