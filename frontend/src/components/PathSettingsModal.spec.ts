@@ -23,6 +23,7 @@ const h = vi.hoisted(() => ({
     auto_start: false,
     minimize_to_tray: true,
     sniff_changes: true,
+    auto_backup_on_cs2_exit: true,
   })),
   saveAppSettings: vi.fn(async () => undefined),
 }))
@@ -249,11 +250,12 @@ describe('PathSettingsModal 统一应用与后台设置', () => {
       auto_start: false,
       minimize_to_tray: true,
       sniff_changes: true,
+      auto_backup_on_cs2_exit: true,
     })
     h.saveAppSettings.mockResolvedValue(undefined)
   })
 
-  it('autoLoadPaths 为 true 时自动加载路径与三项应用开关，两个子页签独立不混排，并统一保存', async () => {
+  it('autoLoadPaths 为 true 时自动加载路径与四项应用开关，两个子页签独立不混排，并统一保存', async () => {
     const wrapper = mount(PathSettingsModal, {
       props: {
         visible: true,
@@ -269,17 +271,23 @@ describe('PathSettingsModal 统一应用与后台设置', () => {
     expect(h.getCS2Path).toHaveBeenCalledTimes(1)
     expect(h.getAppSettings).toHaveBeenCalledTimes(1)
 
-    // 常规设置页签下只展示三项开关，不混入路径输入框
+    // 常规设置页签下展示四项开关（含「CS2 退出时自动静默备份」默认开启），不混入路径输入框
     expect(wrapper.find('[data-testid="toggle-auto-start"]').exists()).toBe(true)
+    const autoExitToggle = wrapper.find('[data-testid="toggle-auto-backup-on-cs2-exit"]')
+    expect(autoExitToggle.exists()).toBe(true)
+    expect((autoExitToggle.element as HTMLInputElement).checked).toBe(true)
+    expect(wrapper.text()).toContain('CS2 退出时自动静默备份')
     expect(wrapper.findAll('.setting-row')).toHaveLength(0)
 
     await wrapper.find('[data-testid="toggle-auto-start"]').setValue(true)
     await wrapper.find('[data-testid="toggle-minimize-to-tray"]').setValue(false)
     await wrapper.find('[data-testid="toggle-sniff-changes"]').setValue(false)
+    await autoExitToggle.setValue(false)
 
     // 切到路径设置页签后，展示三条路径且不混入常规开关
     await wrapper.find('[data-testid="tab-paths"]').trigger('click')
     expect(wrapper.find('[data-testid="toggle-auto-start"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="toggle-auto-backup-on-cs2-exit"]').exists()).toBe(false)
     expect(wrapper.findAll('.setting-row .label-text').map((n) => n.text())).toEqual([
       'Steam 安装目录',
       'CS2 安装目录',
@@ -293,6 +301,7 @@ describe('PathSettingsModal 统一应用与后台设置', () => {
       auto_start: true,
       minimize_to_tray: false,
       sniff_changes: false,
+      auto_backup_on_cs2_exit: false,
     })
     expect(wrapper.emitted('saved')?.[0]?.[0]).toEqual({
       steamPath: 'C:/Steam',
@@ -302,6 +311,7 @@ describe('PathSettingsModal 统一应用与后台设置', () => {
         auto_start: true,
         minimize_to_tray: false,
         sniff_changes: false,
+        auto_backup_on_cs2_exit: false,
       },
       pathsChanged: false,
     })
@@ -329,9 +339,37 @@ describe('PathSettingsModal 统一应用与后台设置', () => {
       auto_start: true,
       minimize_to_tray: true,
       sniff_changes: true,
+      auto_backup_on_cs2_exit: true,
     })
     expect(h.setBackupRetention).not.toHaveBeenCalled()
     expect(wrapper.emitted('saved')?.[0]?.[0]).toMatchObject({ pathsChanged: false })
+    wrapper.unmount()
+  })
+
+  it('仅切换「CS2 退出时自动静默备份」即可持久化保存，不会误触路径或保留上限写入', async () => {
+    const wrapper = mount(PathSettingsModal, {
+      props: {
+        visible: true,
+        autoLoadPaths: true,
+        initialTab: 'general',
+      },
+      global: { stubs: { Teleport: true } },
+    })
+    await flushPromises()
+
+    await wrapper.find('[data-testid="toggle-auto-backup-on-cs2-exit"]').setValue(false)
+    await wrapper.find('[data-testid="save-settings"]').trigger('click')
+    await flushPromises()
+
+    expect(h.saveAppSettings).toHaveBeenCalledWith({
+      auto_start: false,
+      minimize_to_tray: true,
+      sniff_changes: true,
+      auto_backup_on_cs2_exit: false,
+    })
+    expect(h.setSteamPath).not.toHaveBeenCalled()
+    expect(h.setBackupPath).not.toHaveBeenCalled()
+    expect(h.setBackupRetention).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 

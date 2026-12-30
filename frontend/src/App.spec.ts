@@ -52,7 +52,12 @@ vi.mock('./utils/wails', () => ({
 }))
 
 const Stub = defineComponent({ template: '<div />' })
-const LocalViewStub = defineComponent({ template: '<div class="local-view-stub" />' })
+const LocalViewStub = defineComponent({
+  props: {
+    backupSyncSeq: { type: Number, default: 0 },
+  },
+  template: '<div class="local-view-stub" :data-sync-seq="backupSyncSeq" />',
+})
 
 describe('App.vue single-instance, hibernation, and active account change sniffer', () => {
   beforeEach(() => {
@@ -68,6 +73,7 @@ describe('App.vue single-instance, hibernation, and active account change sniffe
       auto_start: false,
       minimize_to_tray: true,
       sniff_changes: true,
+      auto_backup_on_cs2_exit: true,
     })
     saveAppSettingsMock.mockReset().mockResolvedValue(undefined)
   })
@@ -231,6 +237,7 @@ describe('App.vue single-instance, hibernation, and active account change sniffe
       auto_start: false,
       minimize_to_tray: true,
       sniff_changes: false,
+      auto_backup_on_cs2_exit: true,
     })
 
     const wrapper = mount(App, {
@@ -289,5 +296,80 @@ describe('App.vue single-instance, hibernation, and active account change sniffe
     expect(wrapper.find('.local-view-stub').exists()).toBe(false)
 
     wrapper.unmount()
+  })
+
+  it('refreshes visible LocalBackupView and clears change banner on app:auto-backup-completed without waking hidden tray views', async () => {
+    checkActiveAccountChangesMock.mockResolvedValue({
+      accountId: '123456789',
+      username: 'PlayerOne',
+      hasBackup: true,
+      hasChanges: true,
+      changedCount: 1,
+      addedCount: 0,
+      modifiedCount: 1,
+      deletedCount: 0,
+      changedFiles: ['local/cfg/cs2_video.txt'],
+      fingerprint: 'fp-auto-1',
+    })
+
+    const wrapper = mount(App, {
+      global: {
+        stubs: {
+          TopBar: Stub,
+          LogDrawer: Stub,
+          PathSettingsModal: Stub,
+          LocalBackupView: LocalViewStub,
+          LanSharingView: Stub,
+          LanWebShare: Stub,
+        },
+      },
+    })
+
+    await flushPromises()
+    expect(wrapper.find('.backup-sniff-banner').exists()).toBe(true)
+    expect(wrapper.find('.local-view-stub').attributes('data-sync-seq')).toBe('0')
+
+    // Visible window: auto-backup event clears change banner and increments backupSyncSeq.
+    const autoHandler = listeners.get('app:auto-backup-completed')
+    expect(autoHandler).toBeTypeOf('function')
+    autoHandler!({ account_id: '123456789', snapshot_id: '20261230_120000', reason: 'userdata_changed' })
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.find('.backup-sniff-banner').exists()).toBe(false)
+    expect(wrapper.find('.local-view-stub').attributes('data-sync-seq')).toBe('1')
+
+    // Hidden & hibernated in tray: auto-backup event MUST keep view hibernated (never wake it).
+    listeners.get('app:window-hidden')?.()
+    vi.advanceTimersByTime(4000)
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.local-view-stub').exists()).toBe(false)
+
+    autoHandler!({ account_id: '123456789', snapshot_id: '20261230_120500', reason: 'launch_options_changed' })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.local-view-stub').exists()).toBe(false)
+
+    // Hidden with hibernation lock held (view still mounted): defer sync until window shown.
+    await listeners.get('app:window-shown')?.()
+    await flushPromises()
+    expect(wrapper.find('.local-view-stub').exists()).toBe(true)
+    const seqBeforeHide = Number(wrapper.find('.local-view-stub').attributes('data-sync-seq'))
+
+    const release = acquireHibernationLock()
+    listeners.get('app:window-hidden')?.()
+    await wrapper.vm.$nextTick()
+
+    autoHandler!({ account_id: '123456789', snapshot_id: '20261230_121000', reason: 'userdata_changed' })
+    await wrapper.vm.$nextTick()
+    // While hidden, backupSyncSeq stays unchanged so hidden view stays asleep.
+    expect(Number(wrapper.find('.local-view-stub').attributes('data-sync-seq'))).toBe(seqBeforeHide)
+
+    // When user brings window back, deferred sync flushes cleanly.
+    await listeners.get('app:window-shown')?.()
+    await flushPromises()
+    expect(Number(wrapper.find('.local-view-stub').attributes('data-sync-seq'))).toBe(seqBeforeHide + 1)
+
+    release()
+    wrapper.unmount()
+    expect(unsubscribers.get('app:auto-backup-completed')).toHaveBeenCalledTimes(1)
   })
 })

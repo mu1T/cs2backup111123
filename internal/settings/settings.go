@@ -9,17 +9,19 @@ import (
 
 // AppSettings holds user-configurable desktop behavior preferences persisted in config/config.json.
 type AppSettings struct {
-	AutoStart      bool `json:"auto_start"`
-	MinimizeToTray bool `json:"minimize_to_tray"`
-	SniffChanges   bool `json:"sniff_changes"`
+	AutoStart           bool `json:"auto_start"`
+	MinimizeToTray      bool `json:"minimize_to_tray"`
+	SniffChanges        bool `json:"sniff_changes"`
+	AutoBackupOnCS2Exit bool `json:"auto_backup_on_cs2_exit"`
 }
 
 // DefaultSettings returns the out-of-the-box defaults for new installations.
 func DefaultSettings() AppSettings {
 	return AppSettings{
-		AutoStart:      false,
-		MinimizeToTray: true,
-		SniffChanges:   true,
+		AutoStart:           false,
+		MinimizeToTray:      true,
+		SniffChanges:        true,
+		AutoBackupOnCS2Exit: true,
 	}
 }
 
@@ -80,6 +82,9 @@ func (s *Store) Load() AppSettings {
 			if v, ok := raw["sniff_changes"].(bool); ok {
 				cfg.SniffChanges = v
 			}
+			if v, ok := raw["auto_backup_on_cs2_exit"].(bool); ok {
+				cfg.AutoBackupOnCS2Exit = v
+			}
 		}
 	}
 
@@ -90,6 +95,24 @@ func (s *Store) Load() AppSettings {
 	}
 
 	return cfg
+}
+
+// IsAutoBackupOnCS2ExitEnabled reads auto_backup_on_cs2_exit from config.json
+// without invoking OS autostart registry hooks, keeping background polling isolated and lightweight.
+func (s *Store) IsAutoBackupOnCS2ExitEnabled() bool {
+	s.mu.RLock()
+	cfgStore := s.cfgStore
+	s.mu.RUnlock()
+
+	enabled := DefaultSettings().AutoBackupOnCS2Exit
+	if cfgStore != nil {
+		if raw, err := cfgStore.ReadRaw(); err == nil && raw != nil {
+			if v, ok := raw["auto_backup_on_cs2_exit"].(bool); ok {
+				return v
+			}
+		}
+	}
+	return enabled
 }
 
 // Save applies the OS autostart setting and persists AppSettings into config/config.json
@@ -112,6 +135,7 @@ func (s *Store) Save(cfg AppSettings) error {
 		raw["auto_start"] = cfg.AutoStart
 		raw["minimize_to_tray"] = cfg.MinimizeToTray
 		raw["sniff_changes"] = cfg.SniffChanges
+		raw["auto_backup_on_cs2_exit"] = cfg.AutoBackupOnCS2Exit
 		return nil
 	})
 }

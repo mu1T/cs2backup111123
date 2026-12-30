@@ -848,6 +848,7 @@ export namespace settings {
 	    auto_start: boolean;
 	    minimize_to_tray: boolean;
 	    sniff_changes: boolean;
+	    auto_backup_on_cs2_exit: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new AppSettings(source);
@@ -858,6 +859,7 @@ export namespace settings {
 	        this.auto_start = source["auto_start"];
 	        this.minimize_to_tray = source["minimize_to_tray"];
 	        this.sniff_changes = source["sniff_changes"];
+	        this.auto_backup_on_cs2_exit = source["auto_backup_on_cs2_exit"];
 	    }
 	}
 

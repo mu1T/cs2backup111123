@@ -49,11 +49,13 @@ let unsubscribeSecondInstance: (() => void) | null = null
 let unsubscribeWindowHidden: (() => void) | null = null
 let unsubscribeWindowShown: (() => void) | null = null
 let unsubscribeBackupCompleted: (() => void) | null = null
+let unsubscribeAutoBackupCompleted: (() => void) | null = null
 let lanPollTimer: number | null = null
 let sniffTimer: number | null = null
 let hibernateTimer: number | null = null
 let noticeTimer: number | null = null
 let sniffEpoch = 0
+let pendingAutoBackupSync = false
 let unmounted = false
 const systemNotice = ref('')
 const showSettingsModal = ref(false)
@@ -73,6 +75,7 @@ const appSettings = ref<AppSettings>({
   auto_start: false,
   minimize_to_tray: true,
   sniff_changes: true,
+  auto_backup_on_cs2_exit: true,
 })
 const activeChanges = ref<ActiveAccountChanges | null>(null)
 const dismissedFingerprint = ref('')
@@ -248,6 +251,12 @@ const handleWindowShown = async () => {
   clearHibernateTimer()
   const wasSuspended = isBackgroundSuspended.value
   isBackgroundSuspended.value = false
+  if (pendingAutoBackupSync) {
+    pendingAutoBackupSync = false
+    if (!wasSuspended) {
+      backupSyncSeq.value++
+    }
+  }
   startLanPolling()
   startChangeSniffing()
   await refreshLanStatus()
@@ -331,6 +340,23 @@ onMounted(async () => {
     }
   })
 
+  unsubscribeAutoBackupCompleted = onWailsEvent(
+    'app:auto-backup-completed',
+    (payload?: string | { account_id?: string }) => {
+      const accountID = typeof payload === 'string' ? payload : payload?.account_id
+      if (!accountID || activeChanges.value?.accountId === accountID) {
+        sniffEpoch++
+        activeChanges.value = null
+        dismissedFingerprint.value = ''
+      }
+      if (isWindowHidden.value || isBackgroundSuspended.value) {
+        pendingAutoBackupSync = true
+        return
+      }
+      backupSyncSeq.value++
+    }
+  )
+
   try {
     appInfo.value = await getAppInfo()
     appSettings.value = await getAppSettings()
@@ -358,6 +384,7 @@ onUnmounted(() => {
   if (unsubscribeWindowHidden) unsubscribeWindowHidden()
   if (unsubscribeWindowShown) unsubscribeWindowShown()
   if (unsubscribeBackupCompleted) unsubscribeBackupCompleted()
+  if (unsubscribeAutoBackupCompleted) unsubscribeAutoBackupCompleted()
   stopLanPolling()
   stopChangeSniffing()
   clearHibernateTimer()

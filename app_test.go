@@ -4,10 +4,15 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/options"
 
+	"cs2backup/internal/app"
+	"cs2backup/internal/backup"
 	"cs2backup/internal/lan"
 	"cs2backup/internal/logger"
 	"cs2backup/internal/settings"
@@ -771,9 +776,9 @@ func TestApp_SettingsLifecycle(t *testing.T) {
 
 	app.startup(context.Background())
 
-	// Default settings enable tray residency and change sniffing.
+	// Default settings enable tray residency, auto-backup on CS2 exit, and change sniffing.
 	cfg := app.GetAppSettings()
-	if cfg.AutoStart || !cfg.MinimizeToTray || !cfg.SniffChanges {
+	if cfg.AutoStart || !cfg.MinimizeToTray || !cfg.SniffChanges || !cfg.AutoBackupOnCS2Exit {
 		t.Fatalf("unexpected default settings: %+v", cfg)
 	}
 	if len(activeTrays) != 1 {
@@ -782,12 +787,16 @@ func TestApp_SettingsLifecycle(t *testing.T) {
 
 	// Disabling MinimizeToTray stops the tray immediately and lets beforeClose exit directly.
 	next := settings.AppSettings{
-		AutoStart:      true,
-		MinimizeToTray: false,
-		SniffChanges:   false,
+		AutoStart:           true,
+		MinimizeToTray:      false,
+		SniffChanges:        false,
+		AutoBackupOnCS2Exit: false,
 	}
 	if err := app.SaveAppSettings(next); err != nil {
 		t.Fatalf("SaveAppSettings failed: %v", err)
+	}
+	if got := app.GetAppSettings(); got.AutoBackupOnCS2Exit {
+		t.Fatalf("expected AutoBackupOnCS2Exit=false after save, got %+v", got)
 	}
 	if !regAutoStart {
 		t.Fatalf("expected OS autostart hook to be enabled")
@@ -813,5 +822,128 @@ func TestApp_SettingsLifecycle(t *testing.T) {
 
 	if !hasAutostartArg([]string{"--autostart"}) || hasAutostartArg([]string{"--other"}) {
 		t.Errorf("hasAutostartArg returned unexpected result")
+	}
+}
+
+func TestApp_AutoExitWatcherRunsSilentlyInTrayWithoutWakingWindow(t *testing.T) {
+	restoreDetect := steam.SetSteamPathDetectorForTesting(func() (string, error) {
+		return "", steam.ErrSteamNotFound
+	})
+	defer restoreDetect()
+
+	tempDir := testutil.TempDir(t)
+	configDir := filepath.Join(tempDir, "config")
+	steamDir := filepath.Join(tempDir, "steam")
+	backupDir := filepath.Join(tempDir, "backup")
+	const accountID = "123456789"
+
+	cfgDir := filepath.Join(steamDir, "userdata", accountID, "730", "local", "cfg")
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfgDir, "cs2_video.txt"), []byte(`"video.cfg" { "setting.defaultres" "1920" }`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	desktopApp := NewAppWithConfigDir(configDir)
+	desktopApp.bgTrimDelay = 0
+	desktopApp.appService.SetSettingsAutoStartHooksForTesting(
+		func() (bool, error) { return false, nil },
+		func(bool) error { return nil },
+	)
+	if err := desktopApp.SetSteamPath(steamDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := desktopApp.SetBackupPath(backupDir); err != nil {
+		t.Fatal(err)
+	}
+
+	fakeTray := &fakeTrayController{}
+	desktopApp.trayStarter = func(_ tray.Options) (tray.Controller, error) {
+		return fakeTray, nil
+	}
+
+	var windowActivated atomic.Int32
+	desktopApp.windowActivator = func(context.Context) {
+		windowActivated.Add(1)
+	}
+	desktopApp.windowHider = func(context.Context) {}
+
+	var running atomic.Bool
+	var pollCount atomic.Int32
+	var eventsMu sync.Mutex
+	var autoBackupEvents []app.AutoBackupCompletedPayload
+
+	desktopApp.appService.SetEventEmitter(func(_ context.Context, name string, data ...interface{}) {
+		if name == app.AutoBackupCompletedEvent && len(data) == 1 {
+			if payload, ok := data[0].(app.AutoBackupCompletedPayload); ok {
+				eventsMu.Lock()
+				autoBackupEvents = append(autoBackupEvents, payload)
+				eventsMu.Unlock()
+			}
+		}
+	})
+	desktopApp.appService.ConfigureAutoExitWatcher(app.AutoExitWatcherOptions{
+		IsCS2Running: func() (bool, error) {
+			pollCount.Add(1)
+			return running.Load(), nil
+		},
+		ActiveAccountID: func() string { return accountID },
+		PollInterval:    10 * time.Millisecond,
+		SettleDelay:     20 * time.Millisecond,
+	})
+
+	desktopApp.startup(context.Background())
+	defer desktopApp.shutdown(context.Background())
+
+	// Minimize to tray so the window is hidden in background mode.
+	if prevent := desktopApp.beforeClose(context.Background()); !prevent {
+		t.Fatalf("expected beforeClose to minimize to tray")
+	}
+	if !desktopApp.isInBackground() {
+		t.Fatalf("expected app to be in background mode")
+	}
+
+	// Simulate CS2 running -> exiting while minimized to tray.
+	running.Store(true)
+	deadline := time.Now().Add(time.Second)
+	before := pollCount.Load()
+	for pollCount.Load() < before+2 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	running.Store(false)
+
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		eventsMu.Lock()
+		n := len(autoBackupEvents)
+		eventsMu.Unlock()
+		if n >= 1 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	eventsMu.Lock()
+	gotEvents := append([]app.AutoBackupCompletedPayload(nil), autoBackupEvents...)
+	eventsMu.Unlock()
+	if len(gotEvents) != 1 || gotEvents[0].AccountID != accountID {
+		t.Fatalf("expected 1 auto-backup event while in tray, got %+v", gotEvents)
+	}
+
+	snaps, err := desktopApp.GetSnapshots(accountID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snaps) != 1 || snaps[0].Note != backup.AutoExitSnapshotNote {
+		t.Fatalf("expected 1 auto-exit snapshot while in tray, got %+v", snaps)
+	}
+
+	// Window MUST NEVER be woken/activated and must remain in background mode.
+	if windowActivated.Load() != 0 {
+		t.Fatalf("expected zero window activations on auto-exit backup, got %d", windowActivated.Load())
+	}
+	if !desktopApp.isInBackground() {
+		t.Fatalf("expected app to remain in background mode after auto-exit backup")
 	}
 }
