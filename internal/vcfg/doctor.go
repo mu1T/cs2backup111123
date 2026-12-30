@@ -5,6 +5,8 @@ import (
 	"os"
 	"sort"
 	"strings"
+
+	"cs2backup/internal/steam"
 )
 
 // Doctor severity levels and check statuses.
@@ -12,6 +14,7 @@ const (
 	DoctorSeverityWarning    = "warning"
 	DoctorSeveritySuggestion = "suggestion"
 	DoctorStatusPass         = "pass"
+	DoctorStatusInfo         = "info"
 )
 
 // Doctor check categories for structured checklist grouping.
@@ -34,6 +37,7 @@ const (
 type DoctorOptions struct {
 	GameCFGDir string
 	CS2Running bool
+	SteamCloud *steam.SteamCloudStatus
 }
 
 // DoctorFinding describes a single read-only diagnostic finding with an optional navigation hint.
@@ -63,12 +67,13 @@ type DoctorCheckItem struct {
 
 // DoctorReport aggregates all read-only Config Doctor findings and structured checklist items for an account.
 type DoctorReport struct {
-	WarningCount    int               `json:"warning_count"`
-	SuggestionCount int               `json:"suggestion_count"`
-	PassedCount     int               `json:"passed_count"`
-	Healthy         bool              `json:"healthy"`
-	Findings        []DoctorFinding   `json:"findings"`
-	Checks          []DoctorCheckItem `json:"checks"`
+	WarningCount     int                     `json:"warning_count"`
+	SuggestionCount  int                     `json:"suggestion_count"`
+	PassedCount      int                     `json:"passed_count"`
+	Healthy          bool                    `json:"healthy"`
+	Findings         []DoctorFinding         `json:"findings"`
+	Checks           []DoctorCheckItem       `json:"checks"`
+	SteamCloudStatus *steam.SteamCloudStatus `json:"steam_cloud_status,omitempty"`
 }
 
 type deprecatedLaunchRule struct {
@@ -207,6 +212,7 @@ func DiagnoseProfile(profile *ConfigProfile, opts DoctorOptions) *DoctorReport {
 		removedConvarsFinding,
 		cs2RunningFinding,
 		soundOverrideFinding,
+		opts.SteamCloud,
 	)
 
 	passedCount := 0
@@ -217,12 +223,13 @@ func DiagnoseProfile(profile *ConfigProfile, opts DoctorOptions) *DoctorReport {
 	}
 
 	return &DoctorReport{
-		WarningCount:    len(warnings),
-		SuggestionCount: len(suggestions),
-		PassedCount:     passedCount,
-		Healthy:         len(warnings) == 0 && len(suggestions) == 0,
-		Findings:        findings,
-		Checks:          checks,
+		WarningCount:     len(warnings),
+		SuggestionCount:  len(suggestions),
+		PassedCount:      passedCount,
+		Healthy:          len(warnings) == 0 && len(suggestions) == 0,
+		Findings:         findings,
+		Checks:           checks,
+		SteamCloudStatus: opts.SteamCloud,
 	}
 }
 
@@ -237,8 +244,9 @@ func buildDoctorChecklist(
 	removedConvars *DoctorFinding,
 	cs2Running *DoctorFinding,
 	soundOverride *DoctorFinding,
+	steamCloud *steam.SteamCloudStatus,
 ) []DoctorCheckItem {
-	checks := make([]DoctorCheckItem, 0, 9)
+	checks := make([]DoctorCheckItem, 0, 10)
 
 	// 1. Files: .cfg.txt double extension
 	if len(doubleExtFindings) > 0 {
@@ -473,7 +481,44 @@ func buildDoctorChecklist(
 		})
 	}
 
+	// 10. Environment (informational): Steam Cloud Status
+	checks = append(checks, buildSteamCloudDoctorCheck(steamCloud))
+
 	return checks
+}
+
+func buildSteamCloudDoctorCheck(cloud *steam.SteamCloudStatus) DoctorCheckItem {
+	item := DoctorCheckItem{
+		ID:           "steam_cloud_status",
+		Category:     DoctorCategoryEnvironment,
+		Name:         "Steam 云同步状态",
+		Status:       DoctorStatusInfo,
+		ActionKind:   DoctorActionNone,
+		ActionTarget: "",
+	}
+
+	switch {
+	case cloud != nil && cloud.CloudTracked:
+		item.Summary = fmt.Sprintf(
+			"已开启 Steam 云同步（当前同步 %d 个 CS2 配置文件）。还原配置后如遇 Steam 云冲突提示，请选择「上传本地文件」",
+			cloud.TrackedFileCount,
+		)
+		item.Evidence = []string{
+			"已开启云同步",
+			fmt.Sprintf("同步 %d 个配置文件", cloud.TrackedFileCount),
+			"冲突时选「上传本地文件」",
+		}
+	case cloud != nil && cloud.State == steam.SteamCloudStateDisabled:
+		item.Summary = "已在 Steam 中关闭 CS2 云同步，还原本地配置后不会触发云同步冲突"
+		item.Evidence = []string{"云同步已关闭"}
+	case cloud != nil && cloud.CloudEnabled:
+		item.Summary = "Steam 已开启 CS2 云同步，暂未检测到本地同步记录；若启动时遇云冲突，请选择「上传本地文件」"
+		item.Evidence = []string{"已开启云同步", "暂无本地同步记录"}
+	default:
+		item.Summary = "未检测到 CS2 云同步记录，还原本地配置后通常不会触发云同步冲突"
+		item.Evidence = []string{"未检测到云同步记录"}
+	}
+	return item
 }
 
 func nonNilStrings(in []string) []string {

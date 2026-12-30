@@ -22,13 +22,14 @@ import { useBackup } from './useBackup'
 
 function setup() {
   const showMessage = vi.fn()
+  const showNotice = vi.fn()
   const logAction = vi.fn()
   const setBusy = vi.fn()
   const confirm = vi.fn()
   const reloadSnapshots = vi.fn(async () => undefined)
   const reloadAccountDetail = vi.fn(async () => undefined)
-  const api = useBackup({ showMessage, logAction, setBusy, confirm, reloadSnapshots, reloadAccountDetail })
-  return { api, showMessage, logAction, setBusy, confirm, reloadSnapshots, reloadAccountDetail }
+  const api = useBackup({ showMessage, showNotice, logAction, setBusy, confirm, reloadSnapshots, reloadAccountDetail })
+  return { api, showMessage, showNotice, logAction, setBusy, confirm, reloadSnapshots, reloadAccountDetail }
 }
 
 describe('useBackup', () => {
@@ -276,6 +277,91 @@ describe('useBackup', () => {
 
       expect(confirm).not.toHaveBeenCalled()
       expect(h.restoreSnapshot).toHaveBeenCalledWith('123', 'snap1')
+    })
+
+    it('云同步开启账号还原后展示非阻塞提醒（不增加还原前弹窗）', async () => {
+      const activeCloud = {
+        state: 'active',
+        cloud_tracked: true,
+        cloud_enabled: true,
+        cloud_flag_present: false,
+        remote_cache_exists: true,
+        tracked_file_count: 2,
+        tracked_files: ['cfg/cs2_user_convars_0_slot0.vcfg', 'cfg/cs2_user_keys_0_slot0.vcfg'],
+        has_sync_record: true,
+        summary: '已开启 Steam 云同步，正在同步 2 个 CS2 配置文件',
+        guidance: '请选择「上传本地文件」',
+      }
+      h.isCS2Running.mockResolvedValue(false)
+      h.restoreUser.mockResolvedValue({ dropped_versions: [], selective: false, categories: [], steam_cloud_status: activeCloud })
+      h.restoreUserSelective.mockResolvedValue({ dropped_versions: [], selective: true, categories: ['keys'], steam_cloud_status: activeCloud })
+      h.restoreSnapshot.mockResolvedValue({ dropped_versions: [], selective: false, categories: [], steam_cloud_status: activeCloud })
+      h.restoreVersionSelective.mockResolvedValue({ dropped_versions: [], selective: true, categories: ['keys'], steam_cloud_status: activeCloud })
+      h.hasUserRollback.mockResolvedValue(true)
+      h.hasGameCFGRollback.mockResolvedValue(false)
+
+      const { api, showNotice, confirm } = setup()
+
+      await api.confirmRestore('123', { type: 'self', sourceId: '123' })
+      expect(confirm).not.toHaveBeenCalled()
+      expect(showNotice).toHaveBeenCalledWith('Steam 云同步提醒', expect.stringContaining('上传本地文件'))
+
+      showNotice.mockClear()
+      await api.confirmRestore('123', { type: 'other', sourceId: '456', categories: ['keys'] })
+      expect(showNotice).toHaveBeenCalledWith('Steam 云同步提醒', expect.stringContaining('上传本地文件'))
+
+      showNotice.mockClear()
+      await api.confirmRestore('123', { type: 'snapshot', sourceId: 'snap1' })
+      expect(showNotice).toHaveBeenCalledWith('Steam 云同步提醒', expect.stringContaining('上传本地文件'))
+
+      showNotice.mockClear()
+      await api.confirmRestore('123', { type: 'snapshot', sourceId: 'snap1', categories: ['keys'] })
+      expect(showNotice).toHaveBeenCalledWith('Steam 云同步提醒', expect.stringContaining('上传本地文件'))
+    })
+
+    it('云同步已关闭或未检测到记录时不弹云冲突提醒', async () => {
+      h.isCS2Running.mockResolvedValue(false)
+      h.restoreUser.mockResolvedValue({
+        dropped_versions: [],
+        selective: false,
+        categories: [],
+        steam_cloud_status: {
+          state: 'disabled',
+          cloud_tracked: false,
+          cloud_enabled: false,
+          cloud_flag_present: true,
+          remote_cache_exists: true,
+          tracked_file_count: 1,
+          tracked_files: ['cfg/cs2_user_keys_0_slot0.vcfg'],
+          has_sync_record: true,
+          summary: '已关闭',
+          guidance: '无冲突',
+        },
+      })
+      h.restoreSnapshot.mockResolvedValue({
+        dropped_versions: [],
+        selective: false,
+        categories: [],
+        steam_cloud_status: {
+          state: 'not_tracked',
+          cloud_tracked: false,
+          cloud_enabled: false,
+          cloud_flag_present: false,
+          remote_cache_exists: false,
+          tracked_file_count: 0,
+          tracked_files: [],
+          has_sync_record: false,
+          summary: '未检测到',
+          guidance: '',
+        },
+      })
+      h.hasUserRollback.mockResolvedValue(false)
+      h.hasGameCFGRollback.mockResolvedValue(false)
+
+      const { api, showNotice } = setup()
+      await api.confirmRestore('123', { type: 'self', sourceId: '123' })
+      await api.confirmRestore('123', { type: 'snapshot', sourceId: 'snap1' })
+      expect(showNotice).not.toHaveBeenCalled()
     })
   })
 

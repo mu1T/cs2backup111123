@@ -169,15 +169,15 @@ func (s *AppService) RestoreVersionSelective(accountID, snapshotID string, categ
 	if res != nil && len(res.DroppedVersions) > 0 {
 		s.LogInfo(fmt.Sprintf("历史版本超出上限，已清理最旧的 %d 个: %s", len(res.DroppedVersions), strings.Join(res.DroppedVersions, ", ")))
 	}
+	s.logSteamCloudRestoreGuidance(accountID, res)
 	return res, nil
 }
 
 // RestoreVersion 把账号还原到指定历史版本。
 //
 // 还原前会自动留一个「还原前自动留底」的版本，所以还原本身可以再撤销。
-func (s *AppService) RestoreVersion(accountID, versionID string) error {
-	_, err := s.RestoreVersionSelective(accountID, versionID, nil)
-	return err
+func (s *AppService) RestoreVersion(accountID, versionID string) (*backup.RestoreResult, error) {
+	return s.RestoreVersionSelective(accountID, versionID, nil)
 }
 
 // ListGameCFGVersions 返回通用 CFG 的历史版本，最新的在前。
@@ -279,17 +279,17 @@ func (s *AppService) SetBackupRetention(n int) error {
 }
 
 // RestoreUser restores userdata/<sourceAccountID>/730 into target userdata/<targetAccountID>/730.
-func (s *AppService) RestoreUser(targetAccountID, sourceAccountID string) error {
+func (s *AppService) RestoreUser(targetAccountID, sourceAccountID string) (*backup.RestoreResult, error) {
 	return s.RestoreUserSelective(targetAccountID, sourceAccountID, nil)
 }
 
 // RestoreUserSelective restores selected categories of userdata/<sourceAccountID>/730 into target userdata/<targetAccountID>/730.
-func (s *AppService) RestoreUserSelective(targetAccountID, sourceAccountID string, categories []string) error {
+func (s *AppService) RestoreUserSelective(targetAccountID, sourceAccountID string, categories []string) (*backup.RestoreResult, error) {
 	s.mu.RLock()
 	svc := s.backupService
 	s.mu.RUnlock()
 	if svc == nil {
-		return fmt.Errorf("backup service not initialized")
+		return nil, fmt.Errorf("backup service not initialized")
 	}
 
 	if backup.IsFullRestoreSelection(categories) {
@@ -300,7 +300,7 @@ func (s *AppService) RestoreUserSelective(targetAccountID, sourceAccountID strin
 	res, err := svc.RestoreUserSelectiveWithReport(targetAccountID, sourceAccountID, categories)
 	if err != nil {
 		s.LogError(fmt.Sprintf("还原用户 [AccountID %s] 失败: %v", targetAccountID, err))
-		return err
+		return res, err
 	}
 	var restoreChanges []logger.LogChange
 	if res != nil {
@@ -324,7 +324,19 @@ func (s *AppService) RestoreUserSelective(targetAccountID, sourceAccountID strin
 	if res != nil && len(res.DroppedVersions) > 0 {
 		s.LogInfo(fmt.Sprintf("历史版本超出上限，已清理最旧的 %d 个: %s", len(res.DroppedVersions), strings.Join(res.DroppedVersions, ", ")))
 	}
-	return nil
+	s.logSteamCloudRestoreGuidance(targetAccountID, res)
+	return res, nil
+}
+
+func (s *AppService) logSteamCloudRestoreGuidance(accountID string, res *backup.RestoreResult) {
+	if res == nil || res.SteamCloudStatus == nil || !res.SteamCloudStatus.CloudTracked {
+		return
+	}
+	s.LogInfo(fmt.Sprintf(
+		"Steam 云同步提醒：账号 [%s] 正在通过 Steam 云同步 %d 个配置文件，下次启动 CS2 如弹出云冲突提示，请选择「上传本地文件」",
+		accountID,
+		res.SteamCloudStatus.TrackedFileCount,
+	))
 }
 
 // ListUserCFGFiles scans userdata/<accountID>/730/local/cfg for the config editor.

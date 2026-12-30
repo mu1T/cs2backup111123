@@ -575,12 +575,12 @@ func (a *App) CheckActiveAccountChanges() (*app.ActiveAccountChanges, error) {
 }
 
 // RestoreUser restores userdata/<sourceAccountID>/730 into target userdata/<targetAccountID>/730
-func (a *App) RestoreUser(targetAccountID, sourceAccountID string) error {
+func (a *App) RestoreUser(targetAccountID, sourceAccountID string) (*backup.RestoreResult, error) {
 	return a.appService.RestoreUser(targetAccountID, sourceAccountID)
 }
 
 // RestoreUserSelective restores selected categories of userdata/<sourceAccountID>/730 into target userdata/<targetAccountID>/730
-func (a *App) RestoreUserSelective(accountID, sourceAccountID string, categories []string) error {
+func (a *App) RestoreUserSelective(accountID, sourceAccountID string, categories []string) (*backup.RestoreResult, error) {
 	return a.appService.RestoreUserSelective(accountID, sourceAccountID, categories)
 }
 
@@ -668,7 +668,7 @@ func (a *App) CreateSnapshot(accountID, note string) (*backup.SnapshotInfo, erro
 }
 
 // RestoreSnapshot restores the specified snapshot into userdata/<accountID>/730
-func (a *App) RestoreSnapshot(accountID, snapshotID string) error {
+func (a *App) RestoreSnapshot(accountID, snapshotID string) (*backup.RestoreResult, error) {
 	return a.appService.RestoreSnapshot(accountID, snapshotID)
 }
 
@@ -988,7 +988,7 @@ func (a *App) SetLANRateLimit(bytesPerSec int) error {
 }
 
 // RestoreVersion 把账号还原到指定历史版本，还原前会自动留底。
-func (a *App) RestoreVersion(accountID, versionID string) error {
+func (a *App) RestoreVersion(accountID, versionID string) (*backup.RestoreResult, error) {
 	return a.appService.RestoreVersion(accountID, versionID)
 }
 

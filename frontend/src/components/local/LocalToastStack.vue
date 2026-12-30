@@ -4,10 +4,13 @@ import SvgIcon from '../SvgIcon.vue'
 defineProps<{
   successMsg: string
   errorMsg: string
+  infoTitle?: string
+  infoMsg?: string
 }>()
 
 const emit = defineEmits<{
   (e: 'dismiss-success'): void
+  (e: 'dismiss-info'): void
   (e: 'dismiss-error'): void
 }>()
 </script>
@@ -24,6 +27,19 @@ const emit = defineEmits<{
         <span class="toast-msg">{{ successMsg }}</span>
       </div>
       <button class="toast-close-btn" title="关闭通知" @click="emit('dismiss-success')">
+        <SvgIcon name="close" size="12" />
+      </button>
+    </div>
+
+    <div v-if="infoMsg" key="info-toast" class="toast-item info-toast" data-testid="info-toast">
+      <div class="toast-icon-wrap">
+        <SvgIcon name="info" size="16" />
+      </div>
+      <div class="toast-body">
+        <span class="toast-title">{{ infoTitle || '温馨提示' }}</span>
+        <span class="toast-msg">{{ infoMsg }}</span>
+      </div>
+      <button class="toast-close-btn" title="关闭提醒" @click="emit('dismiss-info')">
         <SvgIcon name="close" size="12" />
       </button>
     </div>
@@ -79,6 +95,15 @@ const emit = defineEmits<{
 .toast-item.success-toast .toast-icon-wrap {
   color: var(--level-success);
   background-color: var(--status-success-fill);
+}
+
+.toast-item.info-toast {
+  border-color: var(--tone-info-stroke);
+}
+
+.toast-item.info-toast .toast-icon-wrap {
+  color: var(--level-info);
+  background-color: var(--tone-info-weak);
 }
 
 .toast-item.error-toast {

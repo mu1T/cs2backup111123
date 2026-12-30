@@ -11,8 +11,11 @@ import { ref, onUnmounted } from 'vue'
 export function useToast() {
   const errorMsg = ref('')
   const successMsg = ref('')
+  const infoTitle = ref('')
+  const infoMsg = ref('')
 
   let timer: ReturnType<typeof setTimeout> | null = null
+  let infoTimer: ReturnType<typeof setTimeout> | null = null
 
   function clearTimer() {
     if (timer !== null) {
@@ -21,12 +24,26 @@ export function useToast() {
     }
   }
 
+  function clearInfoTimer() {
+    if (infoTimer !== null) {
+      clearTimeout(infoTimer)
+      infoTimer = null
+    }
+  }
+
+  function clearNotice() {
+    clearInfoTimer()
+    infoTitle.value = ''
+    infoMsg.value = ''
+  }
+
   /**
    * 弹一条提示。成功提示 4 秒后自动消失；错误提示常驻，等下一次提示把它顶掉。
    */
   function showMessage(msg: string, isError = false) {
     clearTimer()
     if (isError) {
+      clearNotice()
       errorMsg.value = msg
       successMsg.value = ''
       return
@@ -42,14 +59,34 @@ export function useToast() {
     }, 4000)
   }
 
+  /**
+   * 弹一条非阻塞提醒（例如还原后的 Steam 云同步指引），不顶掉成功提示，12 秒后自动消失。
+   */
+  function showNotice(title: string, msg: string) {
+    clearInfoTimer()
+    infoTitle.value = title
+    infoMsg.value = msg
+    infoTimer = setTimeout(() => {
+      if (infoMsg.value === msg) {
+        infoTitle.value = ''
+        infoMsg.value = ''
+      }
+      infoTimer = null
+    }, 12000)
+  }
+
   function clearToast() {
     clearTimer()
+    clearNotice()
     errorMsg.value = ''
     successMsg.value = ''
   }
 
   // 视图卸载时把定时器收掉，避免它回调到一个已经不在的组件。
-  onUnmounted(clearTimer)
+  onUnmounted(() => {
+    clearTimer()
+    clearInfoTimer()
+  })
 
-  return { errorMsg, successMsg, showMessage, clearToast }
+  return { errorMsg, successMsg, infoTitle, infoMsg, showMessage, showNotice, clearNotice, clearToast }
 }

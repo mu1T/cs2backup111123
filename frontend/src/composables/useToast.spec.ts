@@ -91,4 +91,34 @@ describe('useToast', () => {
     wrapper.unmount()
     expect(() => vi.advanceTimersByTime(5_000)).not.toThrow()
   })
+
+  it('showNotice 展示非阻塞提醒且不顶掉成功提示，12 秒后自动消失', () => {
+    const { api } = mountToast()
+    api.showMessage('配置已还原')
+    api.showNotice('Steam 云同步提醒', '如遇云冲突请选择「上传本地文件」')
+
+    expect(api.successMsg.value).toBe('配置已还原')
+    expect(api.infoTitle.value).toBe('Steam 云同步提醒')
+    expect(api.infoMsg.value).toBe('如遇云冲突请选择「上传本地文件」')
+
+    vi.advanceTimersByTime(4_001)
+    expect(api.successMsg.value).toBe('')
+    expect(api.infoMsg.value).toBe('如遇云冲突请选择「上传本地文件」')
+
+    vi.advanceTimersByTime(8_000)
+    expect(api.infoMsg.value).toBe('')
+    expect(api.infoTitle.value).toBe('')
+  })
+
+  it('错误提示或 clearToast 会同时清掉提醒条', () => {
+    const { api } = mountToast()
+    api.showNotice('Steam 云同步提醒', '如遇云冲突请选择「上传本地文件」')
+    api.showMessage('出错了', true)
+    expect(api.infoMsg.value).toBe('')
+
+    api.showNotice('Steam 云同步提醒', '再次提醒')
+    api.clearToast()
+    expect(api.infoMsg.value).toBe('')
+    expect(api.infoTitle.value).toBe('')
+  })
 })

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"cs2backup/internal/steam"
 	"cs2backup/internal/testutil"
 )
 
@@ -69,14 +70,109 @@ func TestDiagnoseProfile_HealthyCleanProfile(t *testing.T) {
 	if report.Findings == nil || len(report.Findings) != 0 {
 		t.Fatalf("expected non-nil empty findings slice, got %#v", report.Findings)
 	}
-	if report.PassedCount != 9 || len(report.Checks) != 9 {
-		t.Fatalf("expected 9/9 passed structured checks, got passed=%d len=%d", report.PassedCount, len(report.Checks))
+	if report.PassedCount != 9 || len(report.Checks) != 10 {
+		t.Fatalf("expected 9 passed checks + 1 info check (total 10), got passed=%d len=%d", report.PassedCount, len(report.Checks))
 	}
 	for _, c := range report.Checks {
-		if c.Status != DoctorStatusPass || c.Evidence == nil {
-			t.Fatalf("expected clean pass check with non-nil evidence, got %+v", c)
+		if c.Evidence == nil {
+			t.Fatalf("expected non-nil evidence, got %+v", c)
+		}
+		if c.ID == "steam_cloud_status" {
+			if c.Status != DoctorStatusInfo {
+				t.Fatalf("expected steam_cloud_status to have status %q, got %+v", DoctorStatusInfo, c)
+			}
+			continue
+		}
+		if c.Status != DoctorStatusPass {
+			t.Fatalf("expected clean pass check, got %+v", c)
 		}
 	}
+}
+
+func TestDiagnoseProfile_SteamCloudInformationalCheck(t *testing.T) {
+	findCheck := func(report *DoctorReport, id string) *DoctorCheckItem {
+		for i := range report.Checks {
+			if report.Checks[i].ID == id {
+				return &report.Checks[i]
+			}
+		}
+		return nil
+	}
+
+	profile, err := ResolveProfile(ResolveOptions{IncludeDefaults: true})
+	if err != nil {
+		t.Fatalf("ResolveProfile: %v", err)
+	}
+
+	t.Run("active steam cloud tracking reports informational check with conflict guidance and keeps profile healthy", func(t *testing.T) {
+		cloud := &steam.SteamCloudStatus{
+			State:             steam.SteamCloudStateActive,
+			CloudTracked:      true,
+			CloudEnabled:      true,
+			RemoteCacheExists: true,
+			TrackedFileCount:  2,
+			TrackedFiles:      []string{"cfg/cs2_user_convars_0_slot0.vcfg", "cfg/cs2_user_keys_0_slot0.vcfg"},
+			HasSyncRecord:     true,
+		}
+		report := DiagnoseProfile(profile, DoctorOptions{SteamCloud: cloud})
+		if !report.Healthy || report.WarningCount != 0 || report.SuggestionCount != 0 {
+			t.Fatalf("active Steam Cloud must stay informational and healthy, got %+v", report)
+		}
+		if report.SteamCloudStatus == nil || !report.SteamCloudStatus.CloudTracked {
+			t.Fatalf("expected DoctorReport.SteamCloudStatus attached, got %+v", report.SteamCloudStatus)
+		}
+		item := findCheck(report, "steam_cloud_status")
+		if item == nil {
+			t.Fatalf("expected steam_cloud_status check item")
+		}
+		if item.Category != DoctorCategoryEnvironment || item.Status != DoctorStatusInfo || item.ActionKind != DoctorActionNone {
+			t.Fatalf("unexpected steam_cloud_status check metadata: %+v", item)
+		}
+		if !strings.Contains(item.Summary, "上传本地文件") || !strings.Contains(item.Summary, "2") {
+			t.Fatalf("expected summary to report 2 tracked files and conflict guidance '上传本地文件', got %q", item.Summary)
+		}
+	})
+
+	t.Run("disabled steam cloud reports informational check without conflict alarm", func(t *testing.T) {
+		cloud := &steam.SteamCloudStatus{
+			State:            steam.SteamCloudStateDisabled,
+			CloudTracked:     false,
+			CloudEnabled:     false,
+			CloudFlagPresent: true,
+		}
+		report := DiagnoseProfile(profile, DoctorOptions{SteamCloud: cloud})
+		if !report.Healthy || report.WarningCount != 0 || report.SuggestionCount != 0 {
+			t.Fatalf("disabled Steam Cloud must stay healthy, got %+v", report)
+		}
+		item := findCheck(report, "steam_cloud_status")
+		if item == nil || item.Status != DoctorStatusInfo {
+			t.Fatalf("unexpected steam_cloud_status item: %+v", item)
+		}
+		if !strings.Contains(item.Summary, "关闭") {
+			t.Fatalf("expected disabled summary, got %q", item.Summary)
+		}
+	})
+
+	t.Run("absent remotecache reports informational not-tracked status", func(t *testing.T) {
+		cloud := &steam.SteamCloudStatus{
+			State:             steam.SteamCloudStateNotTracked,
+			CloudTracked:      false,
+			CloudEnabled:      false,
+			RemoteCacheExists: false,
+			TrackedFiles:      []string{},
+		}
+		report := DiagnoseProfile(profile, DoctorOptions{SteamCloud: cloud})
+		if !report.Healthy || report.WarningCount != 0 || report.SuggestionCount != 0 {
+			t.Fatalf("not_tracked Steam Cloud must stay healthy, got %+v", report)
+		}
+		item := findCheck(report, "steam_cloud_status")
+		if item == nil || item.Status != DoctorStatusInfo {
+			t.Fatalf("unexpected steam_cloud_status item: %+v", item)
+		}
+		if !strings.Contains(item.Summary, "未检测到") {
+			t.Fatalf("expected not-tracked summary, got %q", item.Summary)
+		}
+	})
 }
 
 func TestDiagnoseProfile_WarningRules(t *testing.T) {

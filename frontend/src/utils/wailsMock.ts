@@ -571,6 +571,18 @@ export const mockRestoreVersionSelective = (categories: string[]): RestoreResult
     dropped_versions: [],
     selective: normalized.length > 0 && normalized.length < 5,
     categories: normalized,
+    steam_cloud_status: {
+      state: 'active',
+      cloud_tracked: true,
+      cloud_enabled: true,
+      cloud_flag_present: false,
+      remote_cache_exists: true,
+      tracked_file_count: 2,
+      tracked_files: ['cfg/cs2_user_convars_0_slot0.vcfg', 'cfg/cs2_user_keys_0_slot0.vcfg'],
+      has_sync_record: true,
+      summary: '已开启 Steam 云同步，正在同步 2 个 CS2 配置文件',
+      guidance: '还原配置后首次启动 CS2 如弹出 Steam 云冲突提示，请选择「上传本地文件」，避免云端旧配置覆盖本地设置。',
+    },
   }
 }
 
@@ -1401,8 +1413,30 @@ export const mockDiagnoseAccountConfig = (): DoctorReport => ({
     { id: 'restricted_socd', category: 'compliance', name: '反方向急停 / SOCD（Null-Bind）合规', status: 'pass', summary: '未检测到 SOCD / Null-Bind 急停抵消链', evidence: [], action_kind: '', action_target: '' },
     { id: 'removed_csgo_convars', category: 'compliance', name: '已移除 CS:GO 废弃指令', status: 'pass', summary: '未检测到 net_graph / cl_righthand / cl_interp 等废弃指令', evidence: [], action_kind: '', action_target: '' },
     { id: 'cs2_running_stale_vcfg', category: 'environment', name: 'CS2 运行与本地 .vcfg 同步状态', status: 'pass', summary: 'CS2 未运行，本地 .vcfg 已是最新保存状态', evidence: [], action_kind: '', action_target: '' },
-    { id: 'hardware_sound_device_override', category: 'environment', name: '音频设备硬件 GUID 跨机兼容', status: 'pass', summary: '音频输出跟随系统默认设备，无本机硬件 GUID 绑定', evidence: [], action_kind: '', action_target: '' },
+    { id: 'hardware_sound_device_override', category: 'environment', name: '音频设备跨电脑兼容', status: 'pass', summary: '音频跟随系统默认设备，换电脑也不会没声音', evidence: [], action_kind: '', action_target: '' },
+    {
+      id: 'steam_cloud_status',
+      category: 'environment',
+      name: 'Steam 云同步状态',
+      status: 'info',
+      summary: '已开启 Steam 云同步（当前同步 2 个 CS2 配置文件）。还原配置后如遇 Steam 云冲突提示，请选择「上传本地文件」',
+      evidence: ['已开启云同步', '同步 2 个配置文件', '冲突时选「上传本地文件」'],
+      action_kind: '',
+      action_target: '',
+    },
   ],
+  steam_cloud_status: {
+    state: 'active',
+    cloud_tracked: true,
+    cloud_enabled: true,
+    cloud_flag_present: false,
+    remote_cache_exists: true,
+    tracked_file_count: 2,
+    tracked_files: ['cfg/cs2_user_convars_0_slot0.vcfg', 'cfg/cs2_user_keys_0_slot0.vcfg'],
+    has_sync_record: true,
+    summary: '已开启 Steam 云同步，正在同步 2 个 CS2 配置文件',
+    guidance: '还原配置后首次启动 CS2 如弹出 Steam 云冲突提示，请选择「上传本地文件」，避免云端旧配置覆盖本地设置。',
+  },
 })
 
 export const mockCompareAccountProfiles = (

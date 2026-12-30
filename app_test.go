@@ -181,7 +181,7 @@ func TestApp_BackupBindings(t *testing.T) {
 	}
 
 	// Restore user (creating rollback snapshot)
-	if err := app.RestoreUser("123456789", "123456789"); err != nil {
+	if _, err := app.RestoreUser("123456789", "123456789"); err != nil {
 		t.Fatalf("RestoreUser failed: %v", err)
 	}
 

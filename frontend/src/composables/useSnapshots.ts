@@ -13,9 +13,12 @@ import type { SnapshotInfo, FileDiffItem } from '../types'
 import { shouldMirrorBackendLog } from '../utils/logMirror'
 import type { ConfirmOptions } from './useConfirm'
 import { confirmIfCS2Running } from '../utils/cs2Guard'
+import { formatSteamCloudRestoreReminder, STEAM_CLOUD_REMINDER_TITLE } from '../utils/steamCloud'
 
 export interface UseSnapshotsOptions {
   showMessage: (msg: string, isError?: boolean) => void
+  /** 还原完成后的非阻塞提醒（如 Steam 云冲突处理指引）。 */
+  showNotice?: (title: string, msg: string) => void
   logAction: (msg: string) => void
   setBusy: (busy: boolean) => void
   confirm: (opts: ConfirmOptions) => void
@@ -125,8 +128,17 @@ export function useSnapshots(opts: UseSnapshotsOptions) {
           if (shouldMirrorBackendLog()) {
             opts.logAction(`正在还原账号 [${accountID}] 的备份 [${snap.id}]...`)
           }
-          await restoreVersion(accountID, snap.id)
-          opts.showMessage(`快照 [${snap.id}] 已安全恢复至本地账号 [${accountID}]！`)
+          const res = await restoreVersion(accountID, snap.id)
+          const successText = `快照 [${snap.id}] 已安全恢复至本地账号 [${accountID}]！`
+          const cloudReminder = formatSteamCloudRestoreReminder(res?.steam_cloud_status)
+          if (cloudReminder && opts.showNotice) {
+            opts.showMessage(successText)
+            opts.showNotice(STEAM_CLOUD_REMINDER_TITLE, cloudReminder)
+          } else if (cloudReminder) {
+            opts.showMessage(`${successText} ${cloudReminder}`)
+          } else {
+            opts.showMessage(successText)
+          }
           if (shouldMirrorBackendLog()) {
             opts.logAction(`账号 [${accountID}] 快照版本 [${snap.id}] 恢复成功`)
           }
