@@ -54,17 +54,26 @@ describe('LocalBackupView extracted components', () => {
 
   it('LocalToastStack renders messages and emits dismiss events', async () => {
     const wrapper = mount(LocalToastStack, {
-      props: { successMsg: 'Saved OK', errorMsg: 'Warn msg' },
+      props: {
+        successMsg: 'Saved OK',
+        errorMsg: 'Warn msg',
+        infoTitle: 'Steam 云同步提醒',
+        infoMsg: '如遇云冲突请选择「上传本地文件」',
+      },
     })
 
     expect(wrapper.text()).toContain('Saved OK')
     expect(wrapper.text()).toContain('Warn msg')
+    expect(wrapper.get('[data-testid="info-toast"]').text()).toContain('Steam 云同步提醒')
+    expect(wrapper.get('[data-testid="info-toast"]').text()).toContain('上传本地文件')
 
     const closeBtns = wrapper.findAll('.toast-close-btn')
     await closeBtns[0].trigger('click')
     await closeBtns[1].trigger('click')
+    await closeBtns[2].trigger('click')
 
     expect(wrapper.emitted('dismiss-success')).toHaveLength(1)
+    expect(wrapper.emitted('dismiss-info')).toHaveLength(1)
     expect(wrapper.emitted('dismiss-error')).toHaveLength(1)
     wrapper.unmount()
   })

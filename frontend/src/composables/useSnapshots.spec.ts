@@ -21,6 +21,7 @@ const SNAP = { id: 'snap_1', note: '开黑前', created_at: '', total_files: 3, 
 
 function setup() {
   const showMessage = vi.fn()
+  const showNotice = vi.fn()
   const logAction = vi.fn()
   const setBusy = vi.fn()
   const confirm = vi.fn()
@@ -28,13 +29,14 @@ function setup() {
   const reloadAccountDetail = vi.fn(async () => undefined)
   const api = useSnapshots({
     showMessage,
+    showNotice,
     logAction,
     setBusy,
     confirm,
     reloadBackedUpAccounts,
     reloadAccountDetail,
   })
-  return { api, showMessage, logAction, setBusy, confirm, reloadBackedUpAccounts, reloadAccountDetail }
+  return { api, showMessage, showNotice, logAction, setBusy, confirm, reloadBackedUpAccounts, reloadAccountDetail }
 }
 
 describe('useSnapshots', () => {
@@ -194,6 +196,54 @@ describe('useSnapshots', () => {
       await confirm.mock.calls[0][0].onConfirm()
       expect(confirm).toHaveBeenCalledTimes(1)
       expect(h.restoreVersion).toHaveBeenCalledWith('123', 'snap_1')
+    })
+
+    it('快照还原后若账号开启 Steam 云同步则展示非阻塞提醒，关闭时不提醒', async () => {
+      h.isCS2Running.mockResolvedValue(false)
+      h.restoreVersion.mockResolvedValueOnce({
+        dropped_versions: [],
+        selective: false,
+        categories: [],
+        steam_cloud_status: {
+          state: 'active',
+          cloud_tracked: true,
+          cloud_enabled: true,
+          cloud_flag_present: false,
+          remote_cache_exists: true,
+          tracked_file_count: 2,
+          tracked_files: ['cfg/cs2_user_convars_0_slot0.vcfg', 'cfg/cs2_user_keys_0_slot0.vcfg'],
+          has_sync_record: true,
+          summary: '已开启 Steam 云同步',
+          guidance: '请选择「上传本地文件」',
+        },
+      })
+      h.restoreVersion.mockResolvedValueOnce({
+        dropped_versions: [],
+        selective: false,
+        categories: [],
+        steam_cloud_status: {
+          state: 'disabled',
+          cloud_tracked: false,
+          cloud_enabled: false,
+          cloud_flag_present: true,
+          remote_cache_exists: false,
+          tracked_file_count: 0,
+          tracked_files: [],
+          has_sync_record: false,
+          summary: '已关闭',
+          guidance: '',
+        },
+      })
+
+      const { api, confirm, showNotice } = setup()
+      api.restore('123', SNAP)
+      await confirm.mock.calls[0][0].onConfirm()
+      expect(showNotice).toHaveBeenCalledWith('Steam 云同步提醒', expect.stringContaining('上传本地文件'))
+
+      showNotice.mockClear()
+      api.restore('123', SNAP)
+      await confirm.mock.calls[1][0].onConfirm()
+      expect(showNotice).not.toHaveBeenCalled()
     })
   })
 

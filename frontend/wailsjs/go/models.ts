@@ -177,6 +177,7 @@ export namespace backup {
 	    categories: string[];
 	    restored_files?: string[];
 	    changes?: logger.LogChange[];
+	    steam_cloud_status?: steam.SteamCloudStatus;
 	
 	    static createFrom(source: any = {}) {
 	        return new RestoreResult(source);
@@ -189,6 +190,7 @@ export namespace backup {
 	        this.categories = source["categories"];
 	        this.restored_files = source["restored_files"];
 	        this.changes = this.convertValues(source["changes"], logger.LogChange);
+	        this.steam_cloud_status = this.convertValues(source["steam_cloud_status"], steam.SteamCloudStatus);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -819,6 +821,36 @@ export namespace settings {
 
 export namespace steam {
 	
+	export class SteamCloudStatus {
+	    state: string;
+	    cloud_tracked: boolean;
+	    cloud_enabled: boolean;
+	    cloud_flag_present: boolean;
+	    remote_cache_exists: boolean;
+	    tracked_file_count: number;
+	    tracked_files: string[];
+	    has_sync_record: boolean;
+	    summary: string;
+	    guidance: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SteamCloudStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.state = source["state"];
+	        this.cloud_tracked = source["cloud_tracked"];
+	        this.cloud_enabled = source["cloud_enabled"];
+	        this.cloud_flag_present = source["cloud_flag_present"];
+	        this.remote_cache_exists = source["remote_cache_exists"];
+	        this.tracked_file_count = source["tracked_file_count"];
+	        this.tracked_files = source["tracked_files"];
+	        this.has_sync_record = source["has_sync_record"];
+	        this.summary = source["summary"];
+	        this.guidance = source["guidance"];
+	    }
+	}
 	export class UserCardInfo {
 	    account_id: string;
 	    steam64: string;
@@ -1323,6 +1355,7 @@ export namespace vcfg {
 	    healthy: boolean;
 	    findings: DoctorFinding[];
 	    checks: DoctorCheckItem[];
+	    steam_cloud_status?: steam.SteamCloudStatus;
 	
 	    static createFrom(source: any = {}) {
 	        return new DoctorReport(source);
@@ -1336,6 +1369,7 @@ export namespace vcfg {
 	        this.healthy = source["healthy"];
 	        this.findings = this.convertValues(source["findings"], DoctorFinding);
 	        this.checks = this.convertValues(source["checks"], DoctorCheckItem);
+	        this.steam_cloud_status = this.convertValues(source["steam_cloud_status"], steam.SteamCloudStatus);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

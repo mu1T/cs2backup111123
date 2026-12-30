@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"cs2backup/internal/logger"
+	"cs2backup/internal/steam"
 )
 
 const (
@@ -35,11 +36,12 @@ var AllRestoreCategories = []string{
 
 // RestoreResult describes the outcome of a version/snapshot restore operation.
 type RestoreResult struct {
-	DroppedVersions []string           `json:"dropped_versions"`
-	Selective       bool               `json:"selective"`
-	Categories      []string           `json:"categories"`
-	RestoredFiles   []string           `json:"restored_files,omitempty"`
-	Changes         []logger.LogChange `json:"changes,omitempty"`
+	DroppedVersions  []string                `json:"dropped_versions"`
+	Selective        bool                    `json:"selective"`
+	Categories       []string                `json:"categories"`
+	RestoredFiles    []string                `json:"restored_files,omitempty"`
+	Changes          []logger.LogChange      `json:"changes,omitempty"`
+	SteamCloudStatus *steam.SteamCloudStatus `json:"steam_cloud_status,omitempty"`
 }
 
 // ClassifyUserdataFile maps a path relative to userdata/<AccountID>/730/ to one of the 5 restore categories.

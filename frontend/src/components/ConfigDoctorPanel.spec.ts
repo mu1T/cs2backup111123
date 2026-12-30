@@ -129,4 +129,70 @@ describe('ConfigDoctorPanel', () => {
     await wrapper.find('[data-testid="doctor-refresh-btn"]').trigger('click')
     expect(wrapper.emitted('refresh')).toHaveLength(1)
   })
+
+  it('renders informational Steam Cloud Status check in healthy report and excludes info items from abnormal-only filter', async () => {
+    const cloudCheck: DoctorCheckItem = {
+      id: 'steam_cloud_status',
+      category: 'environment',
+      name: 'Steam 云同步状态',
+      status: 'info',
+      summary: '已开启 Steam 云同步（当前同步 2 个 CS2 配置文件）。还原配置后如遇 Steam 云冲突提示，请选择「上传本地文件」',
+      evidence: ['已开启云同步', '同步 2 个配置文件', '冲突时选「上传本地文件」'],
+      action_kind: '',
+      action_target: '',
+    }
+
+    // 1. Healthy report with 9 passed checks + 1 info check
+    const healthyReport: DoctorReport = {
+      warning_count: 0,
+      suggestion_count: 0,
+      passed_count: 9,
+      healthy: true,
+      findings: [],
+      checks: [...createAllPassChecks(), cloudCheck],
+    }
+    const healthyWrapper = mount(ConfigDoctorPanel, {
+      props: { accountId: '123456789', report: healthyReport, loading: false },
+    })
+
+    expect(healthyWrapper.find('[data-testid="doctor-healthy"]').exists()).toBe(true)
+    expect(healthyWrapper.get('[data-testid="doctor-filter-abnormal"]').attributes('disabled')).toBeDefined()
+    expect(healthyWrapper.get('[data-testid="doctor-filter-abnormal"]').text()).toContain('只看问题 (0)')
+    expect(healthyWrapper.get('[data-testid="doctor-filter-all"]').text()).toContain('全部 (10)')
+    const cloudRow = healthyWrapper.get('[data-testid="doctor-check-steam_cloud_status"]')
+    expect(cloudRow.text()).toContain('Steam 云同步状态')
+    expect(cloudRow.text()).toContain('信息')
+    expect(cloudRow.text()).toContain('上传本地文件')
+
+    // 2. Unhealthy report with 1 warning + 8 passed + 1 info: abnormal-only must show ONLY the 1 warning
+    const mixedChecks = [...createAllPassChecks(), cloudCheck]
+    mixedChecks[0] = {
+      ...mixedChecks[0],
+      status: 'warning',
+      summary: '有 1 个文件被存成了 .cfg.txt',
+      evidence: ['bad.cfg.txt'],
+    }
+    const mixedWrapper = mount(ConfigDoctorPanel, {
+      props: {
+        accountId: '123456789',
+        report: {
+          warning_count: 1,
+          suggestion_count: 0,
+          passed_count: 8,
+          healthy: false,
+          findings: [],
+          checks: mixedChecks,
+        },
+        loading: false,
+      },
+    })
+
+    expect(mixedWrapper.get('[data-testid="doctor-filter-abnormal"]').text()).toContain('只看问题 (1)')
+    expect(mixedWrapper.findAll('.check-row')).toHaveLength(1)
+    expect(mixedWrapper.find('[data-testid="doctor-check-steam_cloud_status"]').exists()).toBe(false)
+
+    await mixedWrapper.get('[data-testid="doctor-filter-all"]').trigger('click')
+    expect(mixedWrapper.findAll('.check-row')).toHaveLength(10)
+    expect(mixedWrapper.find('[data-testid="doctor-check-steam_cloud_status"]').exists()).toBe(true)
+  })
 })

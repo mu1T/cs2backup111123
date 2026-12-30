@@ -449,6 +449,7 @@ func (s *Service) RestoreUserSelectiveWithReport(targetAccountID, sourceAccountI
 	}
 
 	dst := filepath.Join(sp, "userdata", targetAccountID, "730")
+	cloudStatus := steam.DetectSteamCloudStatus(sp, targetAccountID)
 	restoredFiles, changes := collectRestoreChanges(src, dst, selected)
 	rollbackDir := filepath.Join(bp, "restore_originals", "user_730", targetAccountID)
 
@@ -491,11 +492,12 @@ func (s *Service) RestoreUserSelectiveWithReport(targetAccountID, sourceAccountI
 	}
 
 	return &RestoreResult{
-		DroppedVersions: dropped,
-		Selective:       !isFull,
-		Categories:      canonical,
-		RestoredFiles:   restoredFiles,
-		Changes:         changes,
+		DroppedVersions:  dropped,
+		Selective:        !isFull,
+		Categories:       canonical,
+		RestoredFiles:    restoredFiles,
+		Changes:          changes,
+		SteamCloudStatus: cloudStatus,
 	}, nil
 }
 

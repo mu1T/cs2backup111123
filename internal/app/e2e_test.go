@@ -450,7 +450,7 @@ func TestEndToEnd_CompleteLifecycle(t *testing.T) {
 	}
 
 	// Restore Account A's backup onto Account B
-	if err := appSvc.RestoreUser(accB, accA); err != nil {
+	if _, err := appSvc.RestoreUser(accB, accA); err != nil {
 		t.Fatalf("RestoreUser failed: %v", err)
 	}
 

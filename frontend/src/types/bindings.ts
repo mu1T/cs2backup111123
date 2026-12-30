@@ -70,8 +70,8 @@ export interface AppBindings {
   SelectCS2Directory: () => Promise<string>
   BackupUser: (accountID: string) => Promise<void>
   CheckActiveAccountChanges: () => Promise<ActiveAccountChanges>
-  RestoreUser: (targetAccountID: string, sourceAccountID: string) => Promise<void>
-  RestoreUserSelective: (accountID: string, sourceAccountID: string, categories: string[]) => Promise<void>
+  RestoreUser: (targetAccountID: string, sourceAccountID: string) => Promise<RestoreResult>
+  RestoreUserSelective: (accountID: string, sourceAccountID: string, categories: string[]) => Promise<RestoreResult>
   BackupGameCFG: (mode: string, selectedFiles: string[]) => Promise<number>
   RestoreGameCFG: () => Promise<number>
   ListGameCFGFiles: () => Promise<GameCFGFile[]>
@@ -80,7 +80,7 @@ export interface AppBindings {
   GetBackedUpAccounts: () => Promise<string[]>
   GetSnapshots: (accountID: string) => Promise<SnapshotInfo[]>
   CreateSnapshot: (accountID: string, note: string) => Promise<SnapshotInfo>
-  RestoreSnapshot: (accountID: string, snapshotID: string) => Promise<void>
+  RestoreSnapshot: (accountID: string, snapshotID: string) => Promise<RestoreResult>
   DeleteSnapshot: (accountID: string, snapshotID: string) => Promise<void>
   CompareSnapshot: (accountID: string, snapshotID: string) => Promise<FileDiffItem[]>
   UpdateSnapshotNote: (accountID: string, snapshotID: string, note: string) => Promise<SnapshotInfo>
@@ -169,7 +169,7 @@ export interface AppBindings {
   SetLANBindAddress: (addr: string) => Promise<void>
   GetBackupRetention: () => Promise<number>
   SetBackupRetention: (n: number) => Promise<void>
-  RestoreVersion: (accountID: string, versionID: string) => Promise<void>
+  RestoreVersion: (accountID: string, versionID: string) => Promise<RestoreResult>
   RestoreVersionSelective: (accountID: string, snapshotID: string, categories: string[]) => Promise<RestoreResult>
   PreviewBackupPrune: (accountID: string) => Promise<string[]>
   ApplyBackupPrune: (accountID: string) => Promise<string[]>

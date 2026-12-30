@@ -72,8 +72,12 @@ const allChecks = computed<DoctorCheckItem[]>(() => {
   }))
 })
 
+function isAbnormalStatus(status: string): boolean {
+  return status === 'warning' || status === 'suggestion'
+}
+
 const abnormalCount = computed(
-  () => allChecks.value.filter((c) => c.status !== 'pass').length,
+  () => allChecks.value.filter((c) => isAbnormalStatus(c.status)).length,
 )
 
 const passedCount = computed(() => {
@@ -101,15 +105,19 @@ const visibleCategories = computed(() =>
     const allInCat = allChecks.value.filter((c) => c.category === cat.id)
     const filtered =
       filterMode.value === 'abnormal'
-        ? allInCat.filter((c) => c.status !== 'pass')
+        ? allInCat.filter((c) => isAbnormalStatus(c.status))
         : allInCat
     const catWarnings = allInCat.filter((c) => c.status === 'warning').length
     const catSuggestions = allInCat.filter((c) => c.status === 'suggestion').length
     const catPassed = allInCat.filter((c) => c.status === 'pass').length
+    const catInfo = allInCat.filter((c) => c.status === 'info').length
+    const checkableTotal = allInCat.length - catInfo
     return {
       ...cat,
       total: allInCat.length,
+      checkableTotal,
       passed: catPassed,
+      info: catInfo,
       warnings: catWarnings,
       suggestions: catSuggestions,
       items: filtered,
@@ -157,12 +165,13 @@ function actionIcon(item: DoctorCheckItem): string {
 function statusLabel(status: string): string {
   if (status === 'warning') return '警告'
   if (status === 'suggestion') return '建议'
+  if (status === 'info') return '信息'
   return '通过'
 }
 
 function statusIcon(status: string): string {
   if (status === 'warning') return 'alert-triangle'
-  if (status === 'suggestion') return 'info'
+  if (status === 'suggestion' || status === 'info') return 'info'
   return 'check'
 }
 </script>
@@ -254,8 +263,8 @@ function statusIcon(status: string): string {
         <div class="healthy-copy">
           <strong>配置健康</strong>
           <span>
-            <template v-if="allChecks.length > 0">
-              全部 {{ allChecks.length }} 项检查都通过了，没发现编码、启动项或规则问题。
+            <template v-if="passedCount > 0">
+              全部 {{ passedCount }} 项检查都通过了，没发现编码、启动项或规则问题。
             </template>
             <template v-else>
               没发现编码、启动项或规则问题。
@@ -276,7 +285,7 @@ function statusIcon(status: string): string {
             <span class="group-label">{{ group.title }}</span>
             <span v-if="group.warnings > 0" class="cat-stat warning">{{ group.warnings }} 警告</span>
             <span v-else-if="group.suggestions > 0" class="cat-stat suggestion">{{ group.suggestions }} 建议</span>
-            <span v-else class="cat-stat pass">{{ group.passed }}/{{ group.total }} 通过</span>
+            <span v-else-if="group.checkableTotal > 0" class="cat-stat pass">{{ group.passed }}/{{ group.checkableTotal }} 通过</span>
           </div>
 
           <div class="check-rows">
@@ -587,6 +596,11 @@ function statusIcon(status: string): string {
   background: var(--tone-info-weak);
 }
 
+.check-icon-col.status-info {
+  color: var(--level-info);
+  background: var(--tone-info-weak);
+}
+
 .check-body {
   flex: 1;
   min-width: 0;
@@ -622,6 +636,11 @@ function statusIcon(status: string): string {
 
 .check-status-tag.status-suggestion {
   color: var(--accent-light);
+  background: var(--tone-info-weak);
+}
+
+.check-status-tag.status-info {
+  color: var(--level-info);
   background: var(--tone-info-weak);
 }
 

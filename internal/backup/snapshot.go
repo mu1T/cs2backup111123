@@ -16,6 +16,7 @@ import (
 
 	"cs2backup/internal/atomicfile"
 	"cs2backup/internal/logger"
+	"cs2backup/internal/steam"
 )
 
 // SnapshotInfo holds metadata for a single snapshot of user configuration.
@@ -647,6 +648,7 @@ func RestoreVersionSelective(steamPath, backupPath, accountID, versionID string,
 	}
 
 	liveDst := filepath.Join(steamPath, "userdata", accountID, "730")
+	cloudStatus := steam.DetectSteamCloudStatus(steamPath, accountID)
 	restoredFiles, changes := collectRestoreChanges(versionDir, liveDst, selected)
 
 	// 1. 还原前留底：这一步失败就不该继续，否则还原不可撤销。
@@ -661,11 +663,12 @@ func RestoreVersionSelective(steamPath, backupPath, accountID, versionID string,
 	}
 
 	result := &RestoreResult{
-		DroppedVersions: dropped,
-		Selective:       !isFull,
-		Categories:      canonical,
-		RestoredFiles:   restoredFiles,
-		Changes:         changes,
+		DroppedVersions:  dropped,
+		Selective:        !isFull,
+		Categories:       canonical,
+		RestoredFiles:    restoredFiles,
+		Changes:          changes,
+		SteamCloudStatus: cloudStatus,
 	}
 
 	// 2. 还原文件。RestoreSnapshotSelective 自己会再往 restore_originals 写一份兼容备份。

@@ -53,19 +53,19 @@ func (s *AppService) CreateSnapshot(accountID, note string) (*backup.SnapshotInf
 }
 
 // RestoreSnapshot restores the specified snapshot into the target account userdata.
-func (s *AppService) RestoreSnapshot(accountID, snapshotID string) error {
+func (s *AppService) RestoreSnapshot(accountID, snapshotID string) (*backup.RestoreResult, error) {
 	s.mu.RLock()
 	svc := s.backupService
 	s.mu.RUnlock()
 	if svc == nil {
-		return fmt.Errorf("backup service not initialized")
+		return nil, fmt.Errorf("backup service not initialized")
 	}
 
 	s.LogInfo(fmt.Sprintf("正在恢复账号 [%s] 的快照版本 [%s] (已自动生成原配置回滚存档)...", accountID, snapshotID))
 	res, err := svc.RestoreSnapshotWithReport(accountID, snapshotID)
 	if err != nil {
 		s.LogError(fmt.Sprintf("还原快照失败 [AccountID %s, ID %s]: %v", accountID, snapshotID, err))
-		return err
+		return res, err
 	}
 	s.LogSuccessDetail(
 		"restore",
@@ -76,7 +76,8 @@ func (s *AppService) RestoreSnapshot(accountID, snapshotID string) error {
 	if res != nil && len(res.DroppedVersions) > 0 {
 		s.LogInfo(fmt.Sprintf("历史版本超出上限，已清理最旧的 %d 个: %s", len(res.DroppedVersions), strings.Join(res.DroppedVersions, ", ")))
 	}
-	return nil
+	s.logSteamCloudRestoreGuidance(accountID, res)
+	return res, nil
 }
 
 // DeleteSnapshot deletes the specified snapshot from disk and manifest.

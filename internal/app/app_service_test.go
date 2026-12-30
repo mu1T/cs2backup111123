@@ -260,7 +260,7 @@ func TestAppService_BackupDelegations(t *testing.T) {
 	_ = os.MkdirAll(targetUserDir, 0755)
 	_ = os.WriteFile(filepath.Join(targetUserDir, "cs2_video.txt"), []byte("target video"), 0644)
 
-	if err := appSvc.RestoreUser("123", "123456789"); err != nil {
+	if _, err := appSvc.RestoreUser("123", "123456789"); err != nil {
 		t.Fatalf("RestoreUser failed: %v", err)
 	}
 
@@ -370,7 +370,7 @@ func TestAppService_SnapshotAndDiffIntegration(t *testing.T) {
 
 	// Test RestoreSnapshot
 	_ = os.WriteFile(filepath.Join(user730, "cs2_video.txt"), []byte("corrupted"), 0644)
-	if err := appSvc.RestoreSnapshot(accountID, snap.ID); err != nil {
+	if _, err := appSvc.RestoreSnapshot(accountID, snap.ID); err != nil {
 		t.Fatalf("RestoreSnapshot failed: %v", err)
 	}
 	restored, _ := os.ReadFile(filepath.Join(user730, "cs2_video.txt"))

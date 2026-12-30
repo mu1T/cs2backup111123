@@ -31,6 +31,7 @@ import type {
   CrosshairState,
   CrosshairWriteReport,
   UserCardInfo,
+  SteamCloudStatus,
   SnapshotInfo,
   RestoreResult,
   LANServerStatus,
@@ -102,6 +103,7 @@ assertCovers<Covers<CrosshairWriteReport, crosshair.WriteReport>>()
 assertCovers<Covers<SnapshotInfo, backup.SnapshotInfo>>()
 assertCovers<Covers<RestoreResult, backup.RestoreResult>>()
 assertCovers<Covers<UserCardInfo, steam.UserCardInfo>>()
+assertCovers<Covers<SteamCloudStatus, steam.SteamCloudStatus>>()
 assertCovers<Covers<LANServerStatus, lan.LANServerStatus>>()
 assertCovers<Covers<VideoPreset, video.VideoPreset>>()
 assertCovers<Covers<GameCFGFile, backup.GameCFGFile>>()

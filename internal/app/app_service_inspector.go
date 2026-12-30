@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"cs2backup/internal/atomicfile"
+	"cs2backup/internal/steam"
 	"cs2backup/internal/vcfg"
 )
 
@@ -70,9 +71,14 @@ func (s *AppService) DiagnoseAccountConfig(accountID string) (*vcfg.DoctorReport
 	}
 
 	cs2Running, _ := s.IsCS2Running()
+	var cloudStatus *steam.SteamCloudStatus
+	if accountID != "game_cfg" {
+		cloudStatus = steam.DetectSteamCloudStatus(strings.TrimSpace(s.GetSteamPath()), accountID)
+	}
 	return vcfg.DiagnoseProfile(profile, vcfg.DoctorOptions{
 		GameCFGDir: cfgDir,
 		CS2Running: cs2Running,
+		SteamCloud: cloudStatus,
 	}), nil
 }
 

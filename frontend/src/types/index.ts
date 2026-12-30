@@ -72,6 +72,21 @@ export interface SnapshotInfo {
   file_hashes: Record<string, string>
 }
 
+export type SteamCloudState = 'active' | 'disabled' | 'not_tracked'
+
+export interface SteamCloudStatus {
+  state: SteamCloudState | string
+  cloud_tracked: boolean
+  cloud_enabled: boolean
+  cloud_flag_present: boolean
+  remote_cache_exists: boolean
+  tracked_file_count: number
+  tracked_files: string[]
+  has_sync_record: boolean
+  summary: string
+  guidance: string
+}
+
 export const ALL_RESTORE_CATEGORIES = ['keys', 'convars', 'video', 'machine', 'other'] as const
 export type RestoreCategory = (typeof ALL_RESTORE_CATEGORIES)[number]
 
@@ -81,6 +96,7 @@ export interface RestoreResult {
   categories: string[]
   restored_files?: string[]
   changes?: LogChange[]
+  steam_cloud_status?: SteamCloudStatus
 }
 
 // Diff types
@@ -542,7 +558,7 @@ export interface ConfigProfile {
 
 export type DoctorSeverity = 'warning' | 'suggestion'
 
-export type DoctorCheckStatus = 'pass' | 'warning' | 'suggestion'
+export type DoctorCheckStatus = 'pass' | 'info' | 'warning' | 'suggestion'
 
 export type DoctorCategory = 'files' | 'launch' | 'compliance' | 'environment'
 
@@ -577,6 +593,7 @@ export interface DoctorReport {
   healthy: boolean
   findings: DoctorFinding[]
   checks?: DoctorCheckItem[]
+  steam_cloud_status?: SteamCloudStatus
 }
 
 export type SemanticDiffMode = 'cross_account' | 'snapshot_live' | 'snapshot_pair'

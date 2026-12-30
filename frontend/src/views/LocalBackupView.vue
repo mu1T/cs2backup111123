@@ -65,7 +65,7 @@ const emit = defineEmits<{
 const actionLoading = ref(false)
 
 // 提示条与确认框各是一块独立状态，见 composables/。
-const { errorMsg, successMsg, showMessage } = useToast()
+const { errorMsg, successMsg, infoTitle, infoMsg, showMessage, showNotice, clearNotice } = useToast()
 const { confirmState, showConfirm, onConfirmModalConfirm, onConfirmModalCancel } = useConfirm()
 
 // 准星摘要与编辑器弹窗：账号卡上只展示关键值与分享码，完整编辑在弹窗里。
@@ -375,6 +375,7 @@ const confirmSaveLaunchOptions = async (shouldExitSteam: boolean) => {
 // 用户配置的备份 / 还原 / 撤销还原。
 const backupHook = useBackup({
   showMessage,
+  showNotice,
   logAction: (msg) => emit('log-action', msg),
   setBusy: (busy) => {
     actionLoading.value = busy
@@ -432,6 +433,7 @@ const checkRollbackStatus = () => backupHook.checkRollbackStatus(selectedAccount
 // 配置快照：列表、新建、还原、删除、差异比对。
 const snaps = useSnapshots({
   showMessage,
+  showNotice,
   logAction: (msg) => emit('log-action', msg),
   setBusy: (busy) => {
     actionLoading.value = busy
@@ -723,8 +725,11 @@ onUnmounted(() => {
   <div class="local-backup-view">
     <LocalToastStack
       :success-msg="successMsg"
+      :info-title="infoTitle"
+      :info-msg="infoMsg"
       :error-msg="errorMsg"
       @dismiss-success="successMsg = ''"
+      @dismiss-info="clearNotice"
       @dismiss-error="errorMsg = ''"
     />
 

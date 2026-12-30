@@ -14,12 +14,15 @@ import {
   hasUserRollback,
   hasGameCFGRollback,
 } from '../utils/wails'
-import { ALL_RESTORE_CATEGORIES, type UserCardInfo } from '../types'
+import { ALL_RESTORE_CATEGORIES, type RestoreResult, type UserCardInfo } from '../types'
 import type { ConfirmOptions } from './useConfirm'
 import { confirmIfCS2Running } from '../utils/cs2Guard'
+import { formatSteamCloudRestoreReminder, STEAM_CLOUD_REMINDER_TITLE } from '../utils/steamCloud'
 
 export interface UseBackupOptions {
   showMessage: (msg: string, isError?: boolean) => void
+  /** 还原完成后的非阻塞提醒（如 Steam 云冲突处理指引）。 */
+  showNotice?: (title: string, msg: string) => void
   logAction: (msg: string) => void
   setBusy: (busy: boolean) => void
   /** 弹确认框。撤销还原是危险操作，必须先问。 */
@@ -170,49 +173,61 @@ export function useBackup(opts: UseBackupOptions) {
     opts.setBusy(true)
     const mirror = shouldMirrorBackendLog()
     try {
+      let restoreResult: RestoreResult | undefined
+      let successText = ''
       if (payload.type === 'snapshot') {
         if (selective) {
           if (mirror) opts.logAction(`正在将快照 [${payload.sourceId}] 选择性还原至账号 [${accountID}] (范围: ${scopeLabel})...`)
-          await restoreVersionSelective(accountID, payload.sourceId, categories)
+          restoreResult = await restoreVersionSelective(accountID, payload.sourceId, categories)
           await opts.reloadSnapshots(accountID)
-          opts.showMessage(`快照 [${payload.sourceId}] 已选择性还原至账号 [${accountID}]（${scopeLabel}）！`)
+          successText = `快照 [${payload.sourceId}] 已选择性还原至账号 [${accountID}]（${scopeLabel}）！`
           if (mirror) opts.logAction(`账号 [${accountID}] 快照 [${payload.sourceId}] 选择性还原成功 (范围: ${scopeLabel})`)
         } else {
           if (mirror) opts.logAction(`正在将快照 [${payload.sourceId}] 还原至账号 [${accountID}]...`)
-          await restoreSnapshot(accountID, payload.sourceId)
+          restoreResult = await restoreSnapshot(accountID, payload.sourceId)
           await opts.reloadSnapshots(accountID)
-          opts.showMessage(`快照 [${payload.sourceId}] 已成功还原至账号 [${accountID}]！`)
+          successText = `快照 [${payload.sourceId}] 已成功还原至账号 [${accountID}]！`
           if (mirror) opts.logAction(`账号 [${accountID}] 快照 [${payload.sourceId}] 还原成功`)
         }
       } else if (payload.type === 'other') {
         if (selective) {
           if (mirror) opts.logAction(`正在将账号 [${payload.sourceId}] 的配置选择性还原至账号 [${accountID}] (范围: ${scopeLabel})...`)
-          await restoreUserSelective(accountID, payload.sourceId, categories)
+          restoreResult = await restoreUserSelective(accountID, payload.sourceId, categories)
           await opts.reloadSnapshots(accountID)
-          opts.showMessage(`已将账号 [${payload.sourceId}] 的配置选择性还原至账号 [${accountID}]（${scopeLabel}）！`)
+          successText = `已将账号 [${payload.sourceId}] 的配置选择性还原至账号 [${accountID}]（${scopeLabel}）！`
           if (mirror) opts.logAction(`账号 [${accountID}] 跨账号选择性还原成功 (源: ${payload.sourceId}, 范围: ${scopeLabel})`)
         } else {
           if (mirror) opts.logAction(`正在将账号 [${payload.sourceId}] 的配置克隆还原至账号 [${accountID}]...`)
           // 签名顺序：RestoreUser(目标账号, 来源账号)——目标是被覆盖的一方
-          await restoreUser(accountID, payload.sourceId)
+          restoreResult = await restoreUser(accountID, payload.sourceId)
           await opts.reloadSnapshots(accountID)
-          opts.showMessage(`已成功将账号 [${payload.sourceId}] 的配置克隆还原至账号 [${accountID}]！`)
+          successText = `已成功将账号 [${payload.sourceId}] 的配置克隆还原至账号 [${accountID}]！`
           if (mirror) opts.logAction(`账号 [${accountID}] 跨账号克隆还原成功 (源: ${payload.sourceId})`)
         }
       } else {
         if (selective) {
           if (mirror) opts.logAction(`正在将账号 [${accountID}] 本地备份选择性还原 (范围: ${scopeLabel})...`)
-          await restoreUserSelective(accountID, accountID, categories)
+          restoreResult = await restoreUserSelective(accountID, accountID, categories)
           await opts.reloadSnapshots(accountID)
-          opts.showMessage(`账号 [${accountID}] 已选择性还原（${scopeLabel}），原配置已留底。`)
+          successText = `账号 [${accountID}] 已选择性还原（${scopeLabel}），原配置已留底。`
           if (mirror) opts.logAction(`用户 [${accountID}] 选择性还原成功 (范围: ${scopeLabel})`)
         } else {
           if (mirror) opts.logAction(`正在将账号 [${accountID}] 本地备份还原...`)
-          await restoreUser(accountID, accountID)
+          restoreResult = await restoreUser(accountID, accountID)
           await opts.reloadSnapshots(accountID)
-          opts.showMessage(`账号 [${accountID}] 配置已还原，原配置已留底备份。`)
+          successText = `账号 [${accountID}] 配置已还原，原配置已留底备份。`
           if (mirror) opts.logAction(`用户 [${accountID}] 配置恢复成功`)
         }
+      }
+
+      const cloudReminder = formatSteamCloudRestoreReminder(restoreResult?.steam_cloud_status)
+      if (cloudReminder && opts.showNotice) {
+        opts.showMessage(successText)
+        opts.showNotice(STEAM_CLOUD_REMINDER_TITLE, cloudReminder)
+      } else if (cloudReminder) {
+        opts.showMessage(`${successText} ${cloudReminder}`)
+      } else {
+        opts.showMessage(successText)
       }
 
       await checkRollbackStatus(accountID)

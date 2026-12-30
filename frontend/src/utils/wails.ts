@@ -408,10 +408,11 @@ export const saveAppSettings = async (cfg: AppSettings): Promise<void> => {
 /**
  * Restores userdata for the given target account ID.
  */
-export const restoreUser = async (targetAccountID: string, sourceAccountID?: string): Promise<void> => {
+export const restoreUser = async (targetAccountID: string, sourceAccountID?: string): Promise<RestoreResult> => {
   if (window.go?.main?.App?.RestoreUser) {
-    return await App.RestoreUser(targetAccountID, sourceAccountID || targetAccountID)
+    return wire<RestoreResult>(await App.RestoreUser(targetAccountID, sourceAccountID || targetAccountID))
   }
+  return (await loadWailsMock()).mockRestoreVersionSelective([])
 }
 
 /**
@@ -421,10 +422,13 @@ export const restoreUserSelective = async (
   targetAccountID: string,
   sourceAccountID: string,
   categories: string[]
-): Promise<void> => {
+): Promise<RestoreResult> => {
   if (window.go?.main?.App?.RestoreUserSelective) {
-    return await App.RestoreUserSelective(targetAccountID, sourceAccountID || targetAccountID, categories)
+    return wire<RestoreResult>(
+      await App.RestoreUserSelective(targetAccountID, sourceAccountID || targetAccountID, categories)
+    )
   }
+  return (await loadWailsMock()).mockRestoreVersionSelective(categories)
 }
 
 /**
@@ -541,10 +545,11 @@ export const createSnapshot = async (accountID: string, note: string): Promise<S
   return (await loadWailsMock()).mockCreateSnapshot(accountID, note)
 }
 
-export const restoreSnapshot = async (accountID: string, snapshotID: string): Promise<void> => {
+export const restoreSnapshot = async (accountID: string, snapshotID: string): Promise<RestoreResult> => {
   if (window.go?.main?.App?.RestoreSnapshot) {
-    return await App.RestoreSnapshot(accountID, snapshotID)
+    return wire<RestoreResult>(await App.RestoreSnapshot(accountID, snapshotID))
   }
+  return (await loadWailsMock()).mockRestoreVersionSelective([])
 }
 
 export const deleteSnapshot = async (accountID: string, snapshotID: string): Promise<void> => {
@@ -807,10 +812,11 @@ export const setLANRateLimit = async (bytesPerSec: number): Promise<void> => {
  * 与 restoreUser 的区别：那个只认「最新备份」镜像，这个能回到任意一个版本，
  * 并且还原前会自动留一个「还原前自动留底」的版本。
  */
-export const restoreVersion = async (accountID: string, versionID: string): Promise<void> => {
+export const restoreVersion = async (accountID: string, versionID: string): Promise<RestoreResult> => {
   if (window.go?.main?.App?.RestoreVersion) {
-    await App.RestoreVersion(accountID, versionID)
+    return wire<RestoreResult>(await App.RestoreVersion(accountID, versionID))
   }
+  return (await loadWailsMock()).mockRestoreVersionSelective([])
 }
 
 /**
