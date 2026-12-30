@@ -32,6 +32,7 @@ export interface AppSettings {
   auto_start: boolean
   minimize_to_tray: boolean
   sniff_changes: boolean
+  auto_backup_on_cs2_exit: boolean
 }
 
 export interface ActiveAccountChanges {

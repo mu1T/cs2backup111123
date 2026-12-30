@@ -195,6 +195,7 @@ const createBaseAppSettings = (): AppSettings => ({
   auto_start: false,
   minimize_to_tray: true,
   sniff_changes: true,
+  auto_backup_on_cs2_exit: true,
 })
 
 export const mockGetAppSettings = (): AppSettings => {

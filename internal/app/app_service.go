@@ -84,6 +84,12 @@ type AppService struct {
 	lanClient        *lan.Client
 	pathOpener       PathOpenerFunc
 	settingsStore    *settings.Store
+
+	watcherMu     sync.Mutex
+	watcherCustom bool
+	watcherOpts   AutoExitWatcherOptions
+	watcherCancel context.CancelFunc
+	watcherDone   chan struct{}
 }
 
 // NewAppService initializes a new AppService with default metadata, log buffer, Steam service, and Backup service.
@@ -643,8 +649,8 @@ func (s *AppService) SaveAppSettings(cfg settings.AppSettings) error {
 		return err
 	}
 	s.LogSuccess(fmt.Sprintf(
-		"应用设置已更新（开机自启动: %v，托盘最小化: %v，变更提醒: %v）",
-		cfg.AutoStart, cfg.MinimizeToTray, cfg.SniffChanges,
+		"应用设置已更新（开机自启动: %v，托盘最小化: %v，退出自动备份: %v，变更提醒: %v）",
+		cfg.AutoStart, cfg.MinimizeToTray, cfg.AutoBackupOnCS2Exit, cfg.SniffChanges,
 	))
 	return nil
 }
@@ -659,8 +665,10 @@ func (s *AppService) SetSettingsAutoStartHooksForTesting(readFn func() (bool, er
 	}
 }
 
-// Shutdown releases background network listeners and client resources before app exit.
+// Shutdown releases background network listeners, watchers, and client resources before app exit.
 func (s *AppService) Shutdown() {
+	s.StopAutoExitWatcher()
+
 	s.mu.RLock()
 	lanSrv := s.lanServer
 	discovery := s.discoveryService

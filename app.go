@@ -251,6 +251,21 @@ func (a *App) startup(ctx context.Context) {
 			}
 		}
 	}
+
+	// 启动 CS2 退出自动备份监听（无论前台还是托盘最小化均静默运行，永不唤醒窗口）。
+	a.startAutoExitWatcherIfAvailable(ctx)
+}
+
+func (a *App) startAutoExitWatcherIfAvailable(ctx context.Context) {
+	if a.appService == nil {
+		return
+	}
+	// Skip spawning a real OS process polling goroutine in headless unit tests
+	// unless the test explicitly configured custom watcher seams.
+	if !a.appService.HasCustomAutoExitWatcher() && (ctx == nil || ctx.Value("frontend") == nil) {
+		return
+	}
+	a.appService.StartAutoExitWatcher(ctx)
 }
 
 // domReady is invoked once the WebView2 frontend DOM finishes loading.

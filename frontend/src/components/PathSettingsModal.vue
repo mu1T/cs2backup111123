@@ -62,6 +62,7 @@ const defaultAppSettings = (): AppSettings => ({
   auto_start: false,
   minimize_to_tray: true,
   sniff_changes: true,
+  auto_backup_on_cs2_exit: true,
 })
 
 const steamInput = ref('')
@@ -99,7 +100,17 @@ watch(
       baselineSteamPath.value = props.steamPath || ''
       baselineBackupPath.value = props.backupPath || ''
       baselineCS2Path.value = props.cs2Path || ''
-      const initialApp = props.appSettings ? { ...props.appSettings } : defaultAppSettings()
+      const initialApp: AppSettings = props.appSettings
+        ? {
+            auto_start: !!props.appSettings.auto_start,
+            minimize_to_tray: !!props.appSettings.minimize_to_tray,
+            sniff_changes: !!props.appSettings.sniff_changes,
+            auto_backup_on_cs2_exit:
+              typeof props.appSettings.auto_backup_on_cs2_exit === 'boolean'
+                ? props.appSettings.auto_backup_on_cs2_exit
+                : true,
+          }
+        : defaultAppSettings()
       appSettingsInput.value = { ...initialApp }
       baselineAppSettings.value = { ...initialApp }
       errorText.value = ''
@@ -208,6 +219,10 @@ async function loadAppSettings(epoch: number) {
         auto_start: !!loaded.auto_start,
         minimize_to_tray: !!loaded.minimize_to_tray,
         sniff_changes: !!loaded.sniff_changes,
+        auto_backup_on_cs2_exit:
+          typeof loaded.auto_backup_on_cs2_exit === 'boolean'
+            ? loaded.auto_backup_on_cs2_exit
+            : true,
       }
       appSettingsInput.value = { ...normalized }
       baselineAppSettings.value = { ...normalized }
@@ -272,6 +287,7 @@ const handleSave = async () => {
     auto_start: !!appSettingsInput.value.auto_start,
     minimize_to_tray: !!appSettingsInput.value.minimize_to_tray,
     sniff_changes: !!appSettingsInput.value.sniff_changes,
+    auto_backup_on_cs2_exit: !!appSettingsInput.value.auto_backup_on_cs2_exit,
   }
 
   saving.value = true
@@ -309,7 +325,8 @@ const handleSave = async () => {
     const appChanged =
       nextApp.auto_start !== baselineAppSettings.value.auto_start ||
       nextApp.minimize_to_tray !== baselineAppSettings.value.minimize_to_tray ||
-      nextApp.sniff_changes !== baselineAppSettings.value.sniff_changes
+      nextApp.sniff_changes !== baselineAppSettings.value.sniff_changes ||
+      nextApp.auto_backup_on_cs2_exit !== baselineAppSettings.value.auto_backup_on_cs2_exit
     if (appChanged && typeof saveAppSettings === 'function') {
       await saveAppSettings(nextApp)
       baselineAppSettings.value = { ...nextApp }
@@ -350,7 +367,7 @@ const handleSave = async () => {
           <div class="header-text">
             <h3 id="path-dialog-title" class="dialog-title">设置</h3>
             <p class="dialog-subtitle">
-              {{ activeTab === 'general' ? '设置开机自启、最小化到托盘和配置变更提醒' : '设置 Steam、CS2、备份目录和历史快照上限' }}
+              {{ activeTab === 'general' ? '设置开机自启、最小化到托盘、退出自动备份和变更提醒' : '设置 Steam、CS2、备份目录和历史快照上限' }}
             </p>
           </div>
           <button class="btn-close" title="关闭" @click="emit('close')">
@@ -510,6 +527,19 @@ const handleSave = async () => {
                 type="checkbox"
                 class="win-switch"
                 data-testid="toggle-minimize-to-tray"
+              />
+            </label>
+
+            <label class="toggle-row">
+              <div class="toggle-info">
+                <span class="toggle-title">CS2 退出时自动静默备份</span>
+                <span class="label-hint">关闭 CS2 后自动检查当前账号配置与启动项，有改动才创建快照，不弹出窗口</span>
+              </div>
+              <input
+                v-model="appSettingsInput.auto_backup_on_cs2_exit"
+                type="checkbox"
+                class="win-switch"
+                data-testid="toggle-auto-backup-on-cs2-exit"
               />
             </label>
 
