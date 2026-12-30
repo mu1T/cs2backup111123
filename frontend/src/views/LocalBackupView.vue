@@ -66,7 +66,13 @@ const actionLoading = ref(false)
 
 // 提示条与确认框各是一块独立状态，见 composables/。
 const { errorMsg, successMsg, infoTitle, infoMsg, showMessage, showNotice, clearNotice } = useToast()
-const { confirmState, showConfirm, onConfirmModalConfirm, onConfirmModalCancel } = useConfirm()
+const {
+  confirmState,
+  showConfirm,
+  onConfirmModalConfirm,
+  onConfirmModalSecondary,
+  onConfirmModalCancel,
+} = useConfirm()
 
 // 准星摘要与编辑器弹窗：账号卡上只展示关键值与分享码，完整编辑在弹窗里。
 const {
@@ -351,15 +357,18 @@ const {
   editInput: editLaunchOptionsInput,
   steamPromptVisible: launchOptionsSteamPromptVisible,
   copySuccess: copyOptionsSuccess,
+  accountOptionsMap: accountLaunchOptionsMap,
+  syncOptionsLoading: syncLaunchOptionsLoading,
   load: loadLaunchOptions,
+  loadAccountOptions: loadOtherAccountLaunchOptions,
   copyCurrent: handleCopyLaunchOptions,
   openEdit: openEditLaunchOptions,
   toggleInModal: togglePresetInModal,
 } = launch
 
-/** 编辑弹窗保存：作用于当前选中账号。 */
-const handleSaveLaunchOptions = async () => {
-  await launch.save(selectedAccountId.value)
+/** 编辑弹窗保存：作用于当前选中账号，可选同步至其他勾选账号。 */
+const handleSaveLaunchOptions = async (syncTargetIds?: string[]) => {
+  await launch.save(selectedAccountId.value, syncTargetIds || [])
   if (selectedAccountId.value && selectedAccountId.value !== 'game_cfg') {
     await loadConfigOverview(selectedAccountId.value)
   }
@@ -389,10 +398,14 @@ const backupHook = useBackup({
     await loadViewmodelSummary(aid)
     await loadConfigOverview(aid)
   },
+  markSteamStopped: () => {
+    isSteamActive.value = false
+  },
 })
 
 const {
   backedUpAccounts,
+  backupLaunchOptions,
   remoteBackups,
   canRollbackUser,
   canRollbackGameCFG,
@@ -447,6 +460,9 @@ const snaps = useSnapshots({
     await loadCrosshairSummary(aid)
     await loadViewmodelSummary(aid)
     await loadConfigOverview(aid)
+  },
+  markSteamStopped: () => {
+    isSteamActive.value = false
   },
 })
 
@@ -959,8 +975,12 @@ onUnmounted(() => {
       :selected-user="selectedUser"
       :selected-account-id="selectedAccountId"
       :action-loading="actionLoading"
+      :users="users"
+      :account-launch-options="accountLaunchOptionsMap"
+      :sync-options-loading="syncLaunchOptionsLoading"
       @update:model-value="(val: string) => (editLaunchOptionsInput = val)"
       @toggle-preset="togglePresetInModal"
+      @load-sync-options="loadOtherAccountLaunchOptions"
       @save="handleSaveLaunchOptions"
       @close="editLaunchOptionsVisible = false"
       @confirm-steam-exit="confirmSaveLaunchOptions"
@@ -984,6 +1004,7 @@ onUnmounted(() => {
       :snapshots="snapshots"
       :users="users"
       :remote-backups="remoteBackups"
+      :backup-launch-options="backupLaunchOptions"
       :initial-type="restoreSourceInitialType"
       :initial-snapshot-id="restoreSourceInitialSnapshotId"
       @confirm="handleConfirmRestoreSource"
@@ -998,6 +1019,7 @@ onUnmounted(() => {
       :detail="confirmState.detail"
       :icon="confirmState.icon"
       :confirm-text="confirmState.confirmText"
+      :secondary-text="confirmState.secondaryText"
       :cancel-text="confirmState.cancelText"
       :is-danger="confirmState.isDanger"
       :show-cancel="confirmState.showCancel"
@@ -1005,6 +1027,7 @@ onUnmounted(() => {
       :prompt-placeholder="confirmState.promptPlaceholder"
       :prompt-default="confirmState.promptDefault"
       @confirm="onConfirmModalConfirm"
+      @secondary="onConfirmModalSecondary"
       @cancel="onConfirmModalCancel"
     />
   </div>

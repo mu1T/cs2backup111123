@@ -363,6 +363,22 @@ func (s *Service) SetLaunchOptionsWithReport(accountID, options string) ([]logge
 	return mgr.SetLaunchOptionsWithReport(accountID, options)
 }
 
+// SyncLaunchOptions applies sanitized LaunchOptions across multiple accounts atomically.
+func (s *Service) SyncLaunchOptions(accountIDs []string, options string) (*LaunchOptionsSyncResult, error) {
+	path := s.GetSteamPath()
+	if path == "" {
+		detected, err := s.DetectSteamPath()
+		if err == nil {
+			path = detected
+		}
+	}
+	if path == "" {
+		return nil, ErrSteamNotFound
+	}
+	mgr := NewLaunchOptionsManager(path)
+	return mgr.SyncLaunchOptions(accountIDs, options)
+}
+
 // SwitchSteamAccount switches the active Steam account to the specified accountName.
 func (s *Service) SwitchSteamAccount(accountName string) error {
 	_, err := s.SwitchSteamAccountWithReport(accountName)

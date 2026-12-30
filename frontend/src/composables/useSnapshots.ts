@@ -3,16 +3,24 @@ import {
   getSnapshots,
   createSnapshot,
   restoreVersion,
+  restoreVersionSelective,
   deleteSnapshot,
   compareSnapshot,
   updateSnapshotNote,
   toggleSnapshotPin,
   compareSnapshots,
+  isSteamRunning,
+  shutdownSteam,
 } from '../utils/wails'
-import type { SnapshotInfo, FileDiffItem } from '../types'
+import { USERDATA_FILE_RESTORE_CATEGORIES, type SnapshotInfo, type FileDiffItem } from '../types'
 import { shouldMirrorBackendLog } from '../utils/logMirror'
 import type { ConfirmOptions } from './useConfirm'
-import { confirmIfCS2Running } from '../utils/cs2Guard'
+import {
+  CS2_RUNNING_STEAM_SHUTDOWN_BLOCK_MSG,
+  confirmIfCS2Running,
+  ensureCS2NotRunningForSteamShutdown,
+  isCS2RunningError,
+} from '../utils/cs2Guard'
 import { formatSteamCloudRestoreReminder, STEAM_CLOUD_REMINDER_TITLE } from '../utils/steamCloud'
 
 export interface UseSnapshotsOptions {
@@ -26,6 +34,8 @@ export interface UseSnapshotsOptions {
   reloadBackedUpAccounts: () => Promise<void>
   /** 还原后要重查撤销状态并重读该账号的画质 / 启动项摘要。 */
   reloadAccountDetail: (accountID: string) => Promise<void>
+  /** 关闭 Steam 后同步更新进程状态标记。 */
+  markSteamStopped?: () => void
 }
 
 /**
@@ -117,19 +127,79 @@ export function useSnapshots(opts: UseSnapshotsOptions) {
       icon: 'restore',
       confirmText: '确认还原',
       onConfirm: async () => {
-        const ok = await confirmIfCS2Running({
-          confirm: opts.confirm,
-          actionLabel: `还原快照 [${snap.id}]`,
-        })
-        if (!ok) return
+        let skipLaunchOptions = false
+        let shouldShutdownSteam = false
+
+        if (snap.launch_options_captured) {
+          let steamRunning = false
+          try {
+            steamRunning = Boolean(await isSteamRunning())
+          } catch {
+            steamRunning = false
+          }
+
+          if (steamRunning) {
+            const choice = await new Promise<'close_steam' | 'skip_launch_options' | 'cancel'>((resolve) => {
+              let settled = false
+              const settle = (val: 'close_steam' | 'skip_launch_options' | 'cancel') => {
+                if (settled) return
+                settled = true
+                resolve(val)
+              }
+              opts.confirm({
+                title: 'Steam 正在运行',
+                message: '该快照包含 CS2 启动项，检测到 Steam 正在运行，直接还原可能被 Steam 退出时覆盖。',
+                detail: '你可以跳过启动项仅还原其余配置，或关闭 Steam 后完整还原。',
+                icon: 'warning',
+                confirmText: '关闭 Steam 后完整还原',
+                secondaryText: '跳过启动项，仅还原其余配置',
+                cancelText: '取消',
+                onConfirm: () => settle('close_steam'),
+                onSecondary: () => settle('skip_launch_options'),
+                onCancel: () => settle('cancel'),
+              })
+            })
+            if (choice === 'cancel') return
+            if (choice === 'skip_launch_options') {
+              skipLaunchOptions = true
+            } else if (choice === 'close_steam') {
+              const allowed = await ensureCS2NotRunningForSteamShutdown({
+                showMessage: opts.showMessage,
+                logAction: opts.logAction,
+              })
+              if (!allowed) return
+              shouldShutdownSteam = true
+            }
+          }
+        }
+
+        if (!shouldShutdownSteam) {
+          const ok = await confirmIfCS2Running({
+            confirm: opts.confirm,
+            actionLabel: `还原快照 [${snap.id}]`,
+          })
+          if (!ok) return
+        }
 
         opts.setBusy(true)
         try {
+          if (shouldShutdownSteam) {
+            if (shouldMirrorBackendLog()) {
+              opts.logAction('正在退出 Steam 以便安全写入 CS2 启动项...')
+            }
+            await shutdownSteam()
+            opts.markSteamStopped?.()
+          }
+
           if (shouldMirrorBackendLog()) {
             opts.logAction(`正在还原账号 [${accountID}] 的备份 [${snap.id}]...`)
           }
-          const res = await restoreVersion(accountID, snap.id)
-          const successText = `快照 [${snap.id}] 已安全恢复至本地账号 [${accountID}]！`
+          const res = skipLaunchOptions
+            ? await restoreVersionSelective(accountID, snap.id, [...USERDATA_FILE_RESTORE_CATEGORIES])
+            : await restoreVersion(accountID, snap.id)
+          const successText = skipLaunchOptions
+            ? `已跳过启动项，快照 [${snap.id}] 其余配置已恢复至本地账号 [${accountID}]！`
+            : `快照 [${snap.id}] 已安全恢复至本地账号 [${accountID}]！`
           const cloudReminder = formatSteamCloudRestoreReminder(res?.steam_cloud_status)
           if (cloudReminder && opts.showNotice) {
             opts.showMessage(successText)
@@ -144,7 +214,11 @@ export function useSnapshots(opts: UseSnapshotsOptions) {
           }
           await opts.reloadAccountDetail(accountID)
         } catch (err) {
-          opts.showMessage(`恢复快照失败: ${(err as Error)?.message || err}`, true)
+          if (isCS2RunningError(err)) {
+            opts.showMessage(CS2_RUNNING_STEAM_SHUTDOWN_BLOCK_MSG, true)
+          } else {
+            opts.showMessage(`恢复快照失败: ${(err as Error)?.message || err}`, true)
+          }
         } finally {
           opts.setBusy(false)
         }

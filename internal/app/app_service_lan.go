@@ -12,6 +12,7 @@ import (
 	"cs2backup/internal/atomicfile"
 	"cs2backup/internal/backup"
 	"cs2backup/internal/lan"
+	"cs2backup/internal/steam"
 	"cs2backup/internal/store"
 )
 
@@ -275,6 +276,27 @@ func (s *AppService) resolvePackageSources(backupRoot, accountID string, include
 	return userdataDir, cfgDir
 }
 
+func (s *AppService) resolvePackageLaunchOptions(backupRoot, accountID string, includeUserdata bool) (string, bool) {
+	if !includeUserdata || accountID == "" {
+		return "", false
+	}
+	if opts, captured := backup.LoadMirrorLaunchOptions(backupRoot, accountID); captured {
+		return opts, true
+	}
+	if strings.HasPrefix(accountID, "remote_") {
+		return "", false
+	}
+	s.mu.RLock()
+	steamSvc := s.steamService
+	s.mu.RUnlock()
+	if steamSvc != nil && steamSvc.GetSteamPath() != "" {
+		if raw, err := steamSvc.GetLaunchOptions(accountID); err == nil {
+			return steam.SanitizeLaunchOptions(raw), true
+		}
+	}
+	return "", false
+}
+
 // CreateLANPackage builds a standard ZIP package and registers it into LAN sharing.
 func (s *AppService) CreateLANPackage(accountID, name string, includeCfg, includeUserdata bool) (string, error) {
 	s.mu.RLock()
@@ -300,6 +322,7 @@ func (s *AppService) CreateLANPackage(accountID, name string, includeCfg, includ
 	}
 
 	userdataDir, cfgDir := s.resolvePackageSources(backupRoot, accountID, includeCfg, includeUserdata)
+	loVal, loCaptured := s.resolvePackageLaunchOptions(backupRoot, accountID, includeUserdata && userdataDir != "")
 
 	ts := time.Now().Format("20060102_150405")
 	safeName := lan.SanitizeFilename(name)
@@ -307,13 +330,15 @@ func (s *AppService) CreateLANPackage(accountID, name string, includeCfg, includ
 
 	s.LogInfo(fmt.Sprintf("正在打包局域网分发包 [%s]...", name))
 	createdPath, err := lan.CreateLANPackage(lan.PackageOptions{
-		AccountID:       accountID,
-		Name:            name,
-		IncludeUserdata: includeUserdata && userdataDir != "",
-		UserdataDir:     userdataDir,
-		IncludeCfg:      includeCfg && cfgDir != "",
-		CfgDir:          cfgDir,
-		OutputPath:      zipPath,
+		AccountID:             accountID,
+		Name:                  name,
+		IncludeUserdata:       includeUserdata && userdataDir != "",
+		UserdataDir:           userdataDir,
+		IncludeCfg:            includeCfg && cfgDir != "",
+		CfgDir:                cfgDir,
+		LaunchOptions:         loVal,
+		LaunchOptionsCaptured: loCaptured,
+		OutputPath:            zipPath,
 	})
 	if err != nil {
 		s.LogError(fmt.Sprintf("创建局域网备份包失败: %v", err))
@@ -367,16 +392,19 @@ func (s *AppService) ExportPortablePackage(accountID, name string, includeCfg, i
 
 	backupRoot := backupSvc.GetBackupPath()
 	userdataDir, cfgDir := s.resolvePackageSources(backupRoot, accountID, includeCfg, includeUserdata)
+	loVal, loCaptured := s.resolvePackageLaunchOptions(backupRoot, accountID, includeUserdata && userdataDir != "")
 
 	s.LogInfo(fmt.Sprintf("正在导出离线配置包 [%s]...", name))
 	createdPath, err := lan.CreateLANPackage(lan.PackageOptions{
-		AccountID:       accountID,
-		Name:            name,
-		IncludeUserdata: includeUserdata && userdataDir != "",
-		UserdataDir:     userdataDir,
-		IncludeCfg:      includeCfg && cfgDir != "",
-		CfgDir:          cfgDir,
-		OutputPath:      outPath,
+		AccountID:             accountID,
+		Name:                  name,
+		IncludeUserdata:       includeUserdata && userdataDir != "",
+		UserdataDir:           userdataDir,
+		IncludeCfg:            includeCfg && cfgDir != "",
+		CfgDir:                cfgDir,
+		LaunchOptions:         loVal,
+		LaunchOptionsCaptured: loCaptured,
+		OutputPath:            outPath,
 	})
 	if err != nil {
 		s.LogError(fmt.Sprintf("导出离线配置包失败: %v", err))

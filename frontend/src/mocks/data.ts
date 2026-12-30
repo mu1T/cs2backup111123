@@ -115,6 +115,8 @@ export const createMockSnapshots = (accountID: string): BindingResult<'GetSnapsh
       'local/cfg/cs2_user_keys_0_slot0.vcfg': 'hash2',
       'local/cfg/cs2_user_convars_0_slot0.vcfg': 'hash3',
     },
+    launch_options: '-freq 240 +exec autoexec.cfg',
+    launch_options_captured: true,
   },
   {
     id: 'v0-legacy',
@@ -127,5 +129,7 @@ export const createMockSnapshots = (accountID: string): BindingResult<'GetSnapsh
       'local/cfg/cs2_video.txt': 'hash0',
       'local/cfg/cs2_user_keys_0_slot0.vcfg': 'hash2',
     },
+    launch_options: '',
+    launch_options_captured: false,
   },
 ]

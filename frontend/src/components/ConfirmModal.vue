@@ -11,6 +11,7 @@ interface Props {
   detail?: string
   icon?: 'info' | 'warning' | 'danger' | 'restore' | 'switch'
   confirmText?: string
+  secondaryText?: string
   cancelText?: string
   isDanger?: boolean
   showCancel?: boolean
@@ -23,6 +24,7 @@ const props = withDefaults(defineProps<Props>(), {
   title: '确认操作',
   icon: 'info',
   confirmText: '确定',
+  secondaryText: '',
   cancelText: '取消',
   isDanger: false,
   showCancel: true,
@@ -33,6 +35,7 @@ const props = withDefaults(defineProps<Props>(), {
 
 const emit = defineEmits<{
   (e: 'confirm', value?: string): void
+  (e: 'secondary'): void
   (e: 'cancel'): void
 }>()
 
@@ -64,6 +67,10 @@ watch(
 
 const handleConfirm = () => {
   emit('confirm', props.prompt ? inputVal.value : undefined)
+}
+
+const handleSecondary = () => {
+  emit('secondary')
 }
 
 const handleCancel = () => {
@@ -149,6 +156,14 @@ useEscapeHandler(
             {{ cancelText }}
           </button>
           <button
+            v-if="secondaryText"
+            class="btn btn-secondary btn-secondary-action"
+            data-testid="confirm-secondary-btn"
+            @click="handleSecondary"
+          >
+            {{ secondaryText }}
+          </button>
+          <button
             class="btn"
             :class="isDanger ? 'btn-danger' : 'btn-primary'"
             @click="handleConfirm"
@@ -176,7 +191,7 @@ useEscapeHandler(
 
 .confirm-modal-box {
   width: 100%;
-  max-width: 420px;
+  max-width: 480px;
   background-color: #2c2c2c;
   border: 1px solid rgba(255, 255, 255, 0.09);
   border-radius: var(--radius-card);
@@ -287,7 +302,8 @@ useEscapeHandler(
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 8px;
   margin-top: 4px;
 }
 

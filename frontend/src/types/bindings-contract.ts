@@ -33,6 +33,10 @@ import type {
   UserCardInfo,
   SteamCloudStatus,
   SnapshotInfo,
+  BackupLaunchOptionsMeta,
+  UserRollbackInfo,
+  LaunchOptionsSyncAccountResult,
+  LaunchOptionsSyncResult,
   RestoreResult,
   LANServerStatus,
   VideoPreset,
@@ -101,9 +105,13 @@ assertCovers<Covers<CrosshairParsedCFG, crosshair.ParsedCFG>>()
 assertCovers<Covers<CrosshairState, crosshair.State>>()
 assertCovers<Covers<CrosshairWriteReport, crosshair.WriteReport>>()
 assertCovers<Covers<SnapshotInfo, backup.SnapshotInfo>>()
+assertCovers<Covers<BackupLaunchOptionsMeta, backup.BackupLaunchOptionsMeta>>()
+assertCovers<Covers<UserRollbackInfo, backup.UserRollbackInfo>>()
 assertCovers<Covers<RestoreResult, backup.RestoreResult>>()
 assertCovers<Covers<UserCardInfo, steam.UserCardInfo>>()
 assertCovers<Covers<SteamCloudStatus, steam.SteamCloudStatus>>()
+assertCovers<Covers<LaunchOptionsSyncAccountResult, steam.LaunchOptionsSyncAccountResult>>()
+assertCovers<Covers<LaunchOptionsSyncResult, steam.LaunchOptionsSyncResult>>()
 assertCovers<Covers<LANServerStatus, lan.LANServerStatus>>()
 assertCovers<Covers<VideoPreset, video.VideoPreset>>()
 assertCovers<Covers<GameCFGFile, backup.GameCFGFile>>()

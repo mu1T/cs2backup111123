@@ -4,6 +4,7 @@ import {
   previewBackupPrune,
   applyBackupPrune,
   getBackedUpAccounts,
+  getBackedUpLaunchOptions,
   getRemoteBackups,
   backupUser,
   restoreUser,
@@ -11,12 +12,27 @@ import {
   restoreSnapshot,
   restoreVersionSelective,
   rollbackUserRestore,
+  rollbackUserRestoreSkipLaunchOptions,
+  getUserRollbackInfo,
   hasUserRollback,
   hasGameCFGRollback,
+  isSteamRunning,
+  shutdownSteam,
 } from '../utils/wails'
-import { ALL_RESTORE_CATEGORIES, type RestoreResult, type UserCardInfo } from '../types'
+import {
+  ALL_RESTORE_CATEGORIES,
+  USERDATA_FILE_RESTORE_CATEGORIES,
+  type BackupLaunchOptionsMeta,
+  type RestoreResult,
+  type UserCardInfo,
+} from '../types'
 import type { ConfirmOptions } from './useConfirm'
-import { confirmIfCS2Running } from '../utils/cs2Guard'
+import {
+  CS2_RUNNING_STEAM_SHUTDOWN_BLOCK_MSG,
+  confirmIfCS2Running,
+  ensureCS2NotRunningForSteamShutdown,
+  isCS2RunningError,
+} from '../utils/cs2Guard'
 import { formatSteamCloudRestoreReminder, STEAM_CLOUD_REMINDER_TITLE } from '../utils/steamCloud'
 
 export interface UseBackupOptions {
@@ -25,12 +41,14 @@ export interface UseBackupOptions {
   showNotice?: (title: string, msg: string) => void
   logAction: (msg: string) => void
   setBusy: (busy: boolean) => void
-  /** 弹确认框。撤销还原是危险操作，必须先问。 */
+  /** 弹确认框。撤销还原和 Steam 运行中还原选择均共用同一确认框。 */
   confirm: (opts: ConfirmOptions) => void
   /** 备份成功后要重读该账号的快照列表。 */
   reloadSnapshots: (accountID: string) => Promise<void>
   /** 还原 / 回滚之后要重读该账号的画质与启动项摘要。 */
   reloadAccountDetail: (accountID: string) => Promise<void>
+  /** 关闭 Steam 后同步更新进程状态标记。 */
+  markSteamStopped?: () => void
 }
 
 /** 「还原来源」弹窗选了什么。 */
@@ -46,6 +64,7 @@ const CATEGORY_LABELS: Record<string, string> = {
   video: '画质设置',
   machine: '机器参数',
   other: '其他文件',
+  launch_options: '启动项',
 }
 
 function isSelectiveSelection(categories?: string[]): boolean {
@@ -58,6 +77,16 @@ function formatCategoryLabels(categories: string[]): string {
   return categories.map((cat) => CATEGORY_LABELS[cat] || cat).join('、')
 }
 
+type SteamLaunchChoice = 'proceed' | 'skip_launch_options' | 'close_steam' | 'cancel'
+
+async function probeSteamRunning(): Promise<boolean> {
+  try {
+    return Boolean(await isSteamRunning())
+  } catch {
+    return false
+  }
+}
+
 /**
  * 用户配置的备份、还原、撤销还原。
  *
@@ -68,6 +97,8 @@ function formatCategoryLabels(categories: string[]): string {
  */
 export function useBackup(opts: UseBackupOptions) {
   const backedUpAccounts = ref<string[]>([])
+  /** 每个已备份账号 / 远程备份的启动项采集元数据，供 RestoreSourceModal 展示第 6 项预览。 */
+  const backupLaunchOptions = ref<Record<string, BackupLaunchOptionsMeta>>({})
   /** 远程备份只用于「还原来源」的展示，不进入账号列表。 */
   const remoteBackups = ref<UserCardInfo[]>([])
   const canRollbackUser = ref(false)
@@ -82,6 +113,20 @@ export function useBackup(opts: UseBackupOptions) {
     } catch (err) {
       // 读不到就当没有备份，不要清空成 undefined——模板里直接 includes()。
       console.warn('Failed to load backed up accounts:', err)
+    }
+    try {
+      const metas = await getBackedUpLaunchOptions()
+      const map: Record<string, BackupLaunchOptionsMeta> = {}
+      if (Array.isArray(metas)) {
+        for (const m of metas) {
+          if (m?.account_id) {
+            map[m.account_id] = m
+          }
+        }
+      }
+      backupLaunchOptions.value = map
+    } catch {
+      backupLaunchOptions.value = {}
     }
     try {
       remoteBackups.value = await getRemoteBackups()
@@ -151,37 +196,128 @@ export function useBackup(opts: UseBackupOptions) {
     restoreSourceModalVisible.value = false
   }
 
+  function promptSteamRunningChoice(params: {
+    message: string
+    detail: string
+    confirmText: string
+    secondaryText?: string
+  }): Promise<SteamLaunchChoice> {
+    return new Promise<SteamLaunchChoice>((resolve) => {
+      let settled = false
+      const settle = (choice: SteamLaunchChoice) => {
+        if (settled) return
+        settled = true
+        resolve(choice)
+      }
+      opts.confirm({
+        title: 'Steam 正在运行',
+        message: params.message,
+        detail: params.detail,
+        icon: 'warning',
+        confirmText: params.confirmText,
+        secondaryText: params.secondaryText || '',
+        cancelText: '取消',
+        onConfirm: () => settle('close_steam'),
+        onSecondary: () => settle('skip_launch_options'),
+        onCancel: () => settle('cancel'),
+      })
+    })
+  }
+
   /**
    * 「还原来源」弹窗点了确认。
    *
    * 三种来源走不同的后端调用，但收尾一样：重查撤销状态、重读该账号的画质与
-   * 启动项摘要——还原会整份覆盖 userdata，摘要必然过期。
+   * 启动项摘要——还原会覆盖 userdata 或启动项，摘要必然过期。
    */
   async function confirmRestore(accountID: string, payload: RestoreSourcePayload) {
     restoreSourceModalVisible.value = false
 
-    const ok = await confirmIfCS2Running({
-      confirm: opts.confirm,
-      actionLabel: '还原账号配置',
-    })
-    if (!ok) return
+    const rawCategories = payload.categories ? [...payload.categories] : []
+    const hasExplicitCategories = rawCategories.length > 0
+    const sourceId = payload.type === 'self' ? accountID : payload.sourceId
+    const sourceMirrorCaptured =
+      payload.type !== 'snapshot' && Boolean(backupLaunchOptions.value[sourceId]?.launch_options_captured)
+    const includesLaunchOptions = hasExplicitCategories
+      ? rawCategories.includes('launch_options')
+      : sourceMirrorCaptured
 
-    const categories = payload.categories ?? []
-    const selective = isSelectiveSelection(categories)
-    const scopeLabel = selective ? formatCategoryLabels(categories) : ''
+    let finalCategories = rawCategories
+    let useExplicitCategories = hasExplicitCategories
+    let shouldShutdownSteam = false
+    let skippedLaunchOptions = false
+
+    if (includesLaunchOptions && (await probeSteamRunning())) {
+      const otherCategories = hasExplicitCategories
+        ? rawCategories.filter((c) => c !== 'launch_options')
+        : [...USERDATA_FILE_RESTORE_CATEGORIES]
+      const hasOtherCategories = otherCategories.length > 0
+
+      const choice = await promptSteamRunningChoice({
+        message: '检测到 Steam 正在运行，直接还原启动项可能被 Steam 退出时覆盖。',
+        detail: hasOtherCategories
+          ? '你可以跳过启动项仅还原其余配置，或关闭 Steam 后完整还原。'
+          : '仅还原启动项需要先关闭 Steam 才能安全写入。',
+        confirmText: hasOtherCategories ? '关闭 Steam 后完整还原' : '关闭 Steam 后还原启动项',
+        secondaryText: hasOtherCategories ? '跳过启动项，仅还原其余配置' : '',
+      })
+
+      if (choice === 'cancel') return
+      if (choice === 'skip_launch_options') {
+        finalCategories = otherCategories
+        useExplicitCategories = true
+        skippedLaunchOptions = true
+      } else if (choice === 'close_steam') {
+        const allowed = await ensureCS2NotRunningForSteamShutdown({
+          showMessage: opts.showMessage,
+          logAction: opts.logAction,
+        })
+        if (!allowed) return
+        shouldShutdownSteam = true
+      }
+    }
+
+    if (!shouldShutdownSteam) {
+      const ok = await confirmIfCS2Running({
+        confirm: opts.confirm,
+        actionLabel: '还原账号配置',
+      })
+      if (!ok) return
+    }
+
+    const selective = useExplicitCategories && isSelectiveSelection(finalCategories)
+    const scopeLabel = selective ? formatCategoryLabels(finalCategories) : ''
 
     opts.setBusy(true)
     const mirror = shouldMirrorBackendLog()
     try {
       let restoreResult: RestoreResult | undefined
       let successText = ''
+      if (shouldShutdownSteam) {
+        if (mirror) opts.logAction('正在退出 Steam 以便安全写入 CS2 启动项...')
+        await shutdownSteam()
+        opts.markSteamStopped?.()
+      }
+
       if (payload.type === 'snapshot') {
-        if (selective) {
-          if (mirror) opts.logAction(`正在将快照 [${payload.sourceId}] 选择性还原至账号 [${accountID}] (范围: ${scopeLabel})...`)
-          restoreResult = await restoreVersionSelective(accountID, payload.sourceId, categories)
+        if (useExplicitCategories) {
+          if (mirror) {
+            opts.logAction(
+              selective
+                ? `正在将快照 [${payload.sourceId}] 选择性还原至账号 [${accountID}] (范围: ${scopeLabel})...`
+                : `正在将快照 [${payload.sourceId}] 还原至账号 [${accountID}]...`
+            )
+          }
+          restoreResult = await restoreVersionSelective(accountID, payload.sourceId, finalCategories)
           await opts.reloadSnapshots(accountID)
-          successText = `快照 [${payload.sourceId}] 已选择性还原至账号 [${accountID}]（${scopeLabel}）！`
-          if (mirror) opts.logAction(`账号 [${accountID}] 快照 [${payload.sourceId}] 选择性还原成功 (范围: ${scopeLabel})`)
+          if (skippedLaunchOptions) {
+            successText = `已跳过启动项，快照 [${payload.sourceId}] 其余配置已还原至账号 [${accountID}]！`
+          } else if (selective) {
+            successText = `快照 [${payload.sourceId}] 已选择性还原至账号 [${accountID}]（${scopeLabel}）！`
+          } else {
+            successText = `快照 [${payload.sourceId}] 已成功还原至账号 [${accountID}]！`
+          }
+          if (mirror) opts.logAction(`账号 [${accountID}] 快照 [${payload.sourceId}] 还原成功`)
         } else {
           if (mirror) opts.logAction(`正在将快照 [${payload.sourceId}] 还原至账号 [${accountID}]...`)
           restoreResult = await restoreSnapshot(accountID, payload.sourceId)
@@ -190,12 +326,24 @@ export function useBackup(opts: UseBackupOptions) {
           if (mirror) opts.logAction(`账号 [${accountID}] 快照 [${payload.sourceId}] 还原成功`)
         }
       } else if (payload.type === 'other') {
-        if (selective) {
-          if (mirror) opts.logAction(`正在将账号 [${payload.sourceId}] 的配置选择性还原至账号 [${accountID}] (范围: ${scopeLabel})...`)
-          restoreResult = await restoreUserSelective(accountID, payload.sourceId, categories)
+        if (useExplicitCategories) {
+          if (mirror) {
+            opts.logAction(
+              selective
+                ? `正在将账号 [${payload.sourceId}] 的配置选择性还原至账号 [${accountID}] (范围: ${scopeLabel})...`
+                : `正在将账号 [${payload.sourceId}] 的配置克隆还原至账号 [${accountID}]...`
+            )
+          }
+          restoreResult = await restoreUserSelective(accountID, payload.sourceId, finalCategories)
           await opts.reloadSnapshots(accountID)
-          successText = `已将账号 [${payload.sourceId}] 的配置选择性还原至账号 [${accountID}]（${scopeLabel}）！`
-          if (mirror) opts.logAction(`账号 [${accountID}] 跨账号选择性还原成功 (源: ${payload.sourceId}, 范围: ${scopeLabel})`)
+          if (skippedLaunchOptions) {
+            successText = `已跳过启动项，已将账号 [${payload.sourceId}] 的其余配置还原至账号 [${accountID}]！`
+          } else if (selective) {
+            successText = `已将账号 [${payload.sourceId}] 的配置选择性还原至账号 [${accountID}]（${scopeLabel}）！`
+          } else {
+            successText = `已成功将账号 [${payload.sourceId}] 的配置克隆还原至账号 [${accountID}]！`
+          }
+          if (mirror) opts.logAction(`账号 [${accountID}] 跨账号还原成功 (源: ${payload.sourceId})`)
         } else {
           if (mirror) opts.logAction(`正在将账号 [${payload.sourceId}] 的配置克隆还原至账号 [${accountID}]...`)
           // 签名顺序：RestoreUser(目标账号, 来源账号)——目标是被覆盖的一方
@@ -205,12 +353,24 @@ export function useBackup(opts: UseBackupOptions) {
           if (mirror) opts.logAction(`账号 [${accountID}] 跨账号克隆还原成功 (源: ${payload.sourceId})`)
         }
       } else {
-        if (selective) {
-          if (mirror) opts.logAction(`正在将账号 [${accountID}] 本地备份选择性还原 (范围: ${scopeLabel})...`)
-          restoreResult = await restoreUserSelective(accountID, accountID, categories)
+        if (useExplicitCategories) {
+          if (mirror) {
+            opts.logAction(
+              selective
+                ? `正在将账号 [${accountID}] 本地备份选择性还原 (范围: ${scopeLabel})...`
+                : `正在将账号 [${accountID}] 本地备份还原...`
+            )
+          }
+          restoreResult = await restoreUserSelective(accountID, accountID, finalCategories)
           await opts.reloadSnapshots(accountID)
-          successText = `账号 [${accountID}] 已选择性还原（${scopeLabel}），原配置已留底。`
-          if (mirror) opts.logAction(`用户 [${accountID}] 选择性还原成功 (范围: ${scopeLabel})`)
+          if (skippedLaunchOptions) {
+            successText = `已跳过启动项，账号 [${accountID}] 其余配置已还原，原配置已留底。`
+          } else if (selective) {
+            successText = `账号 [${accountID}] 已选择性还原（${scopeLabel}），原配置已留底。`
+          } else {
+            successText = `账号 [${accountID}] 配置已还原，原配置已留底备份。`
+          }
+          if (mirror) opts.logAction(`用户 [${accountID}] 配置恢复成功`)
         } else {
           if (mirror) opts.logAction(`正在将账号 [${accountID}] 本地备份还原...`)
           restoreResult = await restoreUser(accountID, accountID)
@@ -233,7 +393,11 @@ export function useBackup(opts: UseBackupOptions) {
       await checkRollbackStatus(accountID)
       await opts.reloadAccountDetail(accountID)
     } catch (err) {
-      opts.showMessage(`还原配置失败: ${(err as Error)?.message || err}`, true)
+      if (isCS2RunningError(err)) {
+        opts.showMessage(CS2_RUNNING_STEAM_SHUTDOWN_BLOCK_MSG, true)
+      } else {
+        opts.showMessage(`还原配置失败: ${(err as Error)?.message || err}`, true)
+      }
     } finally {
       opts.setBusy(false)
     }
@@ -285,7 +449,7 @@ export function useBackup(opts: UseBackupOptions) {
     })
   }
 
-  /** 撤销上一次还原。危险操作，先弹确认框。 */
+  /** 撤销上一次还原。危险操作，先弹确认框；如涉及启动项且 Steam 运行中则提供跳过/关闭 Steam 选择。 */
   function rollbackUser(accountID: string) {
     if (!accountID || accountID === 'game_cfg') return
 
@@ -297,26 +461,78 @@ export function useBackup(opts: UseBackupOptions) {
       confirmText: '确认撤销',
       isDanger: true,
       onConfirm: async () => {
-        const ok = await confirmIfCS2Running({
-          confirm: opts.confirm,
-          actionLabel: '撤销还原',
-        })
-        if (!ok) return
+        let rbInfo: Awaited<ReturnType<typeof getUserRollbackInfo>> | null = null
+        try {
+          rbInfo = await getUserRollbackInfo(accountID)
+        } catch {
+          rbInfo = null
+        }
+
+        let skipLaunchOptions = false
+        let shouldShutdownSteam = false
+
+        if (rbInfo?.has_launch_options && (await probeSteamRunning())) {
+          const hasFiles = Boolean(rbInfo.has_files_rollback)
+          const choice = await promptSteamRunningChoice({
+            message: '上次还原修改了 CS2 启动项，检测到 Steam 正在运行，直接撤销可能被 Steam 退出时覆盖。',
+            detail: hasFiles
+              ? '你可以跳过启动项仅撤销其余配置，或关闭 Steam 后完整撤销。'
+              : '撤销启动项需要先关闭 Steam 才能安全写入。',
+            confirmText: hasFiles ? '关闭 Steam 后完整撤销' : '关闭 Steam 后撤销启动项',
+            secondaryText: hasFiles ? '跳过启动项，仅撤销其余配置' : '',
+          })
+          if (choice === 'cancel') return
+          if (choice === 'skip_launch_options') {
+            skipLaunchOptions = true
+          } else if (choice === 'close_steam') {
+            const allowed = await ensureCS2NotRunningForSteamShutdown({
+              showMessage: opts.showMessage,
+              logAction: opts.logAction,
+            })
+            if (!allowed) return
+            shouldShutdownSteam = true
+          }
+        }
+
+        if (!shouldShutdownSteam) {
+          const ok = await confirmIfCS2Running({
+            confirm: opts.confirm,
+            actionLabel: '撤销还原',
+          })
+          if (!ok) return
+        }
 
         opts.setBusy(true)
         try {
+          if (shouldShutdownSteam) {
+            if (shouldMirrorBackendLog()) {
+              opts.logAction('正在退出 Steam 以便安全撤销启动项...')
+            }
+            await shutdownSteam()
+            opts.markSteamStopped?.()
+          }
+
           if (shouldMirrorBackendLog()) {
             opts.logAction(`正在撤销账号 [${accountID}] 的还原操作...`)
           }
-          await rollbackUserRestore(accountID)
-          opts.showMessage(`账号 [${accountID}] 已恢复到还原前的配置！`)
+          if (skipLaunchOptions) {
+            await rollbackUserRestoreSkipLaunchOptions(accountID)
+            opts.showMessage(`账号 [${accountID}] 已撤销其余配置还原（保留当前启动项）！`)
+          } else {
+            await rollbackUserRestore(accountID)
+            opts.showMessage(`账号 [${accountID}] 已恢复到还原前的配置！`)
+          }
           if (shouldMirrorBackendLog()) {
             opts.logAction(`账号 [${accountID}] 撤销还原成功`)
           }
           await checkRollbackStatus(accountID)
           await opts.reloadAccountDetail(accountID)
         } catch (err) {
-          opts.showMessage(`撤销还原失败: ${(err as Error)?.message || err}`, true)
+          if (isCS2RunningError(err)) {
+            opts.showMessage(CS2_RUNNING_STEAM_SHUTDOWN_BLOCK_MSG, true)
+          } else {
+            opts.showMessage(`撤销还原失败: ${(err as Error)?.message || err}`, true)
+          }
         } finally {
           opts.setBusy(false)
         }
@@ -326,6 +542,7 @@ export function useBackup(opts: UseBackupOptions) {
 
   return {
     backedUpAccounts,
+    backupLaunchOptions,
     remoteBackups,
     canRollbackUser,
     canRollbackGameCFG,

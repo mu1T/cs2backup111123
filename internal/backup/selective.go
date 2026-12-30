@@ -23,10 +23,12 @@ const (
 	RestoreCategoryMachine = "machine"
 	// RestoreCategoryOther matches all remaining files under userdata/<AccountID>/730/.
 	RestoreCategoryOther = "other"
+	// RestoreCategoryLaunchOptions matches AppID 730 Launch Options metadata (written safely via VDF parser).
+	RestoreCategoryLaunchOptions = "launch_options"
 )
 
-// AllRestoreCategories defines the canonical order of all 5 selective restore categories.
-var AllRestoreCategories = []string{
+// UserdataFileRestoreCategories defines the canonical order of the 5 file-based categories under 730/.
+var UserdataFileRestoreCategories = []string{
 	RestoreCategoryKeys,
 	RestoreCategoryConvars,
 	RestoreCategoryVideo,
@@ -34,17 +36,39 @@ var AllRestoreCategories = []string{
 	RestoreCategoryOther,
 }
 
-// RestoreResult describes the outcome of a version/snapshot restore operation.
-type RestoreResult struct {
-	DroppedVersions  []string                `json:"dropped_versions"`
-	Selective        bool                    `json:"selective"`
-	Categories       []string                `json:"categories"`
-	RestoredFiles    []string                `json:"restored_files,omitempty"`
-	Changes          []logger.LogChange      `json:"changes,omitempty"`
-	SteamCloudStatus *steam.SteamCloudStatus `json:"steam_cloud_status,omitempty"`
+// AllRestoreCategories defines the canonical order of all 6 selective restore categories.
+var AllRestoreCategories = []string{
+	RestoreCategoryKeys,
+	RestoreCategoryConvars,
+	RestoreCategoryVideo,
+	RestoreCategoryMachine,
+	RestoreCategoryOther,
+	RestoreCategoryLaunchOptions,
 }
 
-// ClassifyUserdataFile maps a path relative to userdata/<AccountID>/730/ to one of the 5 restore categories.
+// RestoreResult describes the outcome of a version/snapshot or mirror restore operation.
+type RestoreResult struct {
+	DroppedVersions       []string                `json:"dropped_versions"`
+	Selective             bool                    `json:"selective"`
+	Categories            []string                `json:"categories"`
+	RestoredFiles         []string                `json:"restored_files,omitempty"`
+	Changes               []logger.LogChange      `json:"changes,omitempty"`
+	SteamCloudStatus      *steam.SteamCloudStatus `json:"steam_cloud_status,omitempty"`
+	LaunchOptionsRestored bool                    `json:"launch_options_restored"`
+	LaunchOptionsSkipped  bool                    `json:"launch_options_skipped"`
+	LaunchOptionsValue    string                  `json:"launch_options_value,omitempty"`
+}
+
+type restoreSelection struct {
+	selectedFiles        map[string]bool // nil when restoring all 5 file categories; non-nil when filtering files
+	canonical            []string
+	isFullFiles          bool
+	hasAnyFileCategory   bool
+	includeLaunchOptions bool
+	explicitCategories   bool
+}
+
+// ClassifyUserdataFile maps a path relative to userdata/<AccountID>/730/ to one of the 5 file categories.
 // Matching is case-insensitive and accepts both forward and backward slashes.
 func ClassifyUserdataFile(relPath string) string {
 	norm := strings.ReplaceAll(strings.TrimSpace(relPath), "\\", "/")
@@ -74,7 +98,7 @@ func ClassifyUserdataFile(relPath string) string {
 	return RestoreCategoryOther
 }
 
-// IsFullRestoreSelection returns true when categories is empty or contains all 5 canonical categories.
+// IsFullRestoreSelection returns true when categories is empty or contains all 5 userdata file categories.
 func IsFullRestoreSelection(categories []string) bool {
 	if len(categories) == 0 {
 		return true
@@ -88,7 +112,7 @@ func IsFullRestoreSelection(categories []string) bool {
 		}
 	}
 
-	for _, canonical := range AllRestoreCategories {
+	for _, canonical := range UserdataFileRestoreCategories {
 		if !present[canonical] {
 			return false
 		}
@@ -102,45 +126,101 @@ func isValidRestoreCategory(cat string) bool {
 		RestoreCategoryConvars,
 		RestoreCategoryVideo,
 		RestoreCategoryMachine,
-		RestoreCategoryOther:
+		RestoreCategoryOther,
+		RestoreCategoryLaunchOptions:
 		return true
 	default:
 		return false
 	}
 }
 
-func normalizeRestoreCategories(categories []string) (selected map[string]bool, canonical []string, isFull bool, err error) {
+func parseRestoreSelection(categories []string) (*restoreSelection, error) {
 	if len(categories) == 0 {
-		all := make([]string, len(AllRestoreCategories))
-		copy(all, AllRestoreCategories)
-		return nil, all, true, nil
+		all := make([]string, len(UserdataFileRestoreCategories))
+		copy(all, UserdataFileRestoreCategories)
+		return &restoreSelection{
+			selectedFiles:        nil,
+			canonical:            all,
+			isFullFiles:          true,
+			hasAnyFileCategory:   true,
+			includeLaunchOptions: true,
+			explicitCategories:   false,
+		}, nil
 	}
 
-	selected = make(map[string]bool, len(AllRestoreCategories))
+	selected := make(map[string]bool, len(AllRestoreCategories))
 	for _, raw := range categories {
 		cat := strings.ToLower(strings.TrimSpace(raw))
 		if cat == "" {
 			continue
 		}
 		if !isValidRestoreCategory(cat) {
-			return nil, nil, false, fmt.Errorf("未知的还原分类: %s", raw)
+			return nil, fmt.Errorf("未知的还原分类: %s", raw)
 		}
 		selected[cat] = true
 	}
 
 	if len(selected) == 0 {
-		return nil, nil, false, errors.New("至少需要选择一个还原分类")
+		return nil, errors.New("至少需要选择一个还原分类")
 	}
 
-	canonical = make([]string, 0, len(selected))
-	for _, cat := range AllRestoreCategories {
+	canonical := make([]string, 0, len(selected))
+	fileMap := make(map[string]bool, len(UserdataFileRestoreCategories))
+	fileCount := 0
+	for _, cat := range UserdataFileRestoreCategories {
 		if selected[cat] {
 			canonical = append(canonical, cat)
+			fileMap[cat] = true
+			fileCount++
 		}
 	}
+	includeLO := selected[RestoreCategoryLaunchOptions]
+	if includeLO {
+		canonical = append(canonical, RestoreCategoryLaunchOptions)
+	}
 
-	isFull = len(canonical) == len(AllRestoreCategories)
-	return selected, canonical, isFull, nil
+	isFullFiles := fileCount == len(UserdataFileRestoreCategories)
+	var selectedFiles map[string]bool
+	if !isFullFiles {
+		selectedFiles = fileMap
+	}
+
+	return &restoreSelection{
+		selectedFiles:        selectedFiles,
+		canonical:            canonical,
+		isFullFiles:          isFullFiles,
+		hasAnyFileCategory:   fileCount > 0,
+		includeLaunchOptions: includeLO,
+		explicitCategories:   true,
+	}, nil
+}
+
+func (sel *restoreSelection) resolvedResultCategories(srcLaunchCaptured bool) (canonical []string, selective bool) {
+	if !sel.explicitCategories {
+		if srcLaunchCaptured {
+			out := make([]string, len(AllRestoreCategories))
+			copy(out, AllRestoreCategories)
+			return out, false
+		}
+		out := make([]string, len(UserdataFileRestoreCategories))
+		copy(out, UserdataFileRestoreCategories)
+		return out, false
+	}
+
+	out := make([]string, 0, len(sel.canonical))
+	for _, cat := range sel.canonical {
+		if cat == RestoreCategoryLaunchOptions && !srcLaunchCaptured {
+			continue
+		}
+		out = append(out, cat)
+	}
+
+	if srcLaunchCaptured {
+		selective = !(sel.isFullFiles && sel.includeLaunchOptions)
+	} else {
+		selective = !sel.isFullFiles
+	}
+	return out, selective
 }
 
 // CopyDirFiltered copies only files whose category is enabled in selected from src to dst,

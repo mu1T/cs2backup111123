@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"strings"
 
 	"cs2backup/internal/logger"
 	"cs2backup/internal/steam"
@@ -153,4 +154,60 @@ func (s *AppService) SetLaunchOptions(accountID, options string) error {
 		changes,
 	)
 	return nil
+}
+
+// SyncLaunchOptions applies sanitized CS2 launch options across multiple target accounts and records structured logs.
+func (s *AppService) SyncLaunchOptions(accountIDs []string, options string) (*steam.LaunchOptionsSyncResult, error) {
+	s.mu.RLock()
+	svc := s.steamService
+	s.mu.RUnlock()
+	if svc == nil {
+		return nil, fmt.Errorf("steam service not initialized")
+	}
+
+	s.LogInfo(fmt.Sprintf("正在同步 CS2 启动项至 %d 个账号...", len(accountIDs)))
+	res, err := svc.SyncLaunchOptions(accountIDs, options)
+	if err != nil {
+		s.LogError(fmt.Sprintf("同步启动项失败: %v", err))
+		return nil, err
+	}
+
+	var allChanges []logger.LogChange
+	targetIDs := make([]string, 0, len(res.Results))
+	for _, item := range res.Results {
+		targetIDs = append(targetIDs, item.AccountID)
+		if !item.Success {
+			allChanges = append(allChanges, logger.LogChange{
+				Kind:   "kv",
+				Action: "error",
+				Key:    fmt.Sprintf("[%s] Apps/730/LaunchOptions", item.AccountID),
+				Note:   item.Error,
+			})
+			continue
+		}
+		if item.Unchanged {
+			continue
+		}
+		for _, ch := range item.Changes {
+			tagged := ch
+			if tagged.Note != "" {
+				tagged.Note = fmt.Sprintf("AccountID %s · %s", item.AccountID, tagged.Note)
+			} else {
+				tagged.Note = fmt.Sprintf("AccountID %s", item.AccountID)
+			}
+			allChanges = append(allChanges, tagged)
+		}
+	}
+
+	targetSummary := strings.Join(targetIDs, ",")
+	summaryMsg := fmt.Sprintf(
+		"启动项同步完成：成功更新 %d 个，已是最新 %d 个，失败 %d 个（变更 %d 项）",
+		res.SuccessCount, res.SkippedCount, res.FailedCount, len(allChanges),
+	)
+	if res.FailedCount > 0 {
+		s.EmitStructuredLog(logger.LevelWarning, "launch_options", targetSummary, summaryMsg, allChanges)
+	} else {
+		s.LogSuccessDetail("launch_options", targetSummary, summaryMsg, allChanges)
+	}
+	return res, nil
 }

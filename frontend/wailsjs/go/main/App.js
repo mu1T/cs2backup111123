@@ -154,6 +154,10 @@ export function GetBackedUpAccounts() {
   return window['go']['main']['App']['GetBackedUpAccounts']();
 }
 
+export function GetBackedUpLaunchOptions() {
+  return window['go']['main']['App']['GetBackedUpLaunchOptions']();
+}
+
 export function GetBackupPath() {
   return window['go']['main']['App']['GetBackupPath']();
 }
@@ -240,6 +244,10 @@ export function GetSteamPath() {
 
 export function GetTextDiff(arg1, arg2) {
   return window['go']['main']['App']['GetTextDiff'](arg1, arg2);
+}
+
+export function GetUserRollbackInfo(arg1) {
+  return window['go']['main']['App']['GetUserRollbackInfo'](arg1);
 }
 
 export function GetUsers() {
@@ -368,6 +376,10 @@ export function RollbackGameCFG() {
 
 export function RollbackUserRestore(arg1) {
   return window['go']['main']['App']['RollbackUserRestore'](arg1);
+}
+
+export function RollbackUserRestoreSkipLaunchOptions(arg1) {
+  return window['go']['main']['App']['RollbackUserRestoreSkipLaunchOptions'](arg1);
 }
 
 export function SaveAppSettings(arg1) {
@@ -508,6 +520,10 @@ export function StopLANServer() {
 
 export function SwitchSteamAccount(arg1) {
   return window['go']['main']['App']['SwitchSteamAccount'](arg1);
+}
+
+export function SyncLaunchOptions(arg1, arg2) {
+  return window['go']['main']['App']['SyncLaunchOptions'](arg1, arg2);
 }
 
 export function ToggleLANPin(arg1) {

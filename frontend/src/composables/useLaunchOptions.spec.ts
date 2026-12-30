@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 const h = vi.hoisted(() => ({
   getLaunchOptions: vi.fn(),
   setLaunchOptions: vi.fn(),
+  syncLaunchOptions: vi.fn(),
   isSteamRunning: vi.fn(),
   isCS2Running: vi.fn(),
   shutdownSteam: vi.fn(),
@@ -347,6 +348,81 @@ describe('useLaunchOptions', () => {
       expect(h.shutdownSteam).not.toHaveBeenCalled()
       expect(h.setLaunchOptions).not.toHaveBeenCalled()
       expect(showMessage).toHaveBeenCalledWith('检测 CS2 运行状态失败: probe failed', true)
+    })
+  })
+
+  describe('跨账号同步启动项', () => {
+    it('loadAccountOptions 并发拉取其他账号当前启动项用于差异预览', async () => {
+      h.getLaunchOptions.mockImplementation(async (id: string) => {
+        if (id === '222') return '-novid -freq 144'
+        if (id === '333') return ''
+        return ''
+      })
+      const { api } = setup()
+
+      await api.loadAccountOptions(['222', '333'])
+
+      expect(api.accountOptionsMap.value).toEqual({
+        '222': '-novid -freq 144',
+        '333': '',
+      })
+    })
+
+    it('勾选其他账号保存且 Steam 未运行时调用 syncLaunchOptions 并更新本地缓存', async () => {
+      h.isSteamRunning.mockResolvedValue(false)
+      h.syncLaunchOptions.mockResolvedValue({
+        options: '-freq 240 +exec autoexec.cfg',
+        total_count: 3,
+        success_count: 2,
+        skipped_count: 1,
+        failed_count: 0,
+        results: [
+          { account_id: '123', success: true, unchanged: false, old_options: '', new_options: '-freq 240 +exec autoexec.cfg' },
+          { account_id: '222', success: true, unchanged: false, old_options: '-novid', new_options: '-freq 240 +exec autoexec.cfg' },
+          { account_id: '333', success: true, unchanged: true, old_options: '-freq 240 +exec autoexec.cfg', new_options: '-freq 240 +exec autoexec.cfg' },
+        ],
+      })
+      const { api, showMessage } = setup()
+      api.editVisible.value = true
+      api.editInput.value = '-freq 240 +exec autoexec.cfg'
+
+      await api.save('123', ['222', '333'])
+
+      expect(h.syncLaunchOptions).toHaveBeenCalledWith(['123', '222', '333'], '-freq 240 +exec autoexec.cfg')
+      expect(h.setLaunchOptions).not.toHaveBeenCalled()
+      expect(api.current.value).toBe('-freq 240 +exec autoexec.cfg')
+      expect(api.editVisible.value).toBe(false)
+      expect(showMessage).toHaveBeenCalledWith(expect.stringContaining('已同步启动项'))
+    })
+
+    it('勾选其他账号保存且 Steam 运行中时先拦截提示，确认关闭 Steam 后执行批量同步', async () => {
+      h.isSteamRunning.mockResolvedValue(true)
+      h.isCS2Running.mockResolvedValue(false)
+      h.shutdownSteam.mockResolvedValue(undefined)
+      h.syncLaunchOptions.mockResolvedValue({
+        options: '-freq 240',
+        total_count: 2,
+        success_count: 2,
+        skipped_count: 0,
+        failed_count: 0,
+        results: [
+          { account_id: '123', success: true, unchanged: false, old_options: '', new_options: '-freq 240' },
+          { account_id: '222', success: true, unchanged: false, old_options: '', new_options: '-freq 240' },
+        ],
+      })
+      const { api, markSteamStopped } = setup()
+      api.editVisible.value = true
+      api.editInput.value = '-freq 240'
+
+      await api.save('123', ['222'])
+      expect(api.steamPromptVisible.value).toBe(true)
+      expect(h.syncLaunchOptions).not.toHaveBeenCalled()
+
+      await api.confirmSave('123', true)
+      expect(h.shutdownSteam).toHaveBeenCalledTimes(1)
+      expect(markSteamStopped).toHaveBeenCalledTimes(1)
+      expect(h.syncLaunchOptions).toHaveBeenCalledWith(['123', '222'], '-freq 240')
+      expect(api.editVisible.value).toBe(false)
     })
   })
 })

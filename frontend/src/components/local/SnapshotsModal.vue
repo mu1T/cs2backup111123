@@ -212,6 +212,11 @@ useEscapeHandler(
                   <SvgIcon name="edit" size="11" />
                 </button>
               </div>
+              <div v-if="snap.launch_options_captured" class="snap-launch-line" :title="snap.launch_options || '（空）'">
+                <SvgIcon name="terminal" size="11" class="text-muted" />
+                <span class="snap-launch-label">启动项：</span>
+                <span class="snap-launch-val mono-font">{{ snap.launch_options || '（空）' }}</span>
+              </div>
             </div>
             <div class="snap-actions-row">
               <button
@@ -628,6 +633,26 @@ useEscapeHandler(
 }
 
 .snap-note-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.snap-launch-line {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--color-text-muted);
+  min-width: 0;
+}
+
+.snap-launch-label {
+  flex-shrink: 0;
+}
+
+.snap-launch-val {
+  color: var(--color-text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

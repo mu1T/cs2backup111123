@@ -65,3 +65,125 @@ export function toggleFlag(args: string, flag: string): { next: string; wasActiv
     wasActive,
   }
 }
+
+export interface LaunchOptionDiffChange {
+  key: string
+  from: string
+  to: string
+}
+
+export interface LaunchOptionsDiff {
+  same: boolean
+  added: string[]
+  removed: string[]
+  changed: LaunchOptionDiffChange[]
+}
+
+interface ParsedLaunchItem {
+  key: string
+  val: string | null
+  display: string
+}
+
+function splitLaunchTokens(input: string): string[] {
+  const clean = normalize(input)
+  if (!clean) return []
+  const tokens: string[] = []
+  let cur = ''
+  let inQuote = false
+  for (let i = 0; i < clean.length; i++) {
+    const ch = clean[i]
+    if (ch === '"') {
+      inQuote = !inQuote
+      cur += ch
+      continue
+    }
+    if (!inQuote && ch === ' ') {
+      if (cur.length > 0) {
+        tokens.push(cur)
+        cur = ''
+      }
+      continue
+    }
+    cur += ch
+  }
+  if (cur.length > 0) {
+    tokens.push(cur)
+  }
+  return tokens
+}
+
+function parseLaunchItems(raw: string): ParsedLaunchItem[] {
+  const tokens = splitLaunchTokens(raw)
+  const items: ParsedLaunchItem[] = []
+  const seen = new Map<string, number>()
+
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i]
+    let val: string | null = null
+    if ((tok.startsWith('-') || tok.startsWith('+')) && i + 1 < tokens.length) {
+      const next = tokens[i + 1]
+      if (!next.startsWith('-') && !next.startsWith('+')) {
+        val = next
+        i++
+      }
+    }
+    const item: ParsedLaunchItem = {
+      key: tok,
+      val,
+      display: val !== null ? `${tok} ${val}` : tok,
+    }
+    const lowerKey = tok.toLowerCase()
+    const existingIdx = seen.get(lowerKey)
+    if (existingIdx !== undefined) {
+      items[existingIdx] = item
+    } else {
+      seen.set(lowerKey, items.length)
+      items.push(item)
+    }
+  }
+  return items
+}
+
+/** 比对两串 CS2 启动项的新增、移除与值变更，用于跨账号同步差异预览。 */
+export function diffLaunchOptions(current: string, next: string): LaunchOptionsDiff {
+  const oldClean = normalize(current || '')
+  const newClean = normalize(next || '')
+  if (oldClean === newClean) {
+    return { same: true, added: [], removed: [], changed: [] }
+  }
+
+  const oldItems = parseLaunchItems(oldClean)
+  const newItems = parseLaunchItems(newClean)
+  const oldMap = new Map(oldItems.map((it) => [it.key.toLowerCase(), it]))
+  const newMap = new Map(newItems.map((it) => [it.key.toLowerCase(), it]))
+
+  const removed: string[] = []
+  const added: string[] = []
+  const changed: LaunchOptionDiffChange[] = []
+
+  for (const item of oldItems) {
+    if (!newMap.has(item.key.toLowerCase())) {
+      removed.push(item.display)
+    }
+  }
+  for (const item of newItems) {
+    const prev = oldMap.get(item.key.toLowerCase())
+    if (!prev) {
+      added.push(item.display)
+    } else if ((prev.val ?? '') !== (item.val ?? '')) {
+      changed.push({
+        key: item.key,
+        from: prev.val ?? '启用',
+        to: item.val ?? '启用',
+      })
+    }
+  }
+
+  return {
+    same: added.length === 0 && removed.length === 0 && changed.length === 0,
+    added,
+    removed,
+    changed,
+  }
+}

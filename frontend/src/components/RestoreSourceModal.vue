@@ -1,6 +1,13 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
-import { ALL_RESTORE_CATEGORIES, type RestoreCategory, type SnapshotInfo, type UserCardInfo } from '../types'
+import {
+  ALL_RESTORE_CATEGORIES,
+  USERDATA_FILE_RESTORE_CATEGORIES,
+  type BackupLaunchOptionsMeta,
+  type RestoreCategory,
+  type SnapshotInfo,
+  type UserCardInfo,
+} from '../types'
 import SvgIcon from './SvgIcon.vue'
 import { useFocusTrap } from '../utils/a11y'
 import { useEscapeHandler } from '../utils/modalStack'
@@ -15,6 +22,7 @@ interface Props {
   snapshots?: SnapshotInfo[]
   users?: UserCardInfo[]
   remoteBackups?: UserCardInfo[]
+  backupLaunchOptions?: Record<string, BackupLaunchOptionsMeta>
   initialType?: RestoreSourceType
   initialSnapshotId?: string
 }
@@ -24,6 +32,7 @@ const props = withDefaults(defineProps<Props>(), {
   snapshots: () => [],
   users: () => [],
   remoteBackups: () => [],
+  backupLaunchOptions: () => ({}),
   initialType: undefined,
   initialSnapshotId: undefined,
 })
@@ -39,7 +48,7 @@ interface RestoreCategoryOption {
   hint: string
 }
 
-const RESTORE_CATEGORY_OPTIONS: RestoreCategoryOption[] = [
+const FILE_RESTORE_CATEGORY_OPTIONS: RestoreCategoryOption[] = [
   { id: 'keys', label: '按键绑定', hint: 'cs2_user_keys*.vcfg' },
   { id: 'convars', label: '游戏参数', hint: 'cs2_user_convars*.vcfg' },
   { id: 'video', label: '画质设置', hint: 'cs2_video.txt' },
@@ -50,28 +59,8 @@ const RESTORE_CATEGORY_OPTIONS: RestoreCategoryOption[] = [
 const selectedType = ref<RestoreSourceType>('self')
 const selectedOtherAccount = ref('')
 const selectedSnapshotId = ref('')
-const selectedCategories = ref<RestoreCategory[]>([...ALL_RESTORE_CATEGORIES])
+const selectedCategories = ref<RestoreCategory[]>([...USERDATA_FILE_RESTORE_CATEGORIES])
 const dialogRef = ref<HTMLElement | null>(null)
-
-const isAllCategoriesSelected = computed(() => selectedCategories.value.length === ALL_RESTORE_CATEGORIES.length)
-const isKeepVideoPresetActive = computed(
-  () =>
-    selectedCategories.value.length === ALL_RESTORE_CATEGORIES.length - 1 &&
-    !selectedCategories.value.includes('video')
-)
-
-const selectAllCategories = () => {
-  selectedCategories.value = [...ALL_RESTORE_CATEGORIES]
-}
-
-const selectKeepVideoCategories = () => {
-  selectedCategories.value = ALL_RESTORE_CATEGORIES.filter((cat) => cat !== 'video')
-}
-
-useFocusTrap(
-  computed(() => props.visible),
-  dialogRef
-)
 
 const hasSelfBackup = computed(() => {
   return props.backedUpAccounts.includes(props.targetAccountId)
@@ -81,8 +70,65 @@ const otherAccounts = computed(() => {
   return props.backedUpAccounts.filter((id) => id !== props.targetAccountId)
 })
 
+const activeSourceLaunchMeta = computed<{ captured: boolean; options: string }>(() => {
+  if (selectedType.value === 'snapshot') {
+    const snap = props.snapshots.find((s) => s.id === selectedSnapshotId.value)
+    if (snap?.launch_options_captured) {
+      return { captured: true, options: snap.launch_options ?? '' }
+    }
+    return { captured: false, options: '' }
+  }
+  const sourceId = selectedType.value === 'other' ? selectedOtherAccount.value : props.targetAccountId
+  const meta = sourceId ? props.backupLaunchOptions[sourceId] : undefined
+  if (meta?.launch_options_captured) {
+    return { captured: true, options: meta.launch_options ?? '' }
+  }
+  return { captured: false, options: '' }
+})
+
+const availableCategories = computed<RestoreCategory[]>(() =>
+  activeSourceLaunchMeta.value.captured
+    ? [...ALL_RESTORE_CATEGORIES]
+    : [...USERDATA_FILE_RESTORE_CATEGORIES]
+)
+
+const visibleCategoryOptions = computed<RestoreCategoryOption[]>(() => {
+  if (!activeSourceLaunchMeta.value.captured) {
+    return FILE_RESTORE_CATEGORY_OPTIONS
+  }
+  return [
+    ...FILE_RESTORE_CATEGORY_OPTIONS,
+    { id: 'launch_options', label: '启动项', hint: 'Steam 启动参数' },
+  ]
+})
+
+const effectiveSelectedCategories = computed<RestoreCategory[]>(() =>
+  availableCategories.value.filter((cat) => selectedCategories.value.includes(cat))
+)
+
+const isAllCategoriesSelected = computed(
+  () => effectiveSelectedCategories.value.length === availableCategories.value.length
+)
+const isKeepVideoPresetActive = computed(
+  () =>
+    effectiveSelectedCategories.value.length === availableCategories.value.length - 1 &&
+    !effectiveSelectedCategories.value.includes('video')
+)
+
+const selectAllCategories = () => {
+  selectedCategories.value = [...availableCategories.value]
+}
+
+const selectKeepVideoCategories = () => {
+  selectedCategories.value = availableCategories.value.filter((cat) => cat !== 'video')
+}
+
+useFocusTrap(
+  computed(() => props.visible),
+  dialogRef
+)
+
 const applyInitialSelection = () => {
-  selectedCategories.value = [...ALL_RESTORE_CATEGORIES]
   selectedOtherAccount.value = otherAccounts.value[0] ?? ''
   selectedSnapshotId.value = props.snapshots[0]?.id ?? ''
 
@@ -91,20 +137,11 @@ const applyInitialSelection = () => {
     if (props.initialSnapshotId && props.snapshots.some((s) => s.id === props.initialSnapshotId)) {
       selectedSnapshotId.value = props.initialSnapshotId
     }
-    return
-  }
-
-  if (props.initialType === 'other' && otherAccounts.value.length > 0) {
+  } else if (props.initialType === 'other' && otherAccounts.value.length > 0) {
     selectedType.value = 'other'
-    return
-  }
-
-  if (props.initialType === 'self' && hasSelfBackup.value) {
+  } else if (props.initialType === 'self' && hasSelfBackup.value) {
     selectedType.value = 'self'
-    return
-  }
-
-  if (hasSelfBackup.value) {
+  } else if (hasSelfBackup.value) {
     selectedType.value = 'self'
   } else if (props.snapshots.length > 0) {
     selectedType.value = 'snapshot'
@@ -113,6 +150,8 @@ const applyInitialSelection = () => {
   } else {
     selectedType.value = 'self'
   }
+
+  selectedCategories.value = [...availableCategories.value]
 }
 
 watch(
@@ -123,6 +162,17 @@ watch(
     }
   },
   { immediate: true }
+)
+
+watch(
+  () => activeSourceLaunchMeta.value.captured,
+  (captured, prevCaptured) => {
+    if (!captured) {
+      selectedCategories.value = selectedCategories.value.filter((c) => c !== 'launch_options')
+    } else if (!prevCaptured && !selectedCategories.value.includes('launch_options')) {
+      selectedCategories.value = [...selectedCategories.value, 'launch_options']
+    }
+  }
 )
 
 // 账号 ID → 昵称，避免下拉里只有一串数字
@@ -165,7 +215,7 @@ const formatSnapshotTime = (iso: string): string => {
 }
 
 const canConfirm = computed(() => {
-  if (selectedCategories.value.length === 0) {
+  if (effectiveSelectedCategories.value.length === 0) {
     return false
   }
   if (selectedType.value === 'self') {
@@ -190,7 +240,7 @@ const handleConfirm = () => {
     sourceId = selectedSnapshotId.value
   }
 
-  const orderedCategories = ALL_RESTORE_CATEGORIES.filter((cat) => selectedCategories.value.includes(cat))
+  const orderedCategories = [...effectiveSelectedCategories.value]
 
   emit('confirm', {
     type: selectedType.value,
@@ -372,7 +422,7 @@ useEscapeHandler(
             <div class="scope-header">
               <div class="scope-title-group">
                 <span class="scope-title">还原范围（选择性还原）</span>
-                <span class="scope-count">{{ selectedCategories.length }} / {{ ALL_RESTORE_CATEGORIES.length }}</span>
+                <span class="scope-count">{{ effectiveSelectedCategories.length }} / {{ availableCategories.length }}</span>
               </div>
               <div class="scope-quick-actions">
                 <button
@@ -398,10 +448,13 @@ useEscapeHandler(
 
             <div class="scope-grid">
               <label
-                v-for="item in RESTORE_CATEGORY_OPTIONS"
+                v-for="item in visibleCategoryOptions"
                 :key="item.id"
                 class="scope-item"
-                :class="{ checked: selectedCategories.includes(item.id) }"
+                :class="{
+                  checked: selectedCategories.includes(item.id),
+                  'scope-item-full': item.id === 'launch_options',
+                }"
               >
                 <input
                   v-model="selectedCategories"
@@ -411,12 +464,20 @@ useEscapeHandler(
                 />
                 <span class="scope-item-text">
                   <span class="scope-item-label">{{ item.label }}</span>
-                  <span class="scope-item-hint">{{ item.hint }}</span>
+                  <span
+                    v-if="item.id === 'launch_options'"
+                    class="scope-item-hint launch-preview-value"
+                    data-testid="launch-options-preview"
+                    :title="activeSourceLaunchMeta.options || '（空）'"
+                  >
+                    将写入：{{ activeSourceLaunchMeta.options || '（空）' }}
+                  </span>
+                  <span v-else class="scope-item-hint">{{ item.hint }}</span>
                 </span>
               </label>
             </div>
 
-            <p v-if="selectedCategories.length === 0" class="scope-error-hint">
+            <p v-if="effectiveSelectedCategories.length === 0" class="scope-error-hint">
               请至少选择 1 项还原范围后再确认还原。
             </p>
             <p v-else-if="!isAllCategoriesSelected" class="scope-selective-hint">
@@ -774,6 +835,18 @@ useEscapeHandler(
   font-size: 11px;
   color: var(--color-text-muted);
   word-break: break-all;
+}
+
+.scope-item-full {
+  grid-column: 1 / -1;
+}
+
+.launch-preview-value {
+  font-family: var(--font-mono);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .scope-error-hint {

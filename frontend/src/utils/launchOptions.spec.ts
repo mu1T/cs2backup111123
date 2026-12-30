@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { hasFlag, addFlag, removeFlag, toggleFlag } from './launchOptions'
+import { hasFlag, addFlag, removeFlag, toggleFlag, diffLaunchOptions } from './launchOptions'
 
 describe('hasFlag', () => {
   it('空参数或空 flag 都是 false', () => {
@@ -105,5 +105,34 @@ describe('toggleFlag', () => {
 
   it('空串上切换 = 添加', () => {
     expect(toggleFlag('', '-novid')).toEqual({ next: '-novid', wasActive: false })
+  })
+})
+
+describe('diffLaunchOptions', () => {
+  it('规范化后一致时 same 为 true 且无变更项', () => {
+    expect(diffLaunchOptions('  -novid   -freq 240 ', '-novid -freq 240')).toEqual({
+      same: true,
+      added: [],
+      removed: [],
+      changed: [],
+    })
+  })
+
+  it('精确识别新增、移除与值变更的启动项参数', () => {
+    expect(diffLaunchOptions('-novid -freq 144', '-freq 240 +exec autoexec.cfg')).toEqual({
+      same: false,
+      added: ['+exec autoexec.cfg'],
+      removed: ['-novid'],
+      changed: [{ key: '-freq', from: '144', to: '240' }],
+    })
+  })
+
+  it('目标为空串时将所有旧参数列为移除', () => {
+    expect(diffLaunchOptions('-high +fps_max 0', '')).toEqual({
+      same: false,
+      added: [],
+      removed: ['-high', '+fps_max 0'],
+      changed: [],
+    })
   })
 })

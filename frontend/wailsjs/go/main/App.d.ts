@@ -88,6 +88,8 @@ export function GetAppSettings():Promise<settings.AppSettings>;
 
 export function GetBackedUpAccounts():Promise<Array<string>>;
 
+export function GetBackedUpLaunchOptions():Promise<Array<backup.BackupLaunchOptionsMeta>>;
+
 export function GetBackupPath():Promise<string>;
 
 export function GetBackupRetention():Promise<number>;
@@ -131,6 +133,8 @@ export function GetSnapshots(arg1:string):Promise<Array<backup.SnapshotInfo>>;
 export function GetSteamPath():Promise<string>;
 
 export function GetTextDiff(arg1:string,arg2:string):Promise<backup.DiffResult>;
+
+export function GetUserRollbackInfo(arg1:string):Promise<backup.UserRollbackInfo>;
 
 export function GetUsers():Promise<Array<steam.UserCardInfo>>;
 
@@ -195,6 +199,8 @@ export function RestoreVersionSelective(arg1:string,arg2:string,arg3:Array<strin
 export function RollbackGameCFG():Promise<number>;
 
 export function RollbackUserRestore(arg1:string):Promise<void>;
+
+export function RollbackUserRestoreSkipLaunchOptions(arg1:string):Promise<void>;
 
 export function SaveAppSettings(arg1:settings.AppSettings):Promise<void>;
 
@@ -265,6 +271,8 @@ export function StopDiscovery():Promise<void>;
 export function StopLANServer():Promise<void>;
 
 export function SwitchSteamAccount(arg1:string):Promise<void>;
+
+export function SyncLaunchOptions(arg1:Array<string>,arg2:string):Promise<steam.LaunchOptionsSyncResult>;
 
 export function ToggleLANPin(arg1:boolean):Promise<void>;
 

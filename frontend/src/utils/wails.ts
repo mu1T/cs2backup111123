@@ -6,6 +6,9 @@ import type {
   LogLevel,
   UserCardInfo,
   SnapshotInfo,
+  BackupLaunchOptionsMeta,
+  UserRollbackInfo,
+  LaunchOptionsSyncResult,
   RestoreResult,
   FileDiffItem,
   DiffResult,
@@ -659,6 +662,16 @@ export const setLaunchOptions = async (accountID: string, options: string): Prom
   ;(await loadWailsMock()).mockSetLaunchOptions(accountID, options)
 }
 
+export const syncLaunchOptions = async (
+  accountIDs: string[],
+  options: string
+): Promise<LaunchOptionsSyncResult> => {
+  if (window.go?.main?.App?.SyncLaunchOptions) {
+    return wire<LaunchOptionsSyncResult>(await App.SyncLaunchOptions(accountIDs, options))
+  }
+  return (await loadWailsMock()).mockSyncLaunchOptions(accountIDs, options)
+}
+
 // Video Settings and Presets
 
 export const getVideoSettings = async (accountID: string): Promise<VideoConfigData> => {
@@ -1069,6 +1082,33 @@ export const saveConfigFileText = async (
 /**
  * Rollback & Restore Reversion APIs
  */
+export const getBackedUpLaunchOptions = async (): Promise<BackupLaunchOptionsMeta[]> => {
+  if (window.go?.main?.App?.GetBackedUpLaunchOptions) {
+    try {
+      return await App.GetBackedUpLaunchOptions()
+    } catch {
+      return []
+    }
+  }
+  return (await loadWailsMock()).mockGetBackedUpLaunchOptions()
+}
+
+export const getUserRollbackInfo = async (accountId: string): Promise<UserRollbackInfo> => {
+  if (window.go?.main?.App?.GetUserRollbackInfo) {
+    try {
+      return await App.GetUserRollbackInfo(accountId)
+    } catch {
+      return {
+        has_rollback: false,
+        has_files_rollback: false,
+        has_launch_options: false,
+        previous_launch_options: '',
+      }
+    }
+  }
+  return (await loadWailsMock()).mockGetUserRollbackInfo(accountId)
+}
+
 export const hasUserRollback = async (accountId: string): Promise<boolean> => {
   if (window.go?.main?.App?.HasUserRollback) {
     try {
@@ -1083,6 +1123,13 @@ export const hasUserRollback = async (accountId: string): Promise<boolean> => {
 export const rollbackUserRestore = async (accountId: string): Promise<void> => {
   if (window.go?.main?.App?.RollbackUserRestore) {
     await App.RollbackUserRestore(accountId)
+    return
+  }
+}
+
+export const rollbackUserRestoreSkipLaunchOptions = async (accountId: string): Promise<void> => {
+  if (window.go?.main?.App?.RollbackUserRestoreSkipLaunchOptions) {
+    await App.RollbackUserRestoreSkipLaunchOptions(accountId)
     return
   }
 }

@@ -12,6 +12,9 @@ import type {
   LogEntry,
   UserCardInfo,
   SnapshotInfo,
+  BackupLaunchOptionsMeta,
+  UserRollbackInfo,
+  LaunchOptionsSyncResult,
   RestoreResult,
   FileDiffItem,
   DiffResult,
@@ -94,6 +97,7 @@ export interface AppBindings {
   StartCS2Game: () => Promise<void>
   GetLaunchOptions: (accountID: string) => Promise<string>
   SetLaunchOptions: (accountID: string, options: string) => Promise<void>
+  SyncLaunchOptions: (accountIDs: string[], options: string) => Promise<LaunchOptionsSyncResult>
   GetVideoSettings: (accountID: string) => Promise<VideoConfigData>
   GetDisplayModes: () => Promise<DisplayMode[]>
   SaveVideoSettings: (accountID: string, settings: Record<string, string>, readOnly: boolean) => Promise<void>
@@ -129,8 +133,11 @@ export interface AppBindings {
   SaveConfigFileText: (accountID: string, relPath: string, content: string, restoreReadOnly: boolean) => Promise<void>
   CreateConfigFile: (accountID: string, name: string) => Promise<string>
   OpenPathInExplorer: (targetPath: string) => Promise<void>
+  GetBackedUpLaunchOptions: () => Promise<BackupLaunchOptionsMeta[]>
+  GetUserRollbackInfo: (accountID: string) => Promise<UserRollbackInfo>
   HasUserRollback: (accountID: string) => Promise<boolean>
   RollbackUserRestore: (accountID: string) => Promise<void>
+  RollbackUserRestoreSkipLaunchOptions: (accountID: string) => Promise<void>
   HasGameCFGRollback: () => Promise<boolean>
   RollbackGameCFG: () => Promise<number>
   GetCrosshairState: (accountID: string) => Promise<CrosshairState>
