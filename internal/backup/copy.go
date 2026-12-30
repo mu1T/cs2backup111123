@@ -82,6 +82,9 @@ func CopyDir(src, dst string) error {
 		if err != nil {
 			return err
 		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
 
 		relPath, err := filepath.Rel(src, path)
 		if err != nil {

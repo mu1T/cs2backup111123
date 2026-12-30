@@ -83,3 +83,41 @@ describe('CfgFilePicker 交互与禁用态', () => {
     expect(wrapper.find('.scanning-hint').exists()).toBe(true)
   })
 })
+
+describe('CfgFilePicker 递归子目录路径展示与勾选', () => {
+  const NESTED_FILES: GameCFGFile[] = [
+    file('autoexec.cfg', 'player', 9232),
+    file('mycfg/nades.cfg', 'player', 640),
+    file('a/b/c/deep.txt', 'player', 320),
+    file('sub/pwa_userconfig123.cfg', 'pwa', 4500),
+  ]
+
+  it('子目录文件区分目录前缀与文件名，同时保持完整 POSIX 相对路径与 title', () => {
+    const wrapper = mountPicker({ files: NESTED_FILES, selected: ['autoexec.cfg', 'mycfg/nades.cfg'] })
+    const rows = wrapper.findAll('.picker-row')
+
+    // 根目录平铺文件不渲染目录前缀
+    expect(rows[0].find('.row-dir').exists()).toBe(false)
+    expect(rows[0].find('.row-name').text()).toBe('autoexec.cfg')
+
+    // 一级与三级子目录文件展示柔和目录前缀 + 完整 POSIX 相对路径
+    expect(rows[1].find('.row-dir').text()).toBe('mycfg/')
+    expect(rows[1].find('.row-base').text()).toBe('nades.cfg')
+    expect(rows[1].find('.row-name').text()).toBe('mycfg/nades.cfg')
+    expect(rows[1].find('.row-name').attributes('title')).toBe('mycfg/nades.cfg')
+
+    expect(rows[2].find('.row-dir').text()).toBe('a/b/c/')
+    expect(rows[2].find('.row-base').text()).toBe('deep.txt')
+    expect(rows[2].find('.row-name').text()).toBe('a/b/c/deep.txt')
+  })
+
+  it('勾选子目录文件时抛出完整 POSIX 相对路径，来源统计同步计入子目录文件', async () => {
+    const wrapper = mountPicker({ files: NESTED_FILES, selected: [] })
+    const chips = wrapper.findAll('.source-chip').map((c) => c.text().replace(/\s+/g, ' '))
+    expect(chips[0]).toBe('自定义 3')
+    expect(chips[1]).toBe('完美平台 1')
+
+    await wrapper.findAll('.row-check')[1].trigger('change')
+    expect(wrapper.emitted('toggle')?.[0]).toEqual(['mycfg/nades.cfg'])
+  })
+})

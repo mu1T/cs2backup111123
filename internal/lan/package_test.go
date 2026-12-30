@@ -704,3 +704,146 @@ func TestUnpackValidatedPackage_PortableImportPreservesMarkerAndType(t *testing.
 		t.Errorf("unnamed portable remote_info.json mismatch: %s", infoStr2)
 	}
 }
+
+func TestLANPackage_NestedGameCFGSubdirsExportValidateAndImport(t *testing.T) {
+	tempDir := testutil.TempDir(t)
+	cfgDir := filepath.Join(tempDir, "game_cfg")
+	outsideDir := filepath.Join(tempDir, "outside_cfg")
+	if err := os.MkdirAll(outsideDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outsideFile := filepath.Join(outsideDir, "escaped.cfg")
+	if err := os.WriteFile(outsideFile, []byte("echo escaped"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	writeCfg := func(rel, content string) {
+		t.Helper()
+		full := filepath.Join(cfgDir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Included depths 0..3 (including a subdir literally named "730" to guard prefix matching)
+	wantFiles := map[string]string{
+		"autoexec.cfg":   "echo root",
+		"mycfg/nades.cfg": "echo nades",
+		"a/b/smoke.vcfg": "smoke-vcfg",
+		"a/b/c/deep.txt": "deep-notes",
+		"730/nades.cfg":  "echo subdir-730",
+	}
+	for rel, content := range wantFiles {
+		writeCfg(rel, content)
+	}
+
+	// Excluded: depth 4, hidden dot-dirs, disallowed ext, symlinks/junctions
+	writeCfg("a/b/c/d/too_deep.cfg", "skip-depth-4")
+	writeCfg(".git/config.cfg", "skip-dot-root")
+	writeCfg("mycfg/.hidden/skip.cfg", "skip-dot-nested")
+	writeCfg("mycfg/readme.md", "skip-md")
+
+	linkDir := filepath.Join(cfgDir, "linked_dir")
+	if err := os.Symlink(outsideDir, linkDir); err != nil && runtime.GOOS == "windows" {
+		_ = exec.Command("cmd", "/C", "mklink", "/J", linkDir, outsideDir).Run()
+	}
+	_ = os.Symlink(outsideFile, filepath.Join(cfgDir, "linked_file.cfg"))
+
+	zipPath := filepath.Join(tempDir, "nested_cfg.zip")
+	if _, err := CreateLANPackage(PackageOptions{
+		AccountID:  "123456",
+		Name:       "NestedCFGPack",
+		IncludeCfg: true,
+		CfgDir:     cfgDir,
+		OutputPath: zipPath,
+	}); err != nil {
+		t.Fatalf("CreateLANPackage failed: %v", err)
+	}
+
+	// ValidatePackage must verify SHA-256 of every nested cfg entry
+	valResult, err := ValidatePackage(zipPath)
+	if err != nil {
+		t.Fatalf("ValidatePackage failed: %v", err)
+	}
+	if !valResult.AllValid {
+		t.Fatalf("expected AllValid=true, got %+v", valResult)
+	}
+	if !valResult.Metadata.ContainsCfg {
+		t.Fatalf("expected ContainsCfg=true")
+	}
+
+	gotEntries := make(map[string]bool)
+	for _, fi := range valResult.Metadata.Files {
+		gotEntries[fi.Path] = true
+	}
+	if len(gotEntries) != len(wantFiles) {
+		t.Fatalf("packaged files = %v (len=%d), want %d files", gotEntries, len(gotEntries), len(wantFiles))
+	}
+	for rel := range wantFiles {
+		zipEntry := "cfg/" + rel
+		if !gotEntries[zipEntry] {
+			t.Errorf("missing expected zip entry %q in metadata.Files", zipEntry)
+		}
+	}
+
+	// UnpackValidatedPackage must preserve nested cfg subdirectories (including cfg/730/nades.cfg)
+	backupRepo := filepath.Join(tempDir, "backup_repo")
+	unpacked, err := UnpackValidatedPackage(zipPath, backupRepo, "本地导入")
+	if err != nil {
+		t.Fatalf("UnpackValidatedPackage failed: %v", err)
+	}
+	for rel, wantContent := range wantFiles {
+		full := filepath.Join(unpacked.DestDir, "cfg", filepath.FromSlash(rel))
+		gotBytes, err := os.ReadFile(full)
+		if err != nil {
+			t.Errorf("missing unpacked file cfg/%s: %v", rel, err)
+			continue
+		}
+		if string(gotBytes) != wantContent {
+			t.Errorf("cfg/%s content = %q, want %q", rel, string(gotBytes), wantContent)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(unpacked.DestDir, "730", "nades.cfg")); err == nil {
+		t.Errorf("cfg/730/nades.cfg was misrouted to userdata 730/nades.cfg")
+	}
+
+	// Tampering a nested cfg entry must fail SHA-256 verification and block unpack
+	tamperedZip := filepath.Join(tempDir, "nested_tampered.zip")
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, f := range zr.File {
+		w, _ := zw.Create(f.Name)
+		if f.Name == "cfg/mycfg/nades.cfg" {
+			_, _ = w.Write([]byte("TAMPERED_NESTED_CFG"))
+		} else {
+			rc, _ := f.Open()
+			data := make([]byte, f.UncompressedSize64)
+			_, _ = rc.Read(data)
+			rc.Close()
+			_, _ = w.Write(data)
+		}
+	}
+	zw.Close()
+	zr.Close()
+	if err := os.WriteFile(tamperedZip, buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	tamperedVal, err := ValidatePackage(tamperedZip)
+	if err != nil {
+		t.Fatalf("ValidatePackage(tampered) returned error: %v", err)
+	}
+	if tamperedVal.AllValid {
+		t.Fatalf("expected AllValid=false when nested cfg/mycfg/nades.cfg is tampered")
+	}
+	if _, err := UnpackValidatedPackage(tamperedZip, filepath.Join(tempDir, "backup_tampered"), "本地导入"); err == nil {
+		t.Fatalf("expected UnpackValidatedPackage to reject tampered nested cfg archive")
+	}
+}

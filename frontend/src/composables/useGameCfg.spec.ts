@@ -282,6 +282,28 @@ describe('useGameCfg 写入侧', () => {
 
       expect(h.backupGameCFG).toHaveBeenCalledWith('selected', ['a.cfg'])
     })
+
+    it('子目录文件首次扫描默认仅勾自定义，且勾选备份去除尾随斜杠并保留子目录路径', async () => {
+      h.getGameCFGFiles.mockResolvedValue([
+        file('autoexec.cfg', 'player'),
+        file('mycfg/nades.cfg', 'player'),
+        file('a/b/c/deep.txt', 'player'),
+        file('sub/pwa_userconfig123.cfg', 'pwa'),
+      ])
+      h.backupGameCFG.mockResolvedValue(3)
+      const bs = String.fromCharCode(92)
+      const { api } = setup(`D:${bs}Steam${bs}game${bs}csgo${bs}cfg${bs}`)
+
+      await api.load()
+      expect(api.selected.value).toEqual(['autoexec.cfg', 'mycfg/nades.cfg', 'a/b/c/deep.txt'])
+
+      await api.backupChecked()
+      expect(h.backupGameCFG).toHaveBeenCalledWith('selected', [
+        'D:/Steam/game/csgo/cfg/autoexec.cfg',
+        'D:/Steam/game/csgo/cfg/mycfg/nades.cfg',
+        'D:/Steam/game/csgo/cfg/a/b/c/deep.txt',
+      ])
+    })
   })
 
   describe('还原与撤销', () => {

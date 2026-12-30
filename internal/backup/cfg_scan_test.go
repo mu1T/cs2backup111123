@@ -32,6 +32,13 @@ func TestClassifyGameCFG(t *testing.T) {
 		"pt.cfg":        CFGSourcePlayer,
 		"myconfig.vcfg": CFGSourcePlayer,
 		"crosshair.txt": CFGSourcePlayer,
+		// 子目录相对路径（POSIX 与 Windows 分隔符均按文件名基名判定）
+		"mycfg/nades.cfg":                      CFGSourcePlayer,
+		"a/b/c/practice.cfg":                   CFGSourcePlayer,
+		`mycfg\nades.cfg`:                      CFGSourcePlayer,
+		"sub/pwa_userconfig76561198083722517.cfg": CFGSourcePWA,
+		"sub/f5eautoexec.cfg":                  CFGSource5E,
+		`nested\gamemode_competitive.cfg`:      CFGSourceValve,
 	}
 
 	for name, want := range cases {

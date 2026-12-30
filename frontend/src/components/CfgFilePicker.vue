@@ -53,6 +53,18 @@ const sourceCounts = computed(() => {
   })
   return counts
 })
+
+/** 将 POSIX 相对路径拆为目录前缀与文件名，根目录文件返回空目录前缀。 */
+function splitRelativePath(name: string): { dir: string; base: string } {
+  const slashIdx = name.lastIndexOf('/')
+  if (slashIdx < 0) {
+    return { dir: '', base: name }
+  }
+  return {
+    dir: name.slice(0, slashIdx + 1),
+    base: name.slice(slashIdx + 1),
+  }
+}
 </script>
 
 <template>
@@ -138,7 +150,9 @@ const sourceCounts = computed(() => {
               :aria-label="`选择 ${f.name}`"
               @change="emit('toggle', f.name)"
             />
-            <span class="row-name mono-font" :title="f.name">{{ f.name }}</span>
+            <span class="row-name mono-font" :title="f.name">
+              <span v-if="splitRelativePath(f.name).dir" class="row-dir">{{ splitRelativePath(f.name).dir }}</span><span class="row-base">{{ splitRelativePath(f.name).base }}</span>
+            </span>
           </label>
           <span class="row-source" :class="`src-${f.source}`">{{ SOURCE_META[f.source].label }}</span>
           <span v-if="f.read_only" class="row-lock" title="文件带只读属性">
@@ -371,6 +385,10 @@ const sourceCounts = computed(() => {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.row-dir {
+  color: var(--color-text-muted);
 }
 
 .row-source {

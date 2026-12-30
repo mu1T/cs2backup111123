@@ -80,6 +80,10 @@ func (s *Service) resolveConfigFilePath(accountID, relPath string) (string, erro
 		return "", fmt.Errorf("resolved path outside allowed configuration directory: %s", relPath)
 	}
 
+	if err := verifyNoSymlinkEscape(absBase, absTarget); err != nil {
+		return "", err
+	}
+
 	return absTarget, nil
 }
 
@@ -170,7 +174,8 @@ func (s *Service) SaveConfigFileTextWithReportAndOptions(accountID, relPath, con
 		}
 	}
 
-	return diffConfigFileSave(relPath, oldBytes, []byte(content)), nil
+	normRel := filepath.ToSlash(filepath.Clean(filepath.FromSlash(strings.ReplaceAll(relPath, `\`, "/"))))
+	return diffConfigFileSave(normRel, oldBytes, []byte(content)), nil
 }
 
 // windowsReservedNames 是 Windows 不允许用作文件名的设备名。
