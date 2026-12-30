@@ -553,3 +553,97 @@ func isInsideApps(stack []string) bool {
 	return false
 }
 
+// LaunchOptionsSyncAccountResult reports the per-account outcome of syncing Launch Options.
+type LaunchOptionsSyncAccountResult struct {
+	AccountID  string             `json:"account_id"`
+	Success    bool               `json:"success"`
+	Unchanged  bool               `json:"unchanged"`
+	OldOptions string             `json:"old_options"`
+	NewOptions string             `json:"new_options"`
+	Error      string             `json:"error,omitempty"`
+	Changes    []logger.LogChange `json:"changes,omitempty"`
+}
+
+// LaunchOptionsSyncResult summarizes a cross-account Launch Options sync operation.
+type LaunchOptionsSyncResult struct {
+	Options      string                           `json:"options"`
+	TotalCount   int                              `json:"total_count"`
+	SuccessCount int                              `json:"success_count"`
+	SkippedCount int                              `json:"skipped_count"`
+	FailedCount  int                              `json:"failed_count"`
+	Results      []LaunchOptionsSyncAccountResult `json:"results"`
+}
+
+// SyncLaunchOptions applies sanitized CS2 Launch Options across multiple target accounts atomically.
+// Unchanged accounts are skipped without rewriting localconfig.vdf; per-account write errors are
+// recorded in Results without aborting remaining accounts.
+func (m *LaunchOptionsManager) SyncLaunchOptions(accountIDs []string, options string) (*LaunchOptionsSyncResult, error) {
+	if m.steamPath == "" {
+		return nil, ErrSteamNotFound
+	}
+
+	seen := make(map[string]struct{}, len(accountIDs))
+	targets := make([]string, 0, len(accountIDs))
+	for _, raw := range accountIDs {
+		id := strings.TrimSpace(raw)
+		if id == "" || id == "game_cfg" {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		targets = append(targets, id)
+	}
+	if len(targets) == 0 {
+		return nil, errors.New("请至少选择一个目标账号")
+	}
+
+	sanitized := SanitizeLaunchOptions(options)
+	res := &LaunchOptionsSyncResult{
+		Options:    sanitized,
+		TotalCount: len(targets),
+		Results:    make([]LaunchOptionsSyncAccountResult, 0, len(targets)),
+	}
+
+	for _, aid := range targets {
+		rawOld, _ := m.GetLaunchOptions(aid)
+		oldClean := SanitizeLaunchOptions(rawOld)
+		if oldClean == sanitized {
+			res.SkippedCount++
+			res.Results = append(res.Results, LaunchOptionsSyncAccountResult{
+				AccountID:  aid,
+				Success:    true,
+				Unchanged:  true,
+				OldOptions: oldClean,
+				NewOptions: sanitized,
+			})
+			continue
+		}
+
+		changes, err := m.SetLaunchOptionsWithReport(aid, sanitized)
+		if err != nil {
+			res.FailedCount++
+			res.Results = append(res.Results, LaunchOptionsSyncAccountResult{
+				AccountID:  aid,
+				Success:    false,
+				OldOptions: oldClean,
+				NewOptions: sanitized,
+				Error:      err.Error(),
+			})
+			continue
+		}
+
+		res.SuccessCount++
+		res.Results = append(res.Results, LaunchOptionsSyncAccountResult{
+			AccountID:  aid,
+			Success:    true,
+			OldOptions: oldClean,
+			NewOptions: sanitized,
+			Changes:    changes,
+		})
+	}
+
+	return res, nil
+}
+

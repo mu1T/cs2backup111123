@@ -936,14 +936,17 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 		}
 		maxModTime = maxModTime.UTC().Truncate(time.Second)
 
+		loVal, loCaptured := readLocalDirLaunchOptions(matchedLocal.Dir)
 		opts := PackageOptions{
-			AccountID:       matchedLocal.AccountID,
-			Name:            matchedLocal.Name,
-			IncludeUserdata: true,
-			UserdataDir:     matchedLocal.Dir,
-			IncludeCfg:      hasCfg,
-			CfgDir:          cfgDir,
-			CreatedAt:       maxModTime,
+			AccountID:             matchedLocal.AccountID,
+			Name:                  matchedLocal.Name,
+			IncludeUserdata:       true,
+			UserdataDir:           matchedLocal.Dir,
+			IncludeCfg:            hasCfg,
+			CfgDir:                cfgDir,
+			LaunchOptions:         loVal,
+			LaunchOptionsCaptured: loCaptured,
+			CreatedAt:             maxModTime,
 		}
 
 		if _, err := StreamLANPackage(tmp, opts); err != nil {
@@ -978,6 +981,27 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	http.Error(w, "Backup not found", http.StatusNotFound)
+}
+
+func readLocalDirLaunchOptions(dir string) (string, bool) {
+	type metaPayload struct {
+		LaunchOptions         string `json:"launch_options"`
+		LaunchOptionsCaptured bool   `json:"launch_options_captured"`
+	}
+	for _, name := range []string{"backup_meta.json", "remote_info.json", "metadata.json"} {
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			continue
+		}
+		var payload metaPayload
+		if err := json.Unmarshal(data, &payload); err != nil {
+			continue
+		}
+		if payload.LaunchOptionsCaptured {
+			return payload.LaunchOptions, true
+		}
+	}
+	return "", false
 }
 
 func (s *Server) handleStaticSPA(w http.ResponseWriter, r *http.Request) {

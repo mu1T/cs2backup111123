@@ -306,18 +306,18 @@ func (s *AppService) RestoreUserSelective(targetAccountID, sourceAccountID strin
 	if res != nil {
 		restoreChanges = res.Changes
 	}
-	if backup.IsFullRestoreSelection(categories) {
+	if res != nil && res.Selective {
 		s.LogSuccessDetail(
 			"restore",
 			targetAccountID,
-			fmt.Sprintf("用户 [AccountID %s] Userdata 配置还原成功 (变更明细 %d 项，已生成安全回滚存档)", targetAccountID, len(restoreChanges)),
+			fmt.Sprintf("用户 [AccountID %s] Userdata 选择性还原成功 (范围: %s，变更明细 %d 项，已生成安全回滚存档)", targetAccountID, strings.Join(res.Categories, ", "), len(restoreChanges)),
 			restoreChanges,
 		)
 	} else {
 		s.LogSuccessDetail(
 			"restore",
 			targetAccountID,
-			fmt.Sprintf("用户 [AccountID %s] Userdata 选择性还原成功 (范围: %s，变更明细 %d 项，已生成安全回滚存档)", targetAccountID, strings.Join(categories, ", "), len(restoreChanges)),
+			fmt.Sprintf("用户 [AccountID %s] Userdata 配置还原成功 (变更明细 %d 项，已生成安全回滚存档)", targetAccountID, len(restoreChanges)),
 			restoreChanges,
 		)
 	}
@@ -397,6 +397,28 @@ func (s *AppService) RestoreGameCFG() (int, error) {
 	return count, nil
 }
 
+// GetBackedUpLaunchOptions returns captured Launch Options metadata for all backed-up accounts and remote backups.
+func (s *AppService) GetBackedUpLaunchOptions() ([]backup.BackupLaunchOptionsMeta, error) {
+	s.mu.RLock()
+	svc := s.backupService
+	s.mu.RUnlock()
+	if svc == nil {
+		return []backup.BackupLaunchOptionsMeta{}, nil
+	}
+	return svc.GetBackedUpLaunchOptions()
+}
+
+// GetUserRollbackInfo returns details about an account's rollback point, including whether rollback modifies Launch Options.
+func (s *AppService) GetUserRollbackInfo(accountID string) (*backup.UserRollbackInfo, error) {
+	s.mu.RLock()
+	svc := s.backupService
+	s.mu.RUnlock()
+	if svc == nil {
+		return &backup.UserRollbackInfo{}, nil
+	}
+	return svc.GetUserRollbackInfo(accountID)
+}
+
 // HasUserRollback checks if an automatic pre-restore rollback snapshot exists for the target account.
 func (s *AppService) HasUserRollback(accountID string) bool {
 	s.mu.RLock()
@@ -408,7 +430,8 @@ func (s *AppService) HasUserRollback(accountID string) bool {
 	return svc.HasUserRollback(accountID)
 }
 
-// RollbackUserRestore restores the pre-restore rollback snapshot back to the account's userdata/730 directory.
+// RollbackUserRestore restores the pre-restore rollback snapshot back to the account's userdata/730 directory
+// and restores pre-restore Launch Options if the prior restore modified them.
 func (s *AppService) RollbackUserRestore(accountID string) error {
 	s.mu.RLock()
 	svc := s.backupService
@@ -423,6 +446,24 @@ func (s *AppService) RollbackUserRestore(accountID string) error {
 		return err
 	}
 	s.LogSuccess(fmt.Sprintf("成功撤销账号 [%s] 的还原，已恢复至操作前的配置状态", accountID))
+	return nil
+}
+
+// RollbackUserRestoreSkipLaunchOptions restores only the pre-restore userdata/730 files without touching Launch Options.
+func (s *AppService) RollbackUserRestoreSkipLaunchOptions(accountID string) error {
+	s.mu.RLock()
+	svc := s.backupService
+	s.mu.RUnlock()
+	if svc == nil {
+		return fmt.Errorf("backup service not initialized")
+	}
+
+	s.LogInfo(fmt.Sprintf("开始撤销账号 [%s] 的配置还原（跳过启动项）...", accountID))
+	if err := svc.RollbackUserRestoreSkipLaunchOptions(accountID); err != nil {
+		s.LogError(fmt.Sprintf("撤销还原账号 [%s] 失败: %v", accountID, err))
+		return err
+	}
+	s.LogSuccess(fmt.Sprintf("已撤销账号 [%s] 的其余配置还原（保留当前启动项未改）", accountID))
 	return nil
 }
 

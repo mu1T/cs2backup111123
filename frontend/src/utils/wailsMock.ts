@@ -5,6 +5,9 @@ import type {
   LogEntry,
   UserCardInfo,
   SnapshotInfo,
+  BackupLaunchOptionsMeta,
+  UserRollbackInfo,
+  LaunchOptionsSyncResult,
   RestoreResult,
   FileDiffItem,
   DiffResult,
@@ -356,6 +359,56 @@ export const mockGetLaunchOptions = (accountID: string): string => mockLaunchOpt
 export const mockSetLaunchOptions = (accountID: string, options: string): void => {
   mockLaunchOptions[accountID] = options
 }
+export const mockSyncLaunchOptions = (accountIDs: string[], options: string): LaunchOptionsSyncResult => {
+  const sanitized = options.replace(/\s+/g, ' ').trim()
+  const unique = [...new Set(accountIDs.filter((id) => id && id !== 'game_cfg'))]
+  let successCount = 0
+  let skippedCount = 0
+  const results = unique.map((accountID) => {
+    const oldVal = (mockLaunchOptions[accountID] || '').replace(/\s+/g, ' ').trim()
+    if (oldVal === sanitized) {
+      skippedCount++
+      return {
+        account_id: accountID,
+        success: true,
+        unchanged: true,
+        old_options: oldVal,
+        new_options: sanitized,
+      }
+    }
+    mockLaunchOptions[accountID] = sanitized
+    successCount++
+    return {
+      account_id: accountID,
+      success: true,
+      unchanged: false,
+      old_options: oldVal,
+      new_options: sanitized,
+    }
+  })
+  return {
+    options: sanitized,
+    total_count: unique.length,
+    success_count: successCount,
+    skipped_count: skippedCount,
+    failed_count: 0,
+    results,
+  }
+}
+
+export const mockGetBackedUpLaunchOptions = (): BackupLaunchOptionsMeta[] =>
+  mockGetBackedUpAccounts().map((accountID) => ({
+    account_id: accountID,
+    launch_options: mockLaunchOptions[accountID] || '',
+    launch_options_captured: true,
+  }))
+
+export const mockGetUserRollbackInfo = (_accountID: string): UserRollbackInfo => ({
+  has_rollback: false,
+  has_files_rollback: false,
+  has_launch_options: false,
+  previous_launch_options: '',
+})
 
 // Video Settings and Presets mock state & implementations
 

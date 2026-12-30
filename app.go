@@ -604,6 +604,16 @@ func (a *App) RestoreGameCFG() (int, error) {
 	return a.appService.RestoreGameCFG()
 }
 
+// GetBackedUpLaunchOptions returns Launch Options capture metadata for all backed-up accounts and remote backups
+func (a *App) GetBackedUpLaunchOptions() ([]backup.BackupLaunchOptionsMeta, error) {
+	return a.appService.GetBackedUpLaunchOptions()
+}
+
+// GetUserRollbackInfo returns details about an account's pre-restore rollback point
+func (a *App) GetUserRollbackInfo(accountID string) (*backup.UserRollbackInfo, error) {
+	return a.appService.GetUserRollbackInfo(accountID)
+}
+
 // HasUserRollback checks if an automatic pre-restore rollback snapshot exists for the target account
 func (a *App) HasUserRollback(accountID string) bool {
 	return a.appService.HasUserRollback(accountID)
@@ -612,6 +622,11 @@ func (a *App) HasUserRollback(accountID string) bool {
 // RollbackUserRestore restores the pre-restore rollback snapshot back to the account's userdata/730 directory
 func (a *App) RollbackUserRestore(accountID string) error {
 	return a.appService.RollbackUserRestore(accountID)
+}
+
+// RollbackUserRestoreSkipLaunchOptions restores only the pre-restore userdata/730 files without touching Launch Options
+func (a *App) RollbackUserRestoreSkipLaunchOptions(accountID string) error {
+	return a.appService.RollbackUserRestoreSkipLaunchOptions(accountID)
 }
 
 // HasGameCFGRollback checks if an automatic pre-restore rollback snapshot exists for the global game CFG
@@ -743,6 +758,11 @@ func (a *App) GetLaunchOptions(accountID string) (string, error) {
 // SetLaunchOptions updates CS2 launch options for an account
 func (a *App) SetLaunchOptions(accountID, options string) error {
 	return a.appService.SetLaunchOptions(accountID, options)
+}
+
+// SyncLaunchOptions applies sanitized CS2 launch options across multiple target accounts atomically
+func (a *App) SyncLaunchOptions(accountIDs []string, options string) (*steam.LaunchOptionsSyncResult, error) {
+	return a.appService.SyncLaunchOptions(accountIDs, options)
 }
 
 // Video Settings and Presets bindings

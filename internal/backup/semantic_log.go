@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"cs2backup/internal/logger"
+	"cs2backup/internal/steam"
 	"cs2backup/internal/vcfg"
 	"cs2backup/internal/video"
 )
@@ -277,6 +278,15 @@ func DiffSnapshotWithPrevious(prev, curr *SnapshotInfo) []logger.LogChange {
 				Note:   "首次快照归档",
 			})
 		}
+		if curr.LaunchOptionsCaptured && curr.LaunchOptions != "" {
+			changes = append(changes, logger.LogChange{
+				Kind:     "kv",
+				Action:   "add",
+				Key:      "Apps/730/LaunchOptions",
+				NewValue: curr.LaunchOptions,
+				Note:     "首次快照归档",
+			})
+		}
 		return changes
 	}
 
@@ -320,6 +330,9 @@ func DiffSnapshotWithPrevious(prev, curr *SnapshotInfo) []logger.LogChange {
 				Note:   "文件内容已变更",
 			})
 		}
+	}
+	if prev.LaunchOptionsCaptured && curr.LaunchOptionsCaptured && prev.LaunchOptions != curr.LaunchOptions {
+		changes = append(changes, steam.DiffLaunchOptions(prev.LaunchOptions, curr.LaunchOptions)...)
 	}
 	return changes
 }

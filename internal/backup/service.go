@@ -410,7 +410,8 @@ func (s *Service) RestoreUserSelective(targetAccountID, sourceAccountID string, 
 	return err
 }
 
-// RestoreUserSelectiveWithReport restores userdata/730 and returns file-level and semantic command/key-value changes.
+// RestoreUserSelectiveWithReport restores userdata/730 (and captured Launch Options when selected)
+// and returns file-level and semantic command/key-value changes.
 func (s *Service) RestoreUserSelectiveWithReport(targetAccountID, sourceAccountID string, categories []string) (*RestoreResult, error) {
 	if targetAccountID == "" {
 		return nil, errors.New("target account ID cannot be empty")
@@ -419,7 +420,7 @@ func (s *Service) RestoreUserSelectiveWithReport(targetAccountID, sourceAccountI
 		sourceAccountID = targetAccountID
 	}
 
-	selected, canonical, isFull, err := normalizeRestoreCategories(categories)
+	sel, err := parseRestoreSelection(categories)
 	if err != nil {
 		return nil, err
 	}
@@ -448,55 +449,100 @@ func (s *Service) RestoreUserSelectiveWithReport(targetAccountID, sourceAccountI
 		return nil, fmt.Errorf("恢复源不存在: %s", src)
 	}
 
+	// Capture source mirror/remote launch options BEFORE refreshing target mirror.
+	srcLO, srcLOCaptured := LoadMirrorLaunchOptions(bp, sourceAccountID)
+
 	dst := filepath.Join(sp, "userdata", targetAccountID, "730")
-	restoredFiles, changes := collectRestoreChanges(src, dst, selected)
 	rollbackDir := filepath.Join(bp, "restore_originals", "user_730", targetAccountID)
 
+	var restoredFiles []string
+	var changes []logger.LogChange
+	if sel.hasAnyFileCategory {
+		restoredFiles, changes = collectRestoreChanges(src, dst, sel.selectedFiles)
+	}
+
 	var dropped []string
+	filesModified := false
 	// Save rollback point and automatic pre-restore snapshot of existing destination data if present.
 	if fi, err := os.Stat(dst); err == nil && fi.IsDir() {
-		if _, err := os.Stat(rollbackDir); err == nil {
-			_ = os.RemoveAll(rollbackDir)
-		}
-		if err := CopyDir(dst, rollbackDir); err != nil {
-			return nil, fmt.Errorf("failed to create rollback snapshot at %s: %w", rollbackDir, err)
-		}
 		var snapErr error
 		_, dropped, snapErr = createSnapshotInternal(sp, bp, targetAccountID, "还原前自动留底", keep, false)
 		if snapErr != nil {
 			return nil, fmt.Errorf("还原前自动历史版本留底失败，已中止: %w", snapErr)
 		}
-		if isFull {
-			if err := os.RemoveAll(dst); err != nil {
-				return nil, fmt.Errorf("failed to clear destination directory %s: %w", dst, err)
+		if sel.hasAnyFileCategory {
+			if _, rbErr := os.Stat(rollbackDir); rbErr == nil {
+				_ = os.RemoveAll(rollbackDir)
+			}
+			if err := CopyDir(dst, rollbackDir); err != nil {
+				return nil, fmt.Errorf("failed to create rollback snapshot at %s: %w", rollbackDir, err)
+			}
+			filesModified = true
+			if sel.isFullFiles {
+				if err := os.RemoveAll(dst); err != nil {
+					return nil, fmt.Errorf("failed to clear destination directory %s: %w", dst, err)
+				}
+			}
+		} else {
+			_ = os.RemoveAll(rollbackDir)
+		}
+	} else {
+		_ = os.RemoveAll(rollbackDir)
+	}
+
+	if sel.hasAnyFileCategory {
+		if sel.isFullFiles {
+			if err := CopyDir(src, dst); err != nil {
+				return nil, err
+			}
+		} else {
+			if err := CopyDirFiltered(src, dst, sel.selectedFiles); err != nil {
+				return nil, err
 			}
 		}
 	}
 
-	if isFull {
-		if err := CopyDir(src, dst); err != nil {
-			return nil, err
-		}
-	} else {
-		if err := CopyDirFiltered(src, dst, selected); err != nil {
-			return nil, err
-		}
+	loRestored, loModified, loSkipped, prevLO, loChanges, loErr := applyRestoredLaunchOptions(
+		sp, targetAccountID, srcLO, srcLOCaptured, sel.includeLaunchOptions,
+	)
+	if loErr != nil {
+		return nil, loErr
 	}
+	changes = append(changes, loChanges...)
+
+	_ = saveUserRollbackMetadata(bp, targetAccountID, UserRollbackMetadata{
+		FilesModified:         filesModified,
+		LaunchOptionsModified: loModified,
+		PreviousLaunchOptions: prevLO,
+	})
 
 	// Keep userdata_backup/<target>/730 mirror in sync with the restored live state so
 	// LAN sharing and change detection do not drift against stale pre-restore data.
-	legacyDst := filepath.Join(bp, "userdata_backup", targetAccountID, "730")
-	if err := syncLegacyMirrorAtomic(dst, legacyDst); err != nil {
-		return nil, fmt.Errorf("还原成功但刷新镜像失败: %w", err)
+	if sel.hasAnyFileCategory {
+		legacyDst := filepath.Join(bp, "userdata_backup", targetAccountID, "730")
+		if err := syncLegacyMirrorAtomic(dst, legacyDst); err != nil {
+			return nil, fmt.Errorf("还原成功但刷新镜像失败: %w", err)
+		}
+	}
+	postLO, postCaptured := captureAccountLaunchOptions(sp, targetAccountID)
+	if postCaptured {
+		_ = writeMirrorMetadata(bp, targetAccountID, "", postLO, true)
 	}
 
-	return &RestoreResult{
-		DroppedVersions: dropped,
-		Selective:       !isFull,
-		Categories:      canonical,
-		RestoredFiles:   restoredFiles,
-		Changes:         changes,
-	}, nil
+	canonical, selective := sel.resolvedResultCategories(srcLOCaptured)
+	res := &RestoreResult{
+		DroppedVersions:       dropped,
+		Selective:             selective,
+		Categories:            canonical,
+		RestoredFiles:         restoredFiles,
+		Changes:               changes,
+		LaunchOptionsRestored: loRestored,
+		LaunchOptionsSkipped:  loSkipped,
+	}
+	if loRestored {
+		res.LaunchOptionsValue = srcLO
+	}
+	return res, nil
 }
 
 // BackupGameCFG backs up CS2 game configuration files according to the specified mode ("all", "custom", "selected").
@@ -821,19 +867,23 @@ func (s *Service) restoreGameCFFromWithReport(cfgDir, bp, srcDir string) (int, [
 
 // HasUserRollback checks if an automatic pre-restore rollback snapshot exists for the target account.
 func (s *Service) HasUserRollback(accountID string) bool {
-	s.mu.RLock()
-	bp := s.backupPath
-	s.mu.RUnlock()
-	if bp == "" {
-		return false
-	}
-	rollbackDir := filepath.Join(bp, "restore_originals", "user_730", accountID)
-	fi, err := os.Stat(rollbackDir)
-	return err == nil && fi.IsDir()
+	info, err := s.GetUserRollbackInfo(accountID)
+	return err == nil && info != nil && info.HasRollback
 }
 
-// RollbackUserRestore restores the pre-restore rollback snapshot back to the account's userdata/730 directory.
+// RollbackUserRestore restores the pre-restore rollback snapshot back to the account's userdata/730 directory
+// and restores pre-restore Launch Options when the prior restore modified them.
 func (s *Service) RollbackUserRestore(accountID string) error {
+	return s.rollbackUserRestoreInternal(accountID, true)
+}
+
+// RollbackUserRestoreSkipLaunchOptions restores only the pre-restore userdata/730 files,
+// leaving localconfig.vdf Launch Options untouched (safe when Steam is running).
+func (s *Service) RollbackUserRestoreSkipLaunchOptions(accountID string) error {
+	return s.rollbackUserRestoreInternal(accountID, false)
+}
+
+func (s *Service) rollbackUserRestoreInternal(accountID string, restoreLaunchOptions bool) error {
 	unlock := s.lockAccount(accountID)
 	defer unlock()
 
@@ -847,19 +897,41 @@ func (s *Service) RollbackUserRestore(accountID string) error {
 	}
 
 	rollbackDir := filepath.Join(bp, "restore_originals", "user_730", accountID)
-	fi, err := os.Stat(rollbackDir)
-	if err != nil || !fi.IsDir() {
+	fi, statErr := os.Stat(rollbackDir)
+	hasFiles := statErr == nil && fi.IsDir()
+	meta := loadUserRollbackMetadata(bp, accountID)
+	hasLO := meta != nil && meta.LaunchOptionsModified
+
+	if !hasFiles && (!restoreLaunchOptions || !hasLO) {
 		return fmt.Errorf("未找到账号 [%s] 的恢复前回退备份", accountID)
 	}
 
-	dst := filepath.Join(sp, "userdata", accountID, "730")
-	if _, err := os.Stat(dst); err == nil {
-		if err := os.RemoveAll(dst); err != nil {
-			return fmt.Errorf("failed to clear destination directory %s: %w", dst, err)
+	if hasFiles {
+		dst := filepath.Join(sp, "userdata", accountID, "730")
+		if _, err := os.Stat(dst); err == nil {
+			if err := os.RemoveAll(dst); err != nil {
+				return fmt.Errorf("failed to clear destination directory %s: %w", dst, err)
+			}
+		}
+		if err := CopyDir(rollbackDir, dst); err != nil {
+			return err
+		}
+		legacyDst := filepath.Join(bp, "userdata_backup", accountID, "730")
+		_ = syncLegacyMirrorAtomic(dst, legacyDst)
+	}
+
+	if restoreLaunchOptions && hasLO {
+		mgr := steam.NewLaunchOptionsManager(sp)
+		if err := mgr.SetLaunchOptions(accountID, meta.PreviousLaunchOptions); err != nil {
+			return fmt.Errorf("回退启动项失败: %w", err)
 		}
 	}
 
-	return CopyDir(rollbackDir, dst)
+	postLO, postCaptured := captureAccountLaunchOptions(sp, accountID)
+	if postCaptured {
+		_ = writeMirrorMetadata(bp, accountID, "", postLO, true)
+	}
+	return nil
 }
 
 // HasGameCFGRollback checks if an automatic pre-restore rollback snapshot exists for the global CS2 game CFG.

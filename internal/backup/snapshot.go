@@ -20,14 +20,16 @@ import (
 
 // SnapshotInfo holds metadata for a single snapshot of user configuration.
 type SnapshotInfo struct {
-	ID         string            `json:"id"`
-	AccountID  string            `json:"account_id"`
-	CreatedAt  string            `json:"created_at"`
-	Note       string            `json:"note"`
-	Pinned     bool              `json:"pinned"`
-	TotalFiles int               `json:"total_files"`
-	TotalBytes int64             `json:"total_bytes"`
-	FileHashes map[string]string `json:"file_hashes"` // relPath -> sha256
+	ID                    string            `json:"id"`
+	AccountID             string            `json:"account_id"`
+	CreatedAt             string            `json:"created_at"`
+	Note                  string            `json:"note"`
+	Pinned                bool              `json:"pinned"`
+	TotalFiles            int               `json:"total_files"`
+	TotalBytes            int64             `json:"total_bytes"`
+	FileHashes            map[string]string `json:"file_hashes"` // relPath -> sha256
+	LaunchOptions         string            `json:"launch_options"`
+	LaunchOptionsCaptured bool              `json:"launch_options_captured"`
 }
 
 // SnapshotManifest tracks all snapshots for a specific account.
@@ -382,14 +384,18 @@ func createSnapshotInternalWithDiff(steamPath, backupPath, accountID, note strin
 		return nil, nil, nil, err
 	}
 
+	launchOpts, launchCaptured := captureAccountLaunchOptions(steamPath, accountID)
+
 	snapInfo := SnapshotInfo{
-		ID:         snapID,
-		AccountID:  accountID,
-		CreatedAt:  time.Now().Format(time.RFC3339),
-		Note:       note,
-		TotalFiles: totalFiles,
-		TotalBytes: totalBytes,
-		FileHashes: fileHashes,
+		ID:                    snapID,
+		AccountID:             accountID,
+		CreatedAt:             time.Now().Format(time.RFC3339),
+		Note:                  note,
+		TotalFiles:            totalFiles,
+		TotalBytes:            totalBytes,
+		FileHashes:            fileHashes,
+		LaunchOptions:         launchOpts,
+		LaunchOptionsCaptured: launchCaptured,
 	}
 
 	m.Snapshots = append([]SnapshotInfo{snapInfo}, m.Snapshots...)
@@ -402,6 +408,9 @@ func createSnapshotInternalWithDiff(steamPath, backupPath, accountID, note strin
 		legacyDst := filepath.Join(backupPath, "userdata_backup", accountID, "730")
 		if err := syncLegacyMirrorAtomic(targetDir, legacyDst); err != nil {
 			return nil, nil, nil, fmt.Errorf("快照已创建但刷新镜像失败: %w", err)
+		}
+		if err := writeMirrorMetadata(backupPath, accountID, snapID, launchOpts, launchCaptured); err != nil {
+			return nil, nil, nil, fmt.Errorf("快照已创建但写入镜像元数据失败: %w", err)
 		}
 	}
 
@@ -457,48 +466,102 @@ func RestoreSnapshot(steamPath, backupPath, targetAccountID, snapshotID string) 
 }
 
 // RestoreSnapshotSelective creates a pre-restore rollback then restores either all files
-// (when categories is empty or contains all 5 categories) or only files matching categories.
+// (when categories is empty or contains all 5 file categories) or only files matching categories,
+// plus captured Launch Options when selected.
 func RestoreSnapshotSelective(steamPath, backupPath, targetAccountID, snapshotID string, categories []string) error {
+	_, err := restoreSnapshotSelectiveCore(steamPath, backupPath, targetAccountID, snapshotID, categories)
+	return err
+}
+
+func restoreSnapshotSelectiveCore(steamPath, backupPath, targetAccountID, snapshotID string, categories []string) (*RestoreResult, error) {
 	if steamPath == "" || backupPath == "" {
-		return errors.New("steam path and backup path must be configured")
+		return nil, errors.New("steam path and backup path must be configured")
 	}
 	if targetAccountID == "" || snapshotID == "" {
-		return errors.New("target account ID and snapshot ID cannot be empty")
+		return nil, errors.New("target account ID and snapshot ID cannot be empty")
 	}
 
-	selected, _, isFull, err := normalizeRestoreCategories(categories)
+	sel, err := parseRestoreSelection(categories)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	snapDir := filepath.Join(backupPath, "snapshots", targetAccountID, snapshotID)
 	fi, err := os.Stat(snapDir)
 	if err != nil || !fi.IsDir() {
-		return fmt.Errorf("快照不存在: %s", snapDir)
+		return nil, fmt.Errorf("快照不存在: %s", snapDir)
 	}
 
+	srcLO, srcLOCaptured := LoadSnapshotLaunchOptions(backupPath, targetAccountID, snapshotID)
 	dst := filepath.Join(steamPath, "userdata", targetAccountID, "730")
 	rollbackDir := filepath.Join(backupPath, "restore_originals", "user_730", targetAccountID)
 
-	// Save rollback point of existing destination data if present
-	if fi, err := os.Stat(dst); err == nil && fi.IsDir() {
-		if _, err := os.Stat(rollbackDir); err == nil {
+	var restoredFiles []string
+	var changes []logger.LogChange
+	filesModified := false
+
+	if sel.hasAnyFileCategory {
+		restoredFiles, changes = collectRestoreChanges(snapDir, dst, sel.selectedFiles)
+
+		// Save rollback point of existing destination data if present
+		if dstFi, statErr := os.Stat(dst); statErr == nil && dstFi.IsDir() {
+			if _, rbErr := os.Stat(rollbackDir); rbErr == nil {
+				_ = os.RemoveAll(rollbackDir)
+			}
+			if err := CopyDir(dst, rollbackDir); err != nil {
+				return nil, fmt.Errorf("failed to create rollback snapshot at %s: %w", rollbackDir, err)
+			}
+			filesModified = true
+			if sel.isFullFiles {
+				if err := os.RemoveAll(dst); err != nil {
+					return nil, fmt.Errorf("failed to clear destination directory %s: %w", dst, err)
+				}
+			}
+		} else {
 			_ = os.RemoveAll(rollbackDir)
 		}
-		if err := CopyDir(dst, rollbackDir); err != nil {
-			return fmt.Errorf("failed to create rollback snapshot at %s: %w", rollbackDir, err)
-		}
-		if isFull {
-			if err := os.RemoveAll(dst); err != nil {
-				return fmt.Errorf("failed to clear destination directory %s: %w", dst, err)
+
+		if sel.isFullFiles {
+			if err := CopyDir(snapDir, dst); err != nil {
+				return nil, err
+			}
+		} else {
+			if err := CopyDirFiltered(snapDir, dst, sel.selectedFiles); err != nil {
+				return nil, err
 			}
 		}
+	} else {
+		// Launch-options-only restore: clear stale file rollback dir so rollback only reverts launch options
+		_ = os.RemoveAll(rollbackDir)
 	}
 
-	if isFull {
-		return CopyDir(snapDir, dst)
+	loRestored, loModified, loSkipped, prevLO, loChanges, loErr := applyRestoredLaunchOptions(
+		steamPath, targetAccountID, srcLO, srcLOCaptured, sel.includeLaunchOptions,
+	)
+	if loErr != nil {
+		return nil, loErr
 	}
-	return CopyDirFiltered(snapDir, dst, selected)
+	changes = append(changes, loChanges...)
+
+	_ = saveUserRollbackMetadata(backupPath, targetAccountID, UserRollbackMetadata{
+		FilesModified:         filesModified,
+		LaunchOptionsModified: loModified,
+		PreviousLaunchOptions: prevLO,
+	})
+
+	canonical, selective := sel.resolvedResultCategories(srcLOCaptured)
+	res := &RestoreResult{
+		Selective:             selective,
+		Categories:            canonical,
+		RestoredFiles:         restoredFiles,
+		Changes:               changes,
+		LaunchOptionsRestored: loRestored,
+		LaunchOptionsSkipped:  loSkipped,
+	}
+	if loRestored {
+		res.LaunchOptionsValue = srcLO
+	}
+	return res, nil
 }
 
 // DeleteSnapshot removes the snapshot folder and updates manifest.json.
@@ -627,7 +690,7 @@ func RestoreVersion(steamPath, backupPath, accountID, versionID string, keep int
 }
 
 // RestoreVersionSelective restores a historical version either in full or for selected categories.
-// It always creates a pre-restore snapshot and rollback archive before modifying live files.
+// It always creates a pre-restore snapshot and rollback archive before modifying live files or Launch Options.
 func RestoreVersionSelective(steamPath, backupPath, accountID, versionID string, keep int, categories []string) (*RestoreResult, error) {
 	if steamPath == "" || backupPath == "" {
 		return nil, errors.New("steam path and backup path must be configured")
@@ -636,7 +699,7 @@ func RestoreVersionSelective(steamPath, backupPath, accountID, versionID string,
 		return nil, errors.New("account ID and version ID cannot be empty")
 	}
 
-	selected, canonical, isFull, err := normalizeRestoreCategories(categories)
+	sel, err := parseRestoreSelection(categories)
 	if err != nil {
 		return nil, err
 	}
@@ -645,9 +708,6 @@ func RestoreVersionSelective(steamPath, backupPath, accountID, versionID string,
 	if fi, err := os.Stat(versionDir); err != nil || !fi.IsDir() {
 		return nil, fmt.Errorf("版本不存在: %s", versionID)
 	}
-
-	liveDst := filepath.Join(steamPath, "userdata", accountID, "730")
-	restoredFiles, changes := collectRestoreChanges(versionDir, liveDst, selected)
 
 	// 1. 还原前留底：这一步失败就不该继续，否则还原不可撤销。
 	_, dropped, err := createSnapshotInternal(
@@ -660,27 +720,29 @@ func RestoreVersionSelective(steamPath, backupPath, accountID, versionID string,
 		dropped = []string{}
 	}
 
-	result := &RestoreResult{
-		DroppedVersions: dropped,
-		Selective:       !isFull,
-		Categories:      canonical,
-		RestoredFiles:   restoredFiles,
-		Changes:         changes,
+	// 2. 还原文件与启动项（同时写 restore_originals 回退目录与回退元数据）。
+	result, err := restoreSnapshotSelectiveCore(steamPath, backupPath, accountID, versionID, categories)
+	if result != nil {
+		result.DroppedVersions = dropped
 	}
-
-	// 2. 还原文件。RestoreSnapshotSelective 自己会再往 restore_originals 写一份兼容备份。
-	if err := RestoreSnapshotSelective(steamPath, backupPath, accountID, versionID, categories); err != nil {
+	if err != nil {
 		return result, err
 	}
 
 	// 3. 镜像刷到还原后的实际状态——局域网共享打的包要跟着变。
-	mirrorSrc := versionDir
-	if !isFull {
-		mirrorSrc = filepath.Join(steamPath, "userdata", accountID, "730")
+	if sel.hasAnyFileCategory {
+		mirrorSrc := versionDir
+		if !sel.isFullFiles {
+			mirrorSrc = filepath.Join(steamPath, "userdata", accountID, "730")
+		}
+		legacyDst := filepath.Join(backupPath, "userdata_backup", accountID, "730")
+		if err := syncLegacyMirrorAtomic(mirrorSrc, legacyDst); err != nil {
+			return result, fmt.Errorf("还原成功但刷新镜像失败: %w", err)
+		}
 	}
-	legacyDst := filepath.Join(backupPath, "userdata_backup", accountID, "730")
-	if err := syncLegacyMirrorAtomic(mirrorSrc, legacyDst); err != nil {
-		return result, fmt.Errorf("还原成功但刷新镜像失败: %w", err)
+	postLO, postCaptured := captureAccountLaunchOptions(steamPath, accountID)
+	if postCaptured {
+		_ = writeMirrorMetadata(backupPath, accountID, versionID, postLO, true)
 	}
 
 	return result, nil

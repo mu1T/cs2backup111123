@@ -5,12 +5,15 @@ const h = vi.hoisted(() => ({
   getSnapshots: vi.fn(),
   createSnapshot: vi.fn(),
   restoreVersion: vi.fn(),
+  restoreVersionSelective: vi.fn(),
   deleteSnapshot: vi.fn(),
   compareSnapshot: vi.fn(),
   updateSnapshotNote: vi.fn(),
   toggleSnapshotPin: vi.fn(),
   compareSnapshots: vi.fn(),
   isCS2Running: vi.fn(),
+  isSteamRunning: vi.fn(),
+  shutdownSteam: vi.fn(),
 }))
 
 vi.mock('../utils/wails', () => h)
@@ -26,6 +29,7 @@ function setup() {
   const confirm = vi.fn()
   const reloadBackedUpAccounts = vi.fn(async () => undefined)
   const reloadAccountDetail = vi.fn(async () => undefined)
+  const markSteamStopped = vi.fn()
   const api = useSnapshots({
     showMessage,
     logAction,
@@ -33,8 +37,9 @@ function setup() {
     confirm,
     reloadBackedUpAccounts,
     reloadAccountDetail,
+    markSteamStopped,
   })
-  return { api, showMessage, logAction, setBusy, confirm, reloadBackedUpAccounts, reloadAccountDetail }
+  return { api, showMessage, logAction, setBusy, confirm, reloadBackedUpAccounts, reloadAccountDetail, markSteamStopped }
 }
 
 describe('useSnapshots', () => {
@@ -193,6 +198,49 @@ describe('useSnapshots', () => {
       api.restore('123', SNAP)
       await confirm.mock.calls[0][0].onConfirm()
       expect(confirm).toHaveBeenCalledTimes(1)
+      expect(h.restoreVersion).toHaveBeenCalledWith('123', 'snap_1')
+    })
+
+    it('快照已采集启动项且 Steam 运行中时，提供跳过启动项或关闭 Steam 后完整还原两项选择', async () => {
+      const capturedSnap: SnapshotInfo = {
+        ...SNAP,
+        launch_options: '-freq 240',
+        launch_options_captured: true,
+      }
+      h.isSteamRunning.mockResolvedValue(true)
+      h.isCS2Running.mockResolvedValue(false)
+      h.restoreVersionSelective.mockResolvedValue({
+        dropped_versions: [],
+        selective: true,
+        categories: ['keys', 'convars', 'video', 'machine', 'other'],
+      })
+      h.restoreVersion.mockResolvedValue(undefined)
+      h.shutdownSteam.mockResolvedValue(undefined)
+      const { api, confirm, markSteamStopped } = setup()
+
+      // 1. 选择「跳过启动项，仅还原其余配置」
+      api.restore('123', capturedSnap)
+      confirm.mockImplementationOnce((opts) => {
+        expect(opts.secondaryText).toBe('跳过启动项，仅还原其余配置')
+        expect(opts.confirmText).toBe('关闭 Steam 后完整还原')
+        opts.onSecondary?.()
+      })
+      await confirm.mock.calls[0][0].onConfirm()
+      expect(h.shutdownSteam).not.toHaveBeenCalled()
+      expect(h.restoreVersionSelective).toHaveBeenCalledWith('123', 'snap_1', [
+        'keys',
+        'convars',
+        'video',
+        'machine',
+        'other',
+      ])
+
+      // 2. 选择「关闭 Steam 后完整还原」
+      api.restore('123', capturedSnap)
+      confirm.mockImplementationOnce((opts) => opts.onConfirm?.())
+      await confirm.mock.calls[2][0].onConfirm()
+      expect(h.shutdownSteam).toHaveBeenCalledTimes(1)
+      expect(markSteamStopped).toHaveBeenCalledTimes(1)
       expect(h.restoreVersion).toHaveBeenCalledWith('123', 'snap_1')
     })
   })

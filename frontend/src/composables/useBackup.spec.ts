@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const h = vi.hoisted(() => ({
   getBackedUpAccounts: vi.fn(),
+  getBackedUpLaunchOptions: vi.fn(),
   previewBackupPrune: vi.fn(),
   applyBackupPrune: vi.fn(),
   getRemoteBackups: vi.fn(),
@@ -11,9 +12,13 @@ const h = vi.hoisted(() => ({
   restoreSnapshot: vi.fn(),
   restoreVersionSelective: vi.fn(),
   rollbackUserRestore: vi.fn(),
+  rollbackUserRestoreSkipLaunchOptions: vi.fn(),
+  getUserRollbackInfo: vi.fn(),
   hasUserRollback: vi.fn(),
   hasGameCFGRollback: vi.fn(),
   isCS2Running: vi.fn(),
+  isSteamRunning: vi.fn(),
+  shutdownSteam: vi.fn(),
 }))
 
 vi.mock('../utils/wails', () => h)
@@ -27,8 +32,17 @@ function setup() {
   const confirm = vi.fn()
   const reloadSnapshots = vi.fn(async () => undefined)
   const reloadAccountDetail = vi.fn(async () => undefined)
-  const api = useBackup({ showMessage, logAction, setBusy, confirm, reloadSnapshots, reloadAccountDetail })
-  return { api, showMessage, logAction, setBusy, confirm, reloadSnapshots, reloadAccountDetail }
+  const markSteamStopped = vi.fn()
+  const api = useBackup({
+    showMessage,
+    logAction,
+    setBusy,
+    confirm,
+    reloadSnapshots,
+    reloadAccountDetail,
+    markSteamStopped,
+  })
+  return { api, showMessage, logAction, setBusy, confirm, reloadSnapshots, reloadAccountDetail, markSteamStopped }
 }
 
 describe('useBackup', () => {
@@ -409,5 +423,137 @@ describe('useBackup 存量收敛', () => {
     const { api, confirm } = setup()
     await expect(api.offerPrune('123', 10)).resolves.toBeUndefined()
     expect(confirm).not.toHaveBeenCalled()
+  })
+})
+
+describe('useBackup 启动项还原与撤销 Steam 运行保护', () => {
+  beforeEach(() => {
+    Object.values(h).forEach((fn) => fn.mockReset())
+  })
+
+  it('勾选启动项且 Steam 运行中时，选择「跳过启动项，仅还原其余配置」不关 Steam 且移除 launch_options', async () => {
+    h.isSteamRunning.mockResolvedValue(true)
+    h.isCS2Running.mockResolvedValue(false)
+    h.restoreVersionSelective.mockResolvedValue({
+      dropped_versions: [],
+      selective: true,
+      categories: ['keys', 'convars', 'video', 'machine', 'other'],
+      launch_options_restored: false,
+      launch_options_skipped: true,
+    })
+    h.hasUserRollback.mockResolvedValue(true)
+    h.hasGameCFGRollback.mockResolvedValue(false)
+    const { api, confirm, showMessage } = setup()
+
+    confirm.mockImplementationOnce((opts) => {
+      expect(opts.secondaryText).toBe('跳过启动项，仅还原其余配置')
+      expect(opts.confirmText).toBe('关闭 Steam 后完整还原')
+      opts.onSecondary?.()
+    })
+
+    await api.confirmRestore('123', {
+      type: 'snapshot',
+      sourceId: 'snap1',
+      categories: ['keys', 'convars', 'video', 'machine', 'other', 'launch_options'],
+    })
+
+    expect(h.shutdownSteam).not.toHaveBeenCalled()
+    expect(h.restoreVersionSelective).toHaveBeenCalledWith('123', 'snap1', [
+      'keys',
+      'convars',
+      'video',
+      'machine',
+      'other',
+    ])
+    expect(showMessage).toHaveBeenCalledWith(expect.stringContaining('已跳过启动项'))
+  })
+
+  it('勾选启动项且 Steam 运行中时，选择「关闭 Steam 后完整还原」先关 Steam 再完整还原', async () => {
+    h.isSteamRunning.mockResolvedValue(true)
+    h.isCS2Running.mockResolvedValue(false)
+    h.shutdownSteam.mockResolvedValue(undefined)
+    h.restoreVersionSelective.mockResolvedValue({
+      dropped_versions: [],
+      selective: false,
+      categories: ['keys', 'convars', 'video', 'machine', 'other', 'launch_options'],
+      launch_options_restored: true,
+    })
+    h.hasUserRollback.mockResolvedValue(true)
+    h.hasGameCFGRollback.mockResolvedValue(false)
+    const { api, confirm, markSteamStopped } = setup()
+
+    confirm.mockImplementationOnce((opts) => opts.onConfirm?.())
+
+    await api.confirmRestore('123', {
+      type: 'snapshot',
+      sourceId: 'snap1',
+      categories: ['keys', 'convars', 'video', 'machine', 'other', 'launch_options'],
+    })
+
+    expect(h.shutdownSteam).toHaveBeenCalledTimes(1)
+    expect(markSteamStopped).toHaveBeenCalledTimes(1)
+    expect(h.restoreVersionSelective).toHaveBeenCalledWith('123', 'snap1', [
+      'keys',
+      'convars',
+      'video',
+      'machine',
+      'other',
+      'launch_options',
+    ])
+  })
+
+  it('勾选启动项且 Steam 与 CS2 同时运行，选择「关闭 Steam 后完整还原」被 CS2 硬阻断', async () => {
+    h.isSteamRunning.mockResolvedValue(true)
+    h.isCS2Running.mockResolvedValue(true)
+    const { api, confirm, showMessage } = setup()
+
+    confirm.mockImplementationOnce((opts) => opts.onConfirm?.())
+
+    await api.confirmRestore('123', {
+      type: 'snapshot',
+      sourceId: 'snap1',
+      categories: ['keys', 'launch_options'],
+    })
+
+    expect(h.shutdownSteam).not.toHaveBeenCalled()
+    expect(h.restoreVersionSelective).not.toHaveBeenCalled()
+    expect(showMessage).toHaveBeenCalledWith(expect.stringContaining('CS2 正在运行'), true)
+  })
+
+  it('撤销还原涉及启动项且 Steam 运行中时，支持跳过启动项或关闭 Steam 后完整撤销', async () => {
+    h.getUserRollbackInfo.mockResolvedValue({
+      has_rollback: true,
+      has_files_rollback: true,
+      has_launch_options: true,
+      previous_launch_options: '-novid',
+    })
+    h.isSteamRunning.mockResolvedValue(true)
+    h.isCS2Running.mockResolvedValue(false)
+    h.rollbackUserRestoreSkipLaunchOptions.mockResolvedValue(undefined)
+    h.rollbackUserRestore.mockResolvedValue(undefined)
+    h.shutdownSteam.mockResolvedValue(undefined)
+    h.hasUserRollback.mockResolvedValue(false)
+    h.hasGameCFGRollback.mockResolvedValue(false)
+    const { api, confirm, markSteamStopped } = setup()
+
+    // 1. 选择跳过启动项，仅撤销其余配置
+    api.rollbackUser('123')
+    confirm.mockImplementationOnce((opts) => {
+      expect(opts.secondaryText).toContain('跳过启动项')
+      expect(opts.confirmText).toContain('关闭 Steam')
+      opts.onSecondary?.()
+    })
+    await confirm.mock.calls[0][0].onConfirm()
+    expect(h.shutdownSteam).not.toHaveBeenCalled()
+    expect(h.rollbackUserRestoreSkipLaunchOptions).toHaveBeenCalledWith('123')
+    expect(h.rollbackUserRestore).not.toHaveBeenCalled()
+
+    // 2. 选择关闭 Steam 后完整撤销
+    api.rollbackUser('123')
+    confirm.mockImplementationOnce((opts) => opts.onConfirm?.())
+    await confirm.mock.calls[2][0].onConfirm()
+    expect(h.shutdownSteam).toHaveBeenCalledTimes(1)
+    expect(markSteamStopped).toHaveBeenCalledTimes(1)
+    expect(h.rollbackUserRestore).toHaveBeenCalledWith('123')
   })
 })

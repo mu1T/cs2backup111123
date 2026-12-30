@@ -55,6 +55,22 @@ export namespace app {
 
 export namespace backup {
 	
+	export class BackupLaunchOptionsMeta {
+	    account_id: string;
+	    launch_options: string;
+	    launch_options_captured: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new BackupLaunchOptionsMeta(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.account_id = source["account_id"];
+	        this.launch_options = source["launch_options"];
+	        this.launch_options_captured = source["launch_options_captured"];
+	    }
+	}
 	export class DiffLine {
 	    type: string;
 	    old_line_num: number;
@@ -177,6 +193,9 @@ export namespace backup {
 	    categories: string[];
 	    restored_files?: string[];
 	    changes?: logger.LogChange[];
+	    launch_options_restored: boolean;
+	    launch_options_skipped: boolean;
+	    launch_options_value?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new RestoreResult(source);
@@ -189,6 +208,9 @@ export namespace backup {
 	        this.categories = source["categories"];
 	        this.restored_files = source["restored_files"];
 	        this.changes = this.convertValues(source["changes"], logger.LogChange);
+	        this.launch_options_restored = source["launch_options_restored"];
+	        this.launch_options_skipped = source["launch_options_skipped"];
+	        this.launch_options_value = source["launch_options_value"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -218,6 +240,8 @@ export namespace backup {
 	    total_files: number;
 	    total_bytes: number;
 	    file_hashes: Record<string, string>;
+	    launch_options: string;
+	    launch_options_captured: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new SnapshotInfo(source);
@@ -233,6 +257,26 @@ export namespace backup {
 	        this.total_files = source["total_files"];
 	        this.total_bytes = source["total_bytes"];
 	        this.file_hashes = source["file_hashes"];
+	        this.launch_options = source["launch_options"];
+	        this.launch_options_captured = source["launch_options_captured"];
+	    }
+	}
+	export class UserRollbackInfo {
+	    has_rollback: boolean;
+	    has_files_rollback: boolean;
+	    has_launch_options: boolean;
+	    previous_launch_options: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new UserRollbackInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.has_rollback = source["has_rollback"];
+	        this.has_files_rollback = source["has_files_rollback"];
+	        this.has_launch_options = source["has_launch_options"];
+	        this.previous_launch_options = source["previous_launch_options"];
 	    }
 	}
 
@@ -819,6 +863,88 @@ export namespace settings {
 
 export namespace steam {
 	
+	export class LaunchOptionsSyncAccountResult {
+	    account_id: string;
+	    success: boolean;
+	    unchanged: boolean;
+	    old_options: string;
+	    new_options: string;
+	    error?: string;
+	    changes?: logger.LogChange[];
+	
+	    static createFrom(source: any = {}) {
+	        return new LaunchOptionsSyncAccountResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.account_id = source["account_id"];
+	        this.success = source["success"];
+	        this.unchanged = source["unchanged"];
+	        this.old_options = source["old_options"];
+	        this.new_options = source["new_options"];
+	        this.error = source["error"];
+	        this.changes = this.convertValues(source["changes"], logger.LogChange);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class LaunchOptionsSyncResult {
+	    options: string;
+	    total_count: number;
+	    success_count: number;
+	    skipped_count: number;
+	    failed_count: number;
+	    results: LaunchOptionsSyncAccountResult[];
+	
+	    static createFrom(source: any = {}) {
+	        return new LaunchOptionsSyncResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.options = source["options"];
+	        this.total_count = source["total_count"];
+	        this.success_count = source["success_count"];
+	        this.skipped_count = source["skipped_count"];
+	        this.failed_count = source["failed_count"];
+	        this.results = this.convertValues(source["results"], LaunchOptionsSyncAccountResult);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class UserCardInfo {
 	    account_id: string;
 	    steam64: string;

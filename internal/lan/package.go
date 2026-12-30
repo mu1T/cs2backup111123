@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"cs2backup/internal/steam"
 )
 
 // PackageMetadata contains descriptive information and file hashes stored in metadata.json within a LAN Package.
@@ -25,15 +27,17 @@ var copyBufPool = sync.Pool{
 }
 
 type PackageMetadata struct {
-	Name             string            `json:"name"`
-	AccountID        string            `json:"account_id,omitempty"`
-	Created          string            `json:"created"`
-	ContainsCfg      bool              `json:"contains_cfg"`
-	ContainsUserdata bool              `json:"contains_userdata"`
-	SteamUserdata    string            `json:"steam_userdata_path,omitempty"`
-	CS2CfgPath       string            `json:"cs2_cfg_path,omitempty"`
-	Files            []PackageFileInfo `json:"files"`
-	Type             string            `json:"type,omitempty"`
+	Name                  string            `json:"name"`
+	AccountID             string            `json:"account_id,omitempty"`
+	Created               string            `json:"created"`
+	ContainsCfg           bool              `json:"contains_cfg"`
+	ContainsUserdata      bool              `json:"contains_userdata"`
+	LaunchOptions         string            `json:"launch_options,omitempty"`
+	LaunchOptionsCaptured bool              `json:"launch_options_captured,omitempty"`
+	SteamUserdata         string            `json:"steam_userdata_path,omitempty"`
+	CS2CfgPath            string            `json:"cs2_cfg_path,omitempty"`
+	Files                 []PackageFileInfo `json:"files"`
+	Type                  string            `json:"type,omitempty"`
 }
 
 // PackageFileInfo holds metadata for an individual file inside a LAN Package.
@@ -52,14 +56,25 @@ type PackageInfo struct {
 
 // PackageOptions configures creation of a LAN Package.
 type PackageOptions struct {
-	AccountID       string
-	Name            string
-	IncludeUserdata bool
-	UserdataDir     string // Root of 730/ folder or directory containing 730/
-	IncludeCfg      bool
-	CfgDir          string // Root of cfg files
-	OutputPath      string
-	CreatedAt       time.Time // Optional deterministic timestamp for resumable on-the-fly streaming
+	AccountID             string
+	Name                  string
+	IncludeUserdata       bool
+	UserdataDir           string // Root of 730/ folder or directory containing 730/
+	IncludeCfg            bool
+	CfgDir                string // Root of cfg files
+	LaunchOptions         string
+	LaunchOptionsCaptured bool
+	OutputPath            string
+	CreatedAt             time.Time // Optional deterministic timestamp for resumable on-the-fly streaming
+}
+
+// RestoreBatOptions controls generation of the offline Windows restore.bat script.
+type RestoreBatOptions struct {
+	HasCfg                bool
+	HasUserdata           bool
+	TargetAccountID       string
+	LaunchOptionsCaptured bool
+	HasLaunchOptionsText  bool
 }
 
 // PackageValidationResult reports the validation outcome of a LAN Package.
@@ -82,6 +97,27 @@ type FileValidationItem struct {
 
 // GenerateRestoreBat creates the Windows restore.bat script content.
 func GenerateRestoreBat(hasCfg, hasUserdata bool, targetAccountID ...string) string {
+	accID := ""
+	if len(targetAccountID) > 0 {
+		accID = targetAccountID[0]
+	}
+	return GenerateRestoreBatWithOptions(RestoreBatOptions{
+		HasCfg:          hasCfg,
+		HasUserdata:     hasUserdata,
+		TargetAccountID: accID,
+	})
+}
+
+// GenerateRestoreBatWithOptions creates the Windows restore.bat script content.
+// When LaunchOptionsCaptured is true, launch options are printed read-only from launch_options.txt
+// via cmd.exe `type` (never mutating localconfig.vdf and never interpolating untrusted strings).
+func GenerateRestoreBatWithOptions(opts RestoreBatOptions) string {
+	hasCfg := opts.HasCfg
+	hasUserdata := opts.HasUserdata
+	var targetAccountID []string
+	if opts.TargetAccountID != "" {
+		targetAccountID = []string{opts.TargetAccountID}
+	}
 	var sb strings.Builder
 	sb.WriteString("@echo off\r\n")
 	sb.WriteString("chcp 65001 >nul\r\n")
@@ -247,6 +283,24 @@ func GenerateRestoreBat(hasCfg, hasUserdata bool, targetAccountID ...string) str
 		sb.WriteString(":SKIP_USERDATA\r\n")
 	}
 
+	if opts.LaunchOptionsCaptured {
+		sb.WriteString("echo.\r\n")
+		sb.WriteString("echo ===== CS2 Launch Options ^(Read-Only^) =====\r\n")
+		if opts.HasLaunchOptionsText {
+			sb.WriteString("echo  Saved launch options ^(copy into Steam ^> CS2 ^> Properties ^> Launch Options^):\r\n")
+			sb.WriteString("echo.\r\n")
+			sb.WriteString("if exist \"%~dp0launch_options.txt\" (\r\n")
+			sb.WriteString("    type \"%~dp0launch_options.txt\"\r\n")
+			sb.WriteString(")\r\n")
+			sb.WriteString("echo.\r\n")
+			sb.WriteString("echo  Note: Also saved in launch_options.txt. restore.bat never modifies localconfig.vdf.\r\n")
+		} else {
+			sb.WriteString("echo  Captured launch options: ^(empty^)\r\n")
+			sb.WriteString("echo  Note: restore.bat never modifies localconfig.vdf.\r\n")
+		}
+		sb.WriteString("echo.\r\n")
+	}
+
 	sb.WriteString("echo.\r\n")
 	sb.WriteString("echo  ============================================\r\n")
 	sb.WriteString("echo   Restore complete!\r\n")
@@ -303,14 +357,21 @@ func StreamLANPackage(w io.Writer, opts PackageOptions) (*PackageMetadata, error
 		createdAt = time.Now()
 	}
 
+	sanitizedLO := ""
+	if opts.LaunchOptionsCaptured {
+		sanitizedLO = steam.SanitizeLaunchOptions(opts.LaunchOptions)
+	}
+
 	metadata := &PackageMetadata{
-		Name:             opts.Name,
-		AccountID:        opts.AccountID,
-		Created:          createdAt.Format(time.RFC3339),
-		ContainsCfg:      false,
-		ContainsUserdata: false,
-		Files:            make([]PackageFileInfo, 0),
-		Type:             "lan_package",
+		Name:                  opts.Name,
+		AccountID:             opts.AccountID,
+		Created:               createdAt.Format(time.RFC3339),
+		ContainsCfg:           false,
+		ContainsUserdata:      false,
+		LaunchOptions:         sanitizedLO,
+		LaunchOptionsCaptured: opts.LaunchOptionsCaptured,
+		Files:                 make([]PackageFileInfo, 0),
+		Type:                  "lan_package",
 	}
 
 	// 1. Add Userdata (730)
@@ -384,6 +445,19 @@ func StreamLANPackage(w io.Writer, opts PackageOptions) (*PackageMetadata, error
 		}
 	}
 
+	// 2.5 launch_options.txt (read-only human-readable file when captured, tracked in metadata.Files)
+	if metadata.LaunchOptionsCaptured {
+		var txtBytes []byte
+		if metadata.LaunchOptions != "" {
+			txtBytes = []byte(metadata.LaunchOptions + "\r\n")
+		}
+		infoEntry, err := writeBytesToZip(zw, "launch_options.txt", txtBytes)
+		if err != nil {
+			return nil, fmt.Errorf("failed writing launch_options.txt: %w", err)
+		}
+		metadata.Files = append(metadata.Files, *infoEntry)
+	}
+
 	// 3. metadata.json
 	metaBytes, err := json.MarshalIndent(metadata, "", "  ")
 	if err != nil {
@@ -398,7 +472,13 @@ func StreamLANPackage(w io.Writer, opts PackageOptions) (*PackageMetadata, error
 	}
 
 	// 4. restore.bat
-	batContent := GenerateRestoreBat(metadata.ContainsCfg, metadata.ContainsUserdata, metadata.AccountID)
+	batContent := GenerateRestoreBatWithOptions(RestoreBatOptions{
+		HasCfg:                metadata.ContainsCfg,
+		HasUserdata:           metadata.ContainsUserdata,
+		TargetAccountID:       metadata.AccountID,
+		LaunchOptionsCaptured: metadata.LaunchOptionsCaptured,
+		HasLaunchOptionsText:  metadata.LaunchOptions != "",
+	})
 	batWriter, err := zw.Create("restore.bat")
 	if err != nil {
 		return nil, fmt.Errorf("failed creating restore.bat in zip: %w", err)
@@ -408,6 +488,24 @@ func StreamLANPackage(w io.Writer, opts PackageOptions) (*PackageMetadata, error
 	}
 
 	return metadata, nil
+}
+
+func writeBytesToZip(zw *zip.Writer, zipName string, content []byte) (*PackageFileInfo, error) {
+	w, err := zw.Create(zipName)
+	if err != nil {
+		return nil, err
+	}
+	if len(content) > 0 {
+		if _, err := w.Write(content); err != nil {
+			return nil, err
+		}
+	}
+	sum := sha256.Sum256(content)
+	return &PackageFileInfo{
+		Path:   zipName,
+		Size:   int64(len(content)),
+		SHA256: hex.EncodeToString(sum[:]),
+	}, nil
 }
 
 func writeFileToZip(zw *zip.Writer, srcPath, zipName string) (*PackageFileInfo, error) {
@@ -760,6 +858,8 @@ func UnpackValidatedPackage(zipPath, backupPath, sourceLabel string) (*Downloade
 			targetRelPath = "metadata.json"
 		} else if strings.HasSuffix(norm, "restore.bat") {
 			targetRelPath = "restore.bat"
+		} else if strings.HasSuffix(norm, "launch_options.txt") {
+			targetRelPath = "launch_options.txt"
 		} else {
 			targetRelPath = norm
 		}
@@ -810,11 +910,13 @@ func UnpackValidatedPackage(zipPath, backupPath, sourceLabel string) (*Downloade
 
 	downloadTimeStr := now.Format("2006-01-02 15:04:05")
 	info := RemoteInfoMetadata{
-		AccountID:    accountID,
-		Username:     "来自其它设备的备份",
-		SourceName:   sourceName,
-		DownloadTime: downloadTimeStr,
-		Type:         infoType,
+		AccountID:             accountID,
+		Username:              "来自其它设备的备份",
+		SourceName:            sourceName,
+		DownloadTime:          downloadTimeStr,
+		Type:                  infoType,
+		LaunchOptions:         steam.SanitizeLaunchOptions(valResult.Metadata.LaunchOptions),
+		LaunchOptionsCaptured: valResult.Metadata.LaunchOptionsCaptured,
 	}
 
 	infoBytes, err := json.MarshalIndent(info, "", "  ")

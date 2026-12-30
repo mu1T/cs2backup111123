@@ -10,6 +10,7 @@ export interface ConfirmState {
   detail: string
   icon: ConfirmIcon
   confirmText: string
+  secondaryText: string
   cancelText: string
   isDanger: boolean
   showCancel: boolean
@@ -17,6 +18,7 @@ export interface ConfirmState {
   promptPlaceholder: string
   promptDefault: string
   onConfirm?: (val?: string) => void
+  onSecondary?: () => void
   onCancel?: () => void
 }
 
@@ -34,6 +36,7 @@ function blankState(): ConfirmState {
     detail: '',
     icon: 'info',
     confirmText: '确定',
+    secondaryText: '',
     cancelText: '取消',
     isDanger: false,
     showCancel: true,
@@ -63,6 +66,7 @@ export function useConfirm() {
       detail: opts.detail || '',
       icon: opts.icon || 'info',
       confirmText: opts.confirmText || '确定',
+      secondaryText: opts.secondaryText || '',
       cancelText: opts.cancelText || '取消',
       isDanger: opts.isDanger ?? false,
       showCancel: opts.showCancel ?? true,
@@ -70,6 +74,7 @@ export function useConfirm() {
       promptPlaceholder: opts.promptPlaceholder || '',
       promptDefault: opts.promptDefault || '',
       onConfirm: opts.onConfirm,
+      onSecondary: opts.onSecondary,
       onCancel: opts.onCancel,
     }
   }
@@ -81,6 +86,13 @@ export function useConfirm() {
     if (cb) cb(val)
   }
 
+  /** 用户点了次要动作（例如 Steam 运行中「跳过启动项，仅还原其余配置」）。 */
+  function onConfirmModalSecondary() {
+    const cb = confirmState.value.onSecondary
+    confirmState.value.visible = false
+    if (cb) cb()
+  }
+
   /** 用户点了取消（或按 Esc）。 */
   function onConfirmModalCancel() {
     const cb = confirmState.value.onCancel
@@ -88,5 +100,11 @@ export function useConfirm() {
     if (cb) cb()
   }
 
-  return { confirmState, showConfirm, onConfirmModalConfirm, onConfirmModalCancel }
+  return {
+    confirmState,
+    showConfirm,
+    onConfirmModalConfirm,
+    onConfirmModalSecondary,
+    onConfirmModalCancel,
+  }
 }

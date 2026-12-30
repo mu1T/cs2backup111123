@@ -259,4 +259,92 @@ describe('RestoreSourceModal 选择性还原', () => {
     expect(optionText).toContain('远程备份 2026/12/24 18:30 #2')
     wrapper.unmount()
   })
+
+  it('当来源已采集启动项时，显示第 6 项启动项复选框、默认勾选并预览精确参数', async () => {
+    const capturedSnapshots: SnapshotInfo[] = [
+      {
+        ...sampleSnapshots[0],
+        launch_options: '-freq 240 +exec autoexec.cfg',
+        launch_options_captured: true,
+      },
+      {
+        ...sampleSnapshots[1],
+        launch_options: '',
+        launch_options_captured: true,
+      },
+    ]
+
+    const wrapper = mountModal({
+      visible: true,
+      snapshots: capturedSnapshots,
+      initialType: 'snapshot',
+      initialSnapshotId: capturedSnapshots[0].id,
+    })
+
+    const checkboxes = wrapper.findAll('input[type="checkbox"]')
+    expect(checkboxes).toHaveLength(6)
+    const loCheckbox = wrapper.find('[data-testid="category-launch_options"]')
+    expect(loCheckbox.exists()).toBe(true)
+    expect((loCheckbox.element as HTMLInputElement).checked).toBe(true)
+    expect(wrapper.find('[data-testid="launch-options-preview"]').text()).toContain('-freq 240 +exec autoexec.cfg')
+
+    // 点击「保留画质」仅取消画质设置，保留启动项勾选
+    await wrapper.find('[data-testid="scope-keep-video"]').trigger('click')
+    expect((loCheckbox.element as HTMLInputElement).checked).toBe(true)
+    expect((wrapper.find('[data-testid="category-video"]').element as HTMLInputElement).checked).toBe(false)
+
+    // 点击「全选」后确认应传出 6 项分类
+    await wrapper.find('[data-testid="scope-select-all"]').trigger('click')
+    await wrapper.find('.modal-footer .btn-primary').trigger('click')
+    expect(wrapper.emitted('confirm')?.[0]).toEqual([
+      {
+        type: 'snapshot',
+        sourceId: '20261201_120000',
+        categories: ['keys', 'convars', 'video', 'machine', 'other', 'launch_options'],
+      },
+    ])
+
+    // 切换至空启动项快照：预览显示「（空）」
+    await wrapper.find('select.subcontrol-select').setValue(capturedSnapshots[1].id)
+    expect(wrapper.find('[data-testid="category-launch_options"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="launch-options-preview"]').text()).toContain('（空）')
+    wrapper.unmount()
+  })
+
+  it('从已采集启动项的来源切换至旧版未采集来源时，隐藏第 6 项且不再传出 launch_options', async () => {
+    const wrapper = mountModal({
+      visible: true,
+      backupLaunchOptions: {
+        '10001': {
+          account_id: '10001',
+          launch_options: '-freq 240',
+          launch_options_captured: true,
+        },
+        '20002': {
+          account_id: '20002',
+          launch_options: '',
+          launch_options_captured: false,
+        },
+      },
+    })
+
+    // 初始在 self（已采集）-> 6 项
+    expect(wrapper.find('[data-testid="category-launch_options"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="launch-options-preview"]').text()).toContain('-freq 240')
+
+    // 切换到 other（旧版未采集）-> 隐藏第 6 项
+    await wrapper.find('input[type="radio"][value="other"]').setValue(true)
+    expect(wrapper.find('[data-testid="category-launch_options"]').exists()).toBe(false)
+    expect(wrapper.findAll('input[type="checkbox"]')).toHaveLength(5)
+
+    await wrapper.find('.modal-footer .btn-primary').trigger('click')
+    expect(wrapper.emitted('confirm')?.[0]).toEqual([
+      {
+        type: 'other',
+        sourceId: '20002',
+        categories: ['keys', 'convars', 'video', 'machine', 'other'],
+      },
+    ])
+    wrapper.unmount()
+  })
 })

@@ -70,9 +70,44 @@ export interface SnapshotInfo {
   total_files: number
   total_bytes: number
   file_hashes: Record<string, string>
+  launch_options?: string
+  launch_options_captured?: boolean
 }
 
-export const ALL_RESTORE_CATEGORIES = ['keys', 'convars', 'video', 'machine', 'other'] as const
+export interface BackupLaunchOptionsMeta {
+  account_id: string
+  launch_options: string
+  launch_options_captured: boolean
+}
+
+export interface UserRollbackInfo {
+  has_rollback: boolean
+  has_files_rollback: boolean
+  has_launch_options: boolean
+  previous_launch_options: string
+}
+
+export interface LaunchOptionsSyncAccountResult {
+  account_id: string
+  success: boolean
+  unchanged: boolean
+  old_options: string
+  new_options: string
+  error?: string
+  changes?: LogChange[]
+}
+
+export interface LaunchOptionsSyncResult {
+  options: string
+  total_count: number
+  success_count: number
+  skipped_count: number
+  failed_count: number
+  results: LaunchOptionsSyncAccountResult[]
+}
+
+export const USERDATA_FILE_RESTORE_CATEGORIES = ['keys', 'convars', 'video', 'machine', 'other'] as const
+export const ALL_RESTORE_CATEGORIES = ['keys', 'convars', 'video', 'machine', 'other', 'launch_options'] as const
 export type RestoreCategory = (typeof ALL_RESTORE_CATEGORIES)[number]
 
 export interface RestoreResult {
@@ -81,6 +116,9 @@ export interface RestoreResult {
   categories: string[]
   restored_files?: string[]
   changes?: LogChange[]
+  launch_options_restored?: boolean
+  launch_options_skipped?: boolean
+  launch_options_value?: string
 }
 
 // Diff types

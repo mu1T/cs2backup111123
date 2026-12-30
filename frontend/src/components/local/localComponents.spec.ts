@@ -143,6 +143,59 @@ describe('LocalBackupView extracted components', () => {
     wrapper.unmount()
   })
 
+  it('LaunchOptionsModal supports collapsible multi-select sync to other accounts with diff preview', async () => {
+    const otherUser1: UserCardInfo = {
+      ...sampleUser,
+      account_id: '222222',
+      username: 'SmurfAcc',
+    }
+    const otherUser2: UserCardInfo = {
+      ...sampleUser,
+      account_id: '333333',
+      username: 'AlreadySyncedAcc',
+    }
+
+    const wrapper = mount(LaunchOptionsModal, {
+      props: {
+        visible: true,
+        steamPromptVisible: false,
+        modelValue: '-freq 240 +exec autoexec.cfg',
+        selectedUser: sampleUser,
+        selectedAccountId: '123456',
+        actionLoading: false,
+        users: [sampleUser, otherUser1, otherUser2],
+        accountLaunchOptions: {
+          '222222': '-novid -freq 144',
+          '333333': '-freq 240 +exec autoexec.cfg',
+        },
+        syncOptionsLoading: false,
+      },
+    })
+
+    // Collapsed by default
+    const toggleBtn = wrapper.find('[data-testid="sync-accounts-toggle"]')
+    expect(toggleBtn.exists()).toBe(true)
+    expect(wrapper.find('[data-testid="sync-accounts-panel"]').exists()).toBe(false)
+
+    // Expand sync panel -> emits load-sync-options and renders nicknames + diff preview
+    await toggleBtn.trigger('click')
+    expect(wrapper.emitted('load-sync-options')).toHaveLength(1)
+    const panel = wrapper.find('[data-testid="sync-accounts-panel"]')
+    expect(panel.exists()).toBe(true)
+    expect(panel.text()).toContain('SmurfAcc')
+    expect(panel.text()).toContain('AlreadySyncedAcc')
+    expect(panel.text()).toContain('已一致')
+    expect(panel.text()).toContain('+exec autoexec.cfg')
+    expect(panel.text()).toContain('-novid')
+
+    // Select SmurfAcc and click Save -> emits save with ['222222']
+    await wrapper.find('[data-testid="sync-account-222222"]').setValue(true)
+    await wrapper.find('.launch-modal-footer .btn-primary').trigger('click')
+    expect(wrapper.emitted('save')?.[0]).toEqual([['222222']])
+
+    wrapper.unmount()
+  })
+
   it('SwitchAccountModal renders account info and closes on Escape', async () => {
     const wrapper = mount(SwitchAccountModal, {
       props: {

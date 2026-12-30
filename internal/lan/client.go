@@ -38,11 +38,13 @@ type DownloadedBackupResult struct {
 
 // RemoteInfoMetadata describes the metadata written into remote_info.json.
 type RemoteInfoMetadata struct {
-	AccountID    string `json:"account_id"`
-	Username     string `json:"username"`
-	SourceName   string `json:"source_name"`
-	DownloadTime string `json:"download_time"`
-	Type         string `json:"type"`
+	AccountID             string `json:"account_id"`
+	Username              string `json:"username"`
+	SourceName            string `json:"source_name"`
+	DownloadTime          string `json:"download_time"`
+	Type                  string `json:"type"`
+	LaunchOptions         string `json:"launch_options,omitempty"`
+	LaunchOptionsCaptured bool   `json:"launch_options_captured,omitempty"`
 }
 
 // idleResetReader 每读到数据就把空闲超时的计时器往后推。
