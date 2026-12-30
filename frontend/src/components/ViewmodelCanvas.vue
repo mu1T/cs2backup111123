@@ -93,8 +93,8 @@ const stageStyle = computed<CSSProperties>(() => {
 })
 
 const statusBadgeText = computed(() => {
-  if (sceneStatus.value === 'glb') return 'GLB 实模'
-  if (sceneStatus.value === 'fallback') return '标定几何体'
+  if (sceneStatus.value === 'glb') return '3D 模型'
+  if (sceneStatus.value === 'fallback') return '简化模型'
   return '加载中'
 })
 
@@ -297,8 +297,8 @@ onUnmounted(() => {
       <span class="vm-notice vm-notice-loading">正在加载 3D 模型…</span>
     </div>
     <div v-else-if="sceneStatus === 'fallback'" class="vm-hud-right">
-      <span class="vm-notice vm-notice-fallback" :title="statusDetail || 'GLB 模型加载失败，已自动降级'">
-        GLB 未就绪，已切换标定几何体
+      <span class="vm-notice vm-notice-fallback" :title="statusDetail || '3D 模型加载失败，已切换简化预览'">
+        3D 模型未加载，当前为简化预览
       </span>
     </div>
   </div>

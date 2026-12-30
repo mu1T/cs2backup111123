@@ -1399,7 +1399,7 @@ export const mockDiagnoseAccountConfig = (): DoctorReport => ({
     { id: 'restricted_multi_input', category: 'compliance', name: '多输入自动化绑定合规（跳投等）', status: 'pass', summary: '未检测到 +jump 与 -attack/-attack2 组合多输入链', evidence: [], action_kind: '', action_target: '' },
     { id: 'restricted_socd', category: 'compliance', name: '反方向急停 / SOCD（Null-Bind）合规', status: 'pass', summary: '未检测到 SOCD / Null-Bind 急停抵消链', evidence: [], action_kind: '', action_target: '' },
     { id: 'removed_csgo_convars', category: 'compliance', name: '已移除 CS:GO 废弃指令', status: 'pass', summary: '未检测到 net_graph / cl_righthand / cl_interp 等废弃指令', evidence: [], action_kind: '', action_target: '' },
-    { id: 'cs2_running_stale_vcfg', category: 'environment', name: 'CS2 运行与磁盘 .vcfg 同步状态', status: 'pass', summary: 'CS2 未运行，本地磁盘 .vcfg 为最新落盘状态', evidence: [], action_kind: '', action_target: '' },
+    { id: 'cs2_running_stale_vcfg', category: 'environment', name: 'CS2 运行与本地 .vcfg 同步状态', status: 'pass', summary: 'CS2 未运行，本地 .vcfg 已是最新保存状态', evidence: [], action_kind: '', action_target: '' },
     { id: 'hardware_sound_device_override', category: 'environment', name: '音频设备硬件 GUID 跨机兼容', status: 'pass', summary: '音频输出跟随系统默认设备，无本机硬件 GUID 绑定', evidence: [], action_kind: '', action_target: '' },
   ],
 })

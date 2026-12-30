@@ -38,7 +38,7 @@ const isOpen = ref(props.defaultOpen)
 const SOURCE_META: Record<CfgSource, { label: string; hint: string }> = {
   player: { label: '自定义', hint: '玩家自己编写或导入的脚本' },
   pwa: { label: '完美平台', hint: '完美世界竞技平台（PWA）生成，非玩家自定义' },
-  fivee: { label: '5E 平台', hint: '5E 对战平台（5EPlay）注入，f5e / 5e 前缀' },
+  fivee: { label: '5E 平台', hint: '5E 对战平台（5EPlay）自动生成，f5e / 5e 前缀' },
   platform: { label: '第三方平台', hint: 'FACEIT 等其他对战平台生成' },
   valve: { label: '官方', hint: 'Valve 随游戏下发的默认配置' },
 }

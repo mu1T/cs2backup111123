@@ -10,7 +10,7 @@
  *    接受后整段被替换成正确写法。
  * 2. **当前单词能匹配到** → 替换当前单词。这是最常见的情况：敲 `cl` 就该弹 `cl_*`。
  *
- * 顺序不能反。指令表从手写 59 条换成全量 2836 条之后，`show` 这种词能命中
+ * 顺序不能反。指令表从手写 59 条换成全量 5810 条之后，`show` 这种词能命中
  * `show_loadout_toggle` 之类的指令，于是「当前单词」规则会把 `cl show` 抢走，
  * 弹出跟用户意图无关的东西。行内有空格时，整行是更具体的那个查询，先试它。
  *
@@ -58,7 +58,7 @@ function joinParts(...parts: (string | false)[]): string {
 
 /** 一条指令的「元信息」行：类别 · 适用侧 · 类型 · 默认值。 */
 export function metaOf(c: CfgCommand): string {
-  return joinParts(c.category, SIDE_LABEL[c.side], c.kind === 'cvar' ? 'cvar' : '命令', c.def && `默认 ${c.def}`)
+  return joinParts(c.category, SIDE_LABEL[c.side], c.kind === 'cvar' ? '参数' : '命令', c.def && `默认 ${c.def}`)
 }
 
 /**
@@ -146,12 +146,20 @@ export function planCompletion(lineBeforeCursor: string): CompletionPlan | null 
       )
       return options.length ? { from: lineBeforeCursor.length - word.length, options } : null
     }
-    // 打动作：bind <键> 之后
+    // 打动作：bind <键> 之后（附带已知动作的中文说明，读起来更直观）
     if (tokens.length >= 2) {
       const word = endsWithSpace ? '' : tokens[tokens.length - 1]
       const options = BIND_ACTIONS.filter((a) =>
         a.toLowerCase().startsWith(word.toLowerCase()),
-      ).map((a) => ({ label: a, type: 'keyword' as const }))
+      ).map((a) => {
+        const known = findCommand(a)
+        return {
+          label: a,
+          type: 'keyword' as const,
+          detail: known?.desc ? known.desc : undefined,
+          info: known ? infoOf(known) : undefined,
+        }
+      })
       return options.length ? { from: lineBeforeCursor.length - word.length, options } : null
     }
   }

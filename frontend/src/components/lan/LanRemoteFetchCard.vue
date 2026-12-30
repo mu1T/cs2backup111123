@@ -64,7 +64,7 @@ const remotePinModel = computed({
             v-model="remotePinModel"
             type="text"
             maxlength="6"
-            placeholder="6 位数字 (可留空)"
+            placeholder="6 位 PIN（可留空）"
             class="input-control pin-input font-mono"
             title="对方开启了 PIN 保护时填入它的 6 位 PIN 码；对方没开启就留空"
             :disabled="!selectedDevice || connectingRemote"
@@ -343,6 +343,10 @@ const remotePinModel = computed({
   width: 170px;
   text-align: center;
   letter-spacing: 2px;
+}
+
+.pin-input::placeholder {
+  letter-spacing: normal;
 }
 
 .alert-error {

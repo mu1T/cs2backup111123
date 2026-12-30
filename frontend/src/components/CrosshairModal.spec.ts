@@ -404,7 +404,7 @@ describe('CrosshairModal 实时 .vcfg 读取与来源徽标', () => {
     }
     const wrapper = mountModal()
     await flushPromises()
-    expect(wrapper.find('.source-badge').text()).toBe('引擎默认')
+    expect(wrapper.find('.source-badge').text()).toBe('游戏默认')
     expect(wrapper.find('.status-chip').classes()).toContain('warning')
     expect(wrapper.find('.status-chip').text()).toContain('autoexec.cfg 待创建')
     wrapper.unmount()

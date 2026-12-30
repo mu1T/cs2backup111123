@@ -365,6 +365,16 @@ describe('指令搜索（知道效果但不知道指令名）', () => {
     expect(names).toContain('mp_freezetime')
   })
 
+  it('输入口语同义词能搜到核心动作：前进 → +forward', async () => {
+    const view = mountEditor()
+    ctrlK(view)
+    await sleep(50)
+
+    await wrapper!.find('.cfg-search-input').setValue('前进')
+    const names = wrapper!.findAll('.cfg-hit-name').map((n) => n.text())
+    expect(names[0]).toBe('+forward')
+  })
+
   it('输入名字前缀能搜到', async () => {
     const view = mountEditor()
     ctrlK(view)

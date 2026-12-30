@@ -30,6 +30,7 @@ import {
   canonicalBindKey,
   describeHandwrittenConflictPosition,
 } from '../utils/keyCapture'
+import { matchesFuzzyQuery } from '../utils/commandFuzzySearch'
 
 export type KeybindsSubView = 'binds' | 'scripts'
 
@@ -378,7 +379,7 @@ const managedDisplayRows = computed<ResolvedBindingRow[]>(() => {
 })
 
 const filteredVisibleBindings = computed(() => {
-  const q = bindingSearch.value.trim().toLowerCase()
+  const q = bindingSearch.value.trim()
   const baseRows =
     bindingCategory.value === 'managed'
       ? managedDisplayRows.value
@@ -393,11 +394,10 @@ const filteredVisibleBindings = computed(() => {
       return false
     }
     if (!q) return true
-    return (
-      row.entry.raw_key.toLowerCase().includes(q) ||
-      row.keyDisplay.label.toLowerCase().includes(q) ||
-      row.entry.action.toLowerCase().includes(q) ||
-      row.translation.label.toLowerCase().includes(q)
+    return matchesFuzzyQuery(
+      q,
+      [row.entry.action, row.translation.label, row.entry.raw_key, row.keyDisplay.label],
+      [row.entry.action],
     )
   })
 })
@@ -488,7 +488,7 @@ const totalScriptsCount = computed(
 )
 
 const filteredManagedScripts = computed(() => {
-  const q = scriptSearch.value.trim().toLowerCase()
+  const q = scriptSearch.value.trim()
   return managedScripts.value.filter((sc) => {
     if (scriptKindFilter.value === 'alias' && sc.kind !== 'macro') return false
     if (
@@ -500,46 +500,49 @@ const filteredManagedScripts = computed(() => {
       return false
     }
     if (!q) return true
-    return (
-      sc.id.toLowerCase().includes(q) ||
-      sc.title.toLowerCase().includes(q) ||
-      sc.entry_action.toLowerCase().includes(q) ||
-      summarizeManagedScript(sc).toLowerCase().includes(q)
+    const summary = summarizeManagedScript(sc)
+    return matchesFuzzyQuery(
+      q,
+      [sc.entry_action, sc.title, sc.id, summary],
+      [sc.entry_action, sc.convar, summary],
     )
   })
 })
 
 const filteredLogicScripts = computed(() => {
   if (scriptKindFilter.value === 'alias' || scriptKindFilter.value === 'managed') return []
-  const q = scriptSearch.value.trim().toLowerCase()
+  const q = scriptSearch.value.trim()
   return logicScriptItems.value.filter(({ row, logic }) => {
     if (scriptKindFilter.value !== 'all' && logic.kind !== scriptKindFilter.value) return false
     if (!q) return true
-    return (
-      row.entry.raw_key.toLowerCase().includes(q) ||
-      row.keyDisplay.label.toLowerCase().includes(q) ||
-      row.entry.action.toLowerCase().includes(q) ||
-      logic.summary.toLowerCase().includes(q) ||
-      (logic.convar?.toLowerCase().includes(q) ?? false) ||
-      logic.steps.some(
-        (s) =>
-          (s.alias_name?.toLowerCase().includes(q) ?? false) ||
-          s.commands.some((c) => c.toLowerCase().includes(q)),
-      )
+    const stepText = logic.steps
+      .flatMap((s) => [s.alias_name ?? '', ...s.commands])
+      .join(' ')
+    return matchesFuzzyQuery(
+      q,
+      [
+        row.entry.action,
+        logic.summary,
+        logic.convar,
+        row.entry.raw_key,
+        row.keyDisplay.label,
+        stepText,
+      ],
+      [row.entry.action, logic.convar, stepText],
     )
   })
 })
 
 const filteredPlainAliases = computed(() => {
   if (scriptKindFilter.value !== 'all' && scriptKindFilter.value !== 'alias') return []
-  const q = scriptSearch.value.trim().toLowerCase()
+  const q = scriptSearch.value.trim()
   return plainAliasItems.value.filter(({ alias, boundKeys, hint }) => {
     if (!q) return true
-    return (
-      alias.name.toLowerCase().includes(q) ||
-      alias.body.toLowerCase().includes(q) ||
-      hint.toLowerCase().includes(q) ||
-      boundKeys.some((k) => k.label.toLowerCase().includes(q) || k.rawKey.toLowerCase().includes(q))
+    const keyText = boundKeys.map((k) => `${k.label} ${k.rawKey}`).join(' ')
+    return matchesFuzzyQuery(
+      q,
+      [alias.name, hint, alias.body, keyText],
+      [alias.name, alias.body],
     )
   })
 })
@@ -690,7 +693,7 @@ function primaryRowBadge(row: ResolvedBindingRow): { label: string; tone: string
               v-model="bindingSearch"
               type="text"
               class="input-control search-input"
-              placeholder="搜索按键或功能…"
+              placeholder="搜按键、指令或功能…"
               data-testid="binding-search"
             />
           </div>
@@ -736,7 +739,7 @@ function primaryRowBadge(row: ResolvedBindingRow): { label: string; tone: string
                   @click="jumpToScriptView(row.entry.raw_key, row.entry.logic.kind as ScriptKindFilter)"
                 >
                   <SvgIcon name="zap" :size="11" />
-                  <span>{{ logicKindShortLabel(row.entry.logic.kind) }} · 查看逻辑</span>
+                  <span>{{ logicKindShortLabel(row.entry.logic.kind) }} · 查看脚本</span>
                   <SvgIcon name="chevron-right" :size="11" />
                 </button>
                 <button
@@ -992,7 +995,7 @@ function primaryRowBadge(row: ResolvedBindingRow): { label: string; tone: string
               v-model="scriptSearch"
               type="text"
               class="input-control search-input"
-              placeholder="搜索脚本、指令、别名或按键…"
+              placeholder="搜脚本、别名或按键…"
               data-testid="script-search"
             />
           </div>
@@ -1077,7 +1080,7 @@ function primaryRowBadge(row: ResolvedBindingRow): { label: string; tone: string
 
         <!-- Group A: Structured Interactive Logic Scripts -->
         <section v-if="filteredLogicScripts.length > 0" class="scripts-group" data-testid="logic-scripts-group">
-          <div class="group-label">按键逻辑（{{ filteredLogicScripts.length }}）</div>
+          <div class="group-label">已绑脚本（{{ filteredLogicScripts.length }}）</div>
           <div class="script-cards-stack">
             <article
               v-for="item in filteredLogicScripts"

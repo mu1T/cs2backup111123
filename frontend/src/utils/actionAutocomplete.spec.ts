@@ -64,4 +64,17 @@ describe('actionAutocomplete', () => {
     const templates = searchActionCatalog('', ALIASES, 'template', 20)
     expect(templates.some((t) => t.label.startsWith('toggle'))).toBe(true)
   })
+
+  it('supports Chinese slang, buy aliases, pinyin, subsequence, and typo tolerance', () => {
+    expect(getActionCompletions('前进', ALIASES)[0].label).toBe('+forward')
+    expect(getActionCompletions('切刀', ALIASES)[0].label).toBe('slot3')
+    expect(getActionCompletions('左右手', ALIASES).some((h) => h.label === 'switchhands')).toBe(true)
+    expect(getActionCompletions('闭麦', ALIASES).some((h) => h.label === 'clutch_mode_toggle')).toBe(true)
+    expect(getActionCompletions('qianjin', ALIASES)[0].label).toBe('+forward')
+    expect(getActionCompletions('clrdsc', ALIASES).some((h) => h.label.includes('cl_radar_scale'))).toBe(true)
+    expect(getActionCompletions('senstivity', ALIASES).some((h) => h.label === 'sensitivity')).toBe(true)
+    expect(getActionCompletions('buy 全甲', ALIASES)[0].label).toBe('buy vesthelm')
+    expect(getActionCompletions('buy 沙鹰', ALIASES)[0].label).toBe('buy deagle')
+    expect(getActionCompletions('toggle 雷达缩放', ALIASES).some((h) => h.label === 'toggle cl_radar_scale')).toBe(true)
+  })
 })

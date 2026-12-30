@@ -7,6 +7,7 @@ import {
   searchCommands,
   type CfgCommand,
 } from './cfgCommands'
+import { scoreFuzzyItem } from './commandFuzzySearch'
 
 export type ActionSuggestionSource = 'script' | 'alias' | 'competitive' | 'template' | 'command' | 'value'
 
@@ -50,9 +51,9 @@ export const CURATED_BIND_ACTIONS: CuratedActionItem[] = [
   { action: '+duck', desc: '下蹲', category: '移动' },
   { action: '+sprint', desc: '静步 / 慢走', category: '移动' },
   // Combat
-  { action: '+attack', desc: '开火 / 主攻击', category: '战斗' },
-  { action: '+attack2', desc: '开镜 / 副攻击', category: '战斗' },
-  { action: '+reload', desc: '装弹', category: '战斗' },
+  { action: '+attack', desc: '开火', category: '战斗' },
+  { action: '+attack2', desc: '开镜 / 拆装消音器', category: '战斗' },
+  { action: '+reload', desc: '换弹', category: '战斗' },
   { action: '+use', desc: '互动 / 拆包 / 开门', category: '战斗' },
   // Weapons
   { action: 'slot1', desc: '切出主武器', category: '武器' },
@@ -61,7 +62,7 @@ export const CURATED_BIND_ACTIONS: CuratedActionItem[] = [
   { action: 'slot4', desc: '循环切换投掷物', category: '投掷物' },
   { action: 'slot5', desc: '切出 C4 炸弹', category: '武器' },
   { action: 'slot6', desc: '切出高爆手雷 (HE)', category: '投掷物' },
-  { action: 'slot7', desc: '切出闪光震撼弹', category: '投掷物' },
+  { action: 'slot7', desc: '切出闪光弹', category: '投掷物' },
   { action: 'slot8', desc: '切出烟雾弹', category: '投掷物' },
   { action: 'slot9', desc: '切出诱饵弹', category: '投掷物' },
   { action: 'slot10', desc: '切出燃烧弹 / 燃烧瓶', category: '投掷物' },
@@ -71,7 +72,7 @@ export const CURATED_BIND_ACTIONS: CuratedActionItem[] = [
   { action: '+lookatweapon', desc: '检视武器', category: '武器' },
   { action: 'switchhands', desc: '切换左右手持枪', category: '武器' },
   // Communication & UI
-  { action: '+voicerecord', desc: '按键语音麦克风', category: '交流' },
+  { action: '+voicerecord', desc: '按住说话 / 开麦', category: '交流' },
   { action: 'player_ping', desc: '标记地点 (Ping)', category: '交流' },
   { action: 'messagemode', desc: '全局文字聊天', category: '交流' },
   { action: 'messagemode2', desc: '队内文字聊天', category: '交流' },
@@ -118,7 +119,7 @@ export const CURATED_BIND_ACTIONS: CuratedActionItem[] = [
   },
   {
     action: 'incrementvar ',
-    desc: '逐档增减参数：incrementvar <参数> <最小> <最大> <步长>',
+    desc: '逐档增减：incrementvar <参数> <最小> <最大> <每次增减>',
     category: '切换模板',
     source: 'template',
   },
@@ -273,7 +274,7 @@ export function getActionCompletions(
       : CFG_COMMANDS.filter((c) => c.kind === 'cvar' && (c.name.startsWith('cl_radar') || c.name.startsWith('volume') || c.name.startsWith('voice_') || c.name.startsWith('cl_crosshair')))
     const fallback = cvarMatches.length > 0 || !cvarQuery
       ? cvarMatches
-      : searchCommands(cvarQuery, limit * 2).filter((c) => c.kind === 'cvar')
+      : searchCommands(cvarQuery, limit * 3).filter((c) => c.kind === 'cvar')
     return finalizeCompletions(
       fallback.slice(0, limit).map((cmd) => ({
         id: `arg-cvar:${cmd.name}`,
@@ -296,11 +297,42 @@ export function getActionCompletions(
     )
   }
 
-  // Context 2: `buy <item>` -> suggest weapon / gear targets
+  // Context 2: `buy <item>` -> suggest weapon / gear targets (supports Chinese aliases like 全甲 / 沙鹰 / 钳子)
   if (head === 'buy' && (parts.length === 1 && hasTrailingSpace || parts.length === 2 && !hasTrailingSpace)) {
-    const itemQ = parts.length === 2 ? parts[1].toLowerCase() : ''
+    const itemQ = parts.length === 2 ? parts[1] : ''
+    let matchedBuy = BUY_TARGETS
+    if (itemQ) {
+      const pass1 = BUY_TARGETS
+        .map((b) => ({
+          b,
+          score: scoreFuzzyItem(itemQ, {
+            primary: b.item,
+            secondary: b.desc,
+            commandHints: [b.item],
+            allowFuzzyFallback: false,
+          }),
+        }))
+        .filter((x) => x.score > 0)
+        .sort((a, b) => b.score - a.score)
+        .map((x) => x.b)
+      matchedBuy = pass1.length > 0
+        ? pass1
+        : BUY_TARGETS
+            .map((b) => ({
+              b,
+              score: scoreFuzzyItem(itemQ, {
+                primary: b.item,
+                secondary: b.desc,
+                commandHints: [b.item],
+                allowFuzzyFallback: true,
+              }),
+            }))
+            .filter((x) => x.score > 0)
+            .sort((a, b) => b.score - a.score)
+            .map((x) => x.b)
+    }
     return finalizeCompletions(
-      BUY_TARGETS.filter((b) => !itemQ || b.item.includes(itemQ) || b.desc.toLowerCase().includes(itemQ))
+      matchedBuy
         .slice(0, limit)
         .map((b) => ({
           id: `buy:${b.item}`,
@@ -345,13 +377,11 @@ export function getActionCompletions(
     }
   }
 
-  // Context 4: Completing the command/action itself (supports space-as-underscore & Chinese keywords)
+  // Context 4: Completing the command/action itself (supports synonyms, pinyin, subsequence & typo tolerance)
   if (parts.length > 1 && !/^[a-zA-Z0-9_+\-\s]+$/.test(raw)) {
     return finalizeCompletions(searchActionCatalog(raw, aliases, 'all', limit, managedScripts), raw, limit)
   }
 
-  const queryLower = raw.trim().toLowerCase()
-  const underscoreQuery = queryLower.replace(/\s+/g, '_')
   const seen = new Set<string>()
   const results: ActionSuggestion[] = []
 
@@ -362,35 +392,63 @@ export function getActionCompletions(
     results.push(item)
   }
 
-  // 0. Managed custom scripts pinned first
-  for (const script of managedScripts) {
-    const hay = `${script.id} ${script.entry_action} ${script.title} ${script.kind}`.toLowerCase()
-    if (hay.includes(queryLower) || hay.includes(underscoreQuery)) {
+  // Pass 1 (strict direct / synonym / pinyin / Chinese subsequence — avoids edit-distance noise on exact commands like `slot10`)
+  const collectMatches = (allowFuzzyFallback: boolean) => {
+    // 0. Managed custom scripts pinned first (ranked by fuzzy relevance)
+    const matchedScripts = managedScripts
+      .map((script) => ({
+        script,
+        score: scoreFuzzyItem(raw, {
+          primary: script.entry_action || script.id,
+          secondary: script.title,
+          extra: `${script.id} ${script.kind} ${(script.commands ?? []).join(' ')} ${script.convar ?? ''}`,
+          commandHints: [script.entry_action, script.convar, ...(script.commands ?? [])],
+          allowFuzzyFallback,
+        }),
+      }))
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score)
+    for (const { script } of matchedScripts) {
       pushUnique(toManagedScriptSuggestion(script))
     }
-  }
 
-  // 1. User custom aliases next
-  for (const alias of Object.values(aliases)) {
-    const nameL = alias.name.toLowerCase()
-    if (nameL.includes(queryLower) || alias.body.toLowerCase().includes(queryLower)) {
+    // 1. User custom aliases next
+    const matchedAliases = Object.values(aliases)
+      .map((alias) => ({
+        alias,
+        score: scoreFuzzyItem(raw, {
+          primary: alias.name,
+          secondary: alias.body,
+          commandHints: [alias.name, alias.body],
+          allowFuzzyFallback,
+        }),
+      }))
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score)
+    for (const { alias } of matchedAliases) {
       pushUnique(toAliasSuggestion(alias))
     }
-  }
 
-  // 2. Curated competitive actions & templates
-  for (const item of CURATED_BIND_ACTIONS) {
-    const actL = item.action.toLowerCase()
-    const descL = item.desc.toLowerCase()
-    if (
-      actL.startsWith(queryLower) ||
-      actL.includes(underscoreQuery) ||
-      descL.includes(queryLower) ||
-      item.category.toLowerCase().includes(queryLower)
-    ) {
+    // 2. Curated competitive actions & templates (ranked by fuzzy score so exact/synonym tops list)
+    const matchedCurated = CURATED_BIND_ACTIONS
+      .map((item) => ({
+        item,
+        score: scoreFuzzyItem(raw, {
+          primary: item.action,
+          secondary: item.desc,
+          extra: item.category,
+          commandHints: [item.action],
+          allowFuzzyFallback,
+        }),
+      }))
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score)
+    for (const { item } of matchedCurated) {
       pushUnique(toCuratedSuggestion(item))
     }
   }
+
+  collectMatches(false)
 
   // 3. Prefix matches in full CS2 dictionary (space-as-underscore)
   for (const cmd of matchCommands(raw)) {
@@ -398,7 +456,12 @@ export function getActionCompletions(
     pushUnique(toCommandSuggestion(cmd))
   }
 
-  // 4. Fallback multi-term Chinese / fuzzy dictionary search
+  // Pass 2 fallback for scripts / aliases / curated actions only when Pass 1 produced zero hits
+  if (results.length === 0) {
+    collectMatches(true)
+  }
+
+  // 4. Full fuzzy CS2 dictionary search (synonyms, pinyin, subsequence, typo fallback)
   if (results.length < limit) {
     for (const cmd of searchCommands(raw, limit)) {
       if (results.length >= limit) break
@@ -440,14 +503,7 @@ export function searchActionCatalog(
   limit = 40,
   managedScripts: ManagedScript[] = [],
 ): ActionSuggestion[] {
-  const q = query.trim().toLowerCase()
-  const terms = q ? q.split(/\s+/).filter(Boolean) : []
-  const matchesTerms = (...fields: string[]) => {
-    if (terms.length === 0) return true
-    const joined = fields.join(' ').toLowerCase()
-    return terms.every((t) => joined.includes(t))
-  }
-
+  const q = query.trim()
   const seen = new Set<string>()
   const out: ActionSuggestion[] = []
   const push = (item: ActionSuggestion) => {
@@ -458,33 +514,86 @@ export function searchActionCatalog(
   }
 
   if (scope === 'all' || scope === 'alias') {
-    for (const script of managedScripts) {
-      if (matchesTerms(script.id, script.entry_action, script.title, script.kind, 'script 脚本 alias 别名')) {
-        push(toManagedScriptSuggestion(script))
-      }
+    const scripts = q
+      ? managedScripts
+          .map((script) => ({
+            script,
+            score: scoreFuzzyItem(q, {
+              primary: script.entry_action || script.id,
+              secondary: script.title,
+              extra: `${script.id} ${script.kind} script 脚本 alias 别名 ${(script.commands ?? []).join(' ')} ${script.convar ?? ''}`,
+              commandHints: [script.entry_action, script.convar, ...(script.commands ?? [])],
+            }),
+          }))
+          .filter((x) => x.score > 0)
+          .sort((a, b) => b.score - a.score)
+          .map((x) => x.script)
+      : managedScripts
+    for (const script of scripts) {
+      push(toManagedScriptSuggestion(script))
     }
-    for (const alias of Object.values(aliases)) {
-      if (matchesTerms(alias.name, alias.body, 'alias 别名')) {
-        push(toAliasSuggestion(alias))
-      }
+
+    const aliasList = q
+      ? Object.values(aliases)
+          .map((alias) => ({
+            alias,
+            score: scoreFuzzyItem(q, {
+              primary: alias.name,
+              secondary: alias.body,
+              extra: 'alias 别名',
+              commandHints: [alias.name, alias.body],
+            }),
+          }))
+          .filter((x) => x.score > 0)
+          .sort((a, b) => b.score - a.score)
+          .map((x) => x.alias)
+      : Object.values(aliases)
+    for (const alias of aliasList) {
+      push(toAliasSuggestion(alias))
     }
   }
 
   if (scope === 'all' || scope === 'competitive') {
-    for (const item of CURATED_BIND_ACTIONS) {
-      if ((item.source ?? 'competitive') !== 'competitive') continue
-      if (matchesTerms(item.action, item.desc, item.category)) {
-        push(toCuratedSuggestion(item))
-      }
+    const compRaw = CURATED_BIND_ACTIONS.filter((item) => (item.source ?? 'competitive') === 'competitive')
+    const compList = q
+      ? compRaw
+          .map((item) => ({
+            item,
+            score: scoreFuzzyItem(q, {
+              primary: item.action,
+              secondary: item.desc,
+              extra: item.category,
+              commandHints: [item.action],
+            }),
+          }))
+          .filter((x) => x.score > 0)
+          .sort((a, b) => b.score - a.score)
+          .map((x) => x.item)
+      : compRaw
+    for (const item of compList) {
+      push(toCuratedSuggestion(item))
     }
   }
 
   if (scope === 'all' || scope === 'template') {
-    for (const item of CURATED_BIND_ACTIONS) {
-      if (item.source !== 'template') continue
-      if (matchesTerms(item.action, item.desc, item.category)) {
-        push(toCuratedSuggestion(item))
-      }
+    const tplRaw = CURATED_BIND_ACTIONS.filter((item) => item.source === 'template')
+    const tplList = q
+      ? tplRaw
+          .map((item) => ({
+            item,
+            score: scoreFuzzyItem(q, {
+              primary: item.action,
+              secondary: item.desc,
+              extra: item.category,
+              commandHints: [item.action],
+            }),
+          }))
+          .filter((x) => x.score > 0)
+          .sort((a, b) => b.score - a.score)
+          .map((x) => x.item)
+      : tplRaw
+    for (const item of tplList) {
+      push(toCuratedSuggestion(item))
     }
   }
 

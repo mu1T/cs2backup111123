@@ -100,6 +100,6 @@ describe('formatViewmodelSummary & describeViewmodelSource', () => {
         from_autoexec: false,
         sources: { viewmodel_fov: 'default' },
       }),
-    ).toEqual({ label: '引擎默认', fromAutoexec: false })
+    ).toEqual({ label: '游戏默认', fromAutoexec: false })
   })
 })

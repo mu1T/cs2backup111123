@@ -16,6 +16,7 @@ import {
   shouldIncludeConvarRow,
   shouldIncludeLaunchRow,
 } from '../utils/semanticDiff'
+import { matchesFuzzyQuery } from '../utils/commandFuzzySearch'
 
 const props = withDefaults(
   defineProps<{
@@ -74,21 +75,17 @@ const copyRightCommands = async () => {
 
 const filteredLaunchOptions = computed(() => {
   if (!isCrossAccount.value || !props.report) return []
-  const q = searchQuery.value.trim().toLowerCase()
+  const q = searchQuery.value.trim()
   return (props.report.launch_options ?? []).filter((item) => {
     if (!shouldIncludeLaunchRow(item, onlyChanged.value)) return false
     if (!q) return true
-    return (
-      item.key.toLowerCase().includes(q) ||
-      item.left_value.toLowerCase().includes(q) ||
-      item.right_value.toLowerCase().includes(q)
-    )
+    return matchesFuzzyQuery(q, [item.key, item.left_value, item.right_value], [item.key])
   })
 })
 
 const filteredConvars = computed(() => {
   if (!props.report) return []
-  const q = searchQuery.value.trim().toLowerCase()
+  const q = searchQuery.value.trim()
   return (props.report.convars ?? [])
     .filter((item) => shouldIncludeConvarRow(item, onlyChanged.value))
     .map((item) => {
@@ -104,18 +101,17 @@ const filteredConvars = computed(() => {
     })
     .filter(({ item, desc }) => {
       if (!q) return true
-      return (
-        item.name.toLowerCase().includes(q) ||
-        desc.toLowerCase().includes(q) ||
-        item.left_value.toLowerCase().includes(q) ||
-        item.right_value.toLowerCase().includes(q)
+      return matchesFuzzyQuery(
+        q,
+        [item.name, desc, item.left_value, item.right_value],
+        [item.name],
       )
     })
 })
 
 const filteredBindings = computed(() => {
   if (!props.report) return []
-  const q = searchQuery.value.trim().toLowerCase()
+  const q = searchQuery.value.trim()
   const leftAliases = props.report.left_aliases ?? {}
   const rightAliases = props.report.right_aliases ?? {}
 
@@ -140,18 +136,20 @@ const filteredBindings = computed(() => {
     })
     .filter(({ item, keyDisplay, leftTrans, rightTrans }) => {
       if (!q) return true
-      return (
-        item.key.toLowerCase().includes(q) ||
-        item.raw_key.toLowerCase().includes(q) ||
-        keyDisplay.label.toLowerCase().includes(q) ||
-        item.left_action.toLowerCase().includes(q) ||
-        item.right_action.toLowerCase().includes(q) ||
-        (leftTrans?.label.toLowerCase().includes(q) ?? false) ||
-        (rightTrans?.label.toLowerCase().includes(q) ?? false) ||
-        (item.left_logic?.summary.toLowerCase().includes(q) ?? false) ||
-        (item.right_logic?.summary.toLowerCase().includes(q) ?? false) ||
-        (item.left_logic?.convar?.toLowerCase().includes(q) ?? false) ||
-        (item.right_logic?.convar?.toLowerCase().includes(q) ?? false)
+      return matchesFuzzyQuery(
+        q,
+        [
+          `${item.left_action} ${item.right_action}`.trim(),
+          `${leftTrans?.label ?? ''} ${rightTrans?.label ?? ''}`.trim(),
+          item.key,
+          item.raw_key,
+          keyDisplay.label,
+          item.left_logic?.summary,
+          item.right_logic?.summary,
+          item.left_logic?.convar,
+          item.right_logic?.convar,
+        ],
+        [item.left_action, item.right_action, item.left_logic?.convar, item.right_logic?.convar],
       )
     })
 })
@@ -232,7 +230,7 @@ function formatLaunchValue(value: string, present: boolean): string {
               v-model="searchQuery"
               type="text"
               class="semantic-search-input"
-              placeholder="搜索参数、中文说明或按键…"
+              placeholder="搜参数、按键或说明…"
             />
           </div>
 

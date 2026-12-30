@@ -275,8 +275,8 @@ export function useBackup(opts: UseBackupOptions) {
     if (!accountID || accountID === 'game_cfg') return
 
     opts.confirm({
-      title: '撤销还原 (回退原配置)',
-      message: `确认将账号 [${accountID}] 回退至上次还原操作之前的原始配置吗？`,
+      title: '撤销还原',
+      message: `确认把账号 [${accountID}] 恢复到上次还原前的配置吗？`,
       detail: '会从还原前自动留底的备份里恢复，覆盖当前配置。',
       icon: 'restore',
       confirmText: '确认撤销',
@@ -294,7 +294,7 @@ export function useBackup(opts: UseBackupOptions) {
             opts.logAction(`正在撤销账号 [${accountID}] 的还原操作...`)
           }
           await rollbackUserRestore(accountID)
-          opts.showMessage(`账号 [${accountID}] 已成功回退至还原前的原始配置！`)
+          opts.showMessage(`账号 [${accountID}] 已恢复到还原前的配置！`)
           if (shouldMirrorBackendLog()) {
             opts.logAction(`账号 [${accountID}] 撤销还原成功`)
           }

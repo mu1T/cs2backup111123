@@ -366,7 +366,7 @@ watch(
         v-model="searchQuery"
         class="cfg-search-input"
         type="text"
-        placeholder="搜指令：名字 / 类别 / 说明，例如「冻结」「准星」「noclip」"
+        placeholder="搜指令或中文，如「前进」「雷达」「冻结」"
         @keydown="onSearchKeydown"
       />
       <div class="cfg-search-list">

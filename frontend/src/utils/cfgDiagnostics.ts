@@ -228,7 +228,7 @@ export function analyzeCfg(text: string): Diagnostic[] {
           severity: 'warning',
           code: 'value-not-allowed',
           message: `${known.name} 的取值只能是 ${known.values.join(' / ')}，这里是 ${value}`,
-          hint: `改成 ${fixTo} 通常是安全的；如果这条指令在游戏里能接受别的值，说明这张表该更新了，或者存在例外情况。`,
+          hint: `建议改成 ${fixTo}；若新版游戏支持其他数值，可忽略此提示。`,
           fix: { value: fixTo },
         })
       }

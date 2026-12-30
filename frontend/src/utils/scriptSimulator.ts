@@ -524,7 +524,7 @@ export function validateScriptDraft(
       diagnostics.push({
         code: 'restricted_multi_input',
         severity: options.allowOfflineRestricted ? 'warning' : 'error',
-        message: `${prefix}同时触发了多个受限动作（${multiInput.join(' + ')}），官匹会直接忽略，只有本地跑图开启 sv_cheats 1 才能用。`,
+        message: `${prefix}同时执行了多个受限动作（${multiInput.join(' + ')}），官匹会直接忽略，只有本地跑图开启 sv_cheats 1 才能用。`,
         details: multiInput,
       })
     }
@@ -741,7 +741,7 @@ export function stepScriptSimulation(
   const nextCount = state.pressCount + 1
   let nextHeld = state.held
   let nextStateIdx = state.stateIndex
-  let eventLabel = `第 ${nextCount} 次触发`
+  let eventLabel = `第 ${nextCount} 次按下`
   let executedCommands: string[] = []
 
   if (draft.kind === 'macro') {
@@ -769,7 +769,7 @@ export function stepScriptSimulation(
     const curIdx = state.stateIndex % states.length
     const curState = states[curIdx]
     nextStateIdx = (curIdx + 1) % states.length
-    eventLabel = `第 ${nextCount} 次按下 → ${curState.label || `状态 ${curIdx + 1}`}`
+    eventLabel = `第 ${nextCount} 次按下 → ${curState.label || `模式 ${curIdx + 1}`}`
     executedCommands = [...(curState.commands ?? [])].filter((c) => c.trim())
   }
 

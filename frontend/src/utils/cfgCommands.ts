@@ -1,15 +1,15 @@
 /**
- * CFG 补全用的指令表。
+ * CFG 补全与检索用的指令表。
  *
  * 数据来自 `data/cs2Commands.generated.ts`——那是收录的 CS2 公开指令全量表
- * （2836 条）经 `scripts/gen-cs2-commands.mjs` 裁剪生成的，**不要再往这里手写指令**。
+ * （5810 条）经 `scripts/gen-cs2-commands.mjs` 裁剪生成的，**不要再往这里手写指令**。
  * 手写时代只有 59 条，玩家敲 `mp_` 或 `sv_` 基本补不出来。
  *
  * 这里只做三件事：
  * 1. 把生成好的元组摊成对象，并建一份小写索引（补全和诊断都要按名字查）；
- * 2. 补上数据集给不了的东西：**取值提示**（JSON 只有默认值，看不出枚举范围）
- *    和 **bind 用的键名/动作**（那是键位表，不是指令表）；
- * 3. 提供前缀匹配。
+ * 2. 补上数据集给不了的东西：**取值提示**（JSON 只有默认值，看不出枚举范围）、
+ *    **bind 用的键名/动作**（含 `+forward` 等 21 条基础动作）以及语义模糊检索；
+ * 3. 提供前缀匹配与两阶段全量模糊搜索。
  *
  * 关于「是否需要 sv_cheats」：生成器用的是「数据集字段 ∪ 作弊与跑图练习类别」。
  * 单看字段会漏——`noclip` / `give` / `god` / `impulse` 在数据集里都标着 false，
@@ -22,6 +22,8 @@ import {
   type Cs2Kind,
   type Cs2Side,
 } from '../data/cs2Commands.generated'
+import { CORE_BIND_ACTION_DEFS } from '../data/cs2SearchSynonyms'
+import { searchCommandsFuzzy } from './commandFuzzySearch'
 
 export type CfgKind = Cs2Kind
 export type CfgSide = Cs2Side
@@ -96,9 +98,33 @@ export const CFG_COMMANDS: CfgCommand[] = CS2_COMMANDS.map((row) => {
 /** 按小写名字查，补全和诊断都用它。 */
 const COMMAND_INDEX = new Map(CFG_COMMANDS.map((c) => [c.name.toLowerCase(), c]))
 
-/** 查一条指令；表里没有返回 undefined。 */
+/** 补齐生成表缺失的核心 bind 动作（不污染 `CFG_COMMANDS` 的 1:1 数据集契约）。 */
+const CORE_BIND_ACTION_COMMANDS: CfgCommand[] = CORE_BIND_ACTION_DEFS
+  .filter((d) => !COMMAND_INDEX.has(d.name.toLowerCase()))
+  .map((d) => ({
+    name: d.name,
+    desc: d.desc,
+    category: d.category,
+    side: 'client' as const,
+    kind: 'command' as const,
+    def: '',
+    cheats: false,
+  }))
+
+const CORE_BIND_ACTION_INDEX = new Map(
+  CORE_BIND_ACTION_COMMANDS.map((c) => [c.name.toLowerCase(), c]),
+)
+
+/** 全量可检索指令表（5810 条生成指令 + 21 条缺失核心动作，去重）。 */
+const SEARCHABLE_COMMANDS: readonly CfgCommand[] = [
+  ...CFG_COMMANDS,
+  ...CORE_BIND_ACTION_COMMANDS,
+]
+
+/** 查一条指令（含核心 bind 动作兜底）；表里没有返回 undefined。 */
 export function findCommand(name: string): CfgCommand | undefined {
-  return COMMAND_INDEX.get(name.trim().toLowerCase())
+  const key = name.trim().toLowerCase()
+  return COMMAND_INDEX.get(key) ?? CORE_BIND_ACTION_INDEX.get(key)
 }
 
 /**
@@ -120,12 +146,16 @@ export const BIND_KEYS: string[] = [
   'KP_HOME', 'KP_UPARROW', 'KP_PGUP', 'KP_ENTER', 'KP_INS', 'KP_DEL',
 ]
 
-/** 常见的 +动作，补全 `bind <键> ` 之后用。同样不在 JSON 里。 */
+/** 常见的 +动作与竞技绑定指令，补全 `bind <键> ` 之后用。 */
 export const BIND_ACTIONS: string[] = [
-  '+attack', '+attack2', '+forward', '+back', '+moveleft', '+moveright',
-  '+jump', '+duck', '+use', '+reload', '+speed', '+walk',
-  '-attack', '-attack2', '-forward', '-back', '-moveleft', '-moveright',
-  '-jump', '-duck', '-use', '-reload', '-speed', '-walk',
+  '+attack', '+attack2', '+forward', '+back', '+left', '+right', '+moveleft', '+moveright',
+  '+jump', '+duck', '+sprint', '+speed', '+walk', '+use', '+reload',
+  '+voicerecord', '+showscores', '+lookatweapon',
+  'slot1', 'slot2', 'slot3', 'slot4', 'slot5', 'slot6', 'slot7', 'slot8', 'slot9', 'slot10', 'slot11',
+  'lastinv', 'drop', 'switchhands', 'clutch_mode_toggle', 'player_ping',
+  'buymenu', 'rebuy', 'sellbackall', 'toggleconsole',
+  '-attack', '-attack2', '-forward', '-back', '-left', '-right', '-moveleft', '-moveright',
+  '-jump', '-duck', '-sprint', '-speed', '-walk', '-use', '-reload', '-voicerecord', '-showscores',
 ]
 
 /**
@@ -160,76 +190,13 @@ export function matchCommands(prefix: string): CfgCommand[] {
 }
 
 /**
- * 中文别名 → 数据集里的实际用词。
+ * 按「名字 / 类别 / 中文说明 / 语义同义词 / 精简拼音 / 缩略词与拼写容错」全量模糊检索指令。
  *
- * 2026-11-06 那版润色把 72 条描述里的「机器人」统一改成了「Bot」，于是玩家按
- * 中文搜「机器人」一条都搜不到——搜索是按字面匹配的。这里补一层同义词：
- * 一个词命中任意一个变体就算命中。
- *
- * 只收录「润色后确实搜不到」的词，不是通用词表。
- */
-const SEARCH_SYNONYMS: Record<string, string[]> = {
-  机器人: ['bot'],
-  人机: ['bot'],
-  电脑人: ['bot'],
-}
-
-/** 单个词对一条指令的得分；0 表示没命中。 */
-function scoreTerm(name: string, category: string, desc: string, term: string): number {
-  if (name === term) return 1000
-  if (name.startsWith(term)) return 600
-  if (name.includes(term)) return 300
-  if (category.includes(term)) return 120
-  if (desc.includes(term)) return 80
-  return 0
-}
-
-/**
- * 按「名字 / 类别 / 中文说明」搜指令。
- *
- * 存在的理由：玩家经常知道效果（「每轮开始冻结几秒」）却不知道指令叫什么。
- * 补全只能按名字前缀匹配，帮不上这种忙。
- *
- * 打分（越大越靠前）：
- * - 名字完全相同 1000，名字前缀 600，名字包含 300
- * - 类别命中 120，说明命中 80
- * - 再给短名字一点加成：同样的命中，短名字更可能是玩家要的那条
- *
- * 多个词是「都要命中」（AND），这样「准星 颜色」能收到 cl_crosshaircolor 这类。
+ * 详见 `utils/commandFuzzySearch.ts`：
+ * - Pass 1：精确名 / 前缀 / 词元 / 口语同义词 / 精简拼音 / 紧凑中文子序列；
+ * - Pass 2：低召回时自动触发英文词首缩略词（`crs`）、边界子序列（`clrdsc`）与有界拼写容错（`senstivity`）。
+ * - 多词按 AND 组合，且支持无空格中文复合词自动切分（如 `雷达缩放`、`准星颜色`）。
  */
 export function searchCommands(query: string, limit = 50): CfgCommand[] {
-  const q = query.trim().toLowerCase()
-  if (!q) return CFG_COMMANDS.slice(0, limit)
-
-  const terms = q.split(/\s+/).filter(Boolean)
-  const scored: { cmd: CfgCommand; score: number }[] = []
-
-  for (const cmd of CFG_COMMANDS) {
-    const name = cmd.name.toLowerCase()
-    const category = cmd.category.toLowerCase()
-    const desc = cmd.desc.toLowerCase()
-    let score = 0
-    let all = true
-
-    for (const term of terms) {
-      // 一个词可以有多个写法：中文别名和数据集里的实际用词，命中任意一个即可
-      let best = scoreTerm(name, category, desc, term)
-      for (const variant of SEARCH_SYNONYMS[term] ?? []) {
-        best = Math.max(best, scoreTerm(name, category, desc, variant))
-      }
-      if (best === 0) {
-        all = false
-        break
-      }
-      score += best
-    }
-    if (!all) continue
-
-    // 名字越短越可能是正主，但别让它盖过命中等级的差距
-    score += Math.max(0, 40 - cmd.name.length)
-    scored.push({ cmd, score })
-  }
-
-  scored.sort((a, b) => b.score - a.score || a.cmd.name.length - b.cmd.name.length || (a.cmd.name < b.cmd.name ? -1 : 1))
-  return scored.slice(0, limit).map((s) => s.cmd)
+  return searchCommandsFuzzy(SEARCHABLE_COMMANDS, query, limit)
 }

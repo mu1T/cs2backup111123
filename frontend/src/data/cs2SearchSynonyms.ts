@@ -1,0 +1,627 @@
+/**
+ * CS2 指令模糊检索的语义同义词库、高频指令口语标签、常用度先验与零依赖精简拼音表。
+ *
+ * 设计约束：
+ * 1. 不修改 `cs2Commands.generated.ts` / `cs2_commands.json`（由 `gen:commands` 维护）；
+ * 2. 零第三方运行时依赖，纯静态数据 + 懒索引；
+ * 3. `CONCEPT_SYNONYM_GROUPS` 仅收录人类概念词（中文口语 ↔ 官方译法 ↔ 英文词根），
+ *    具体指令名（如 `slot10` / `+forward` / `switchhands`）放在单向 `COMMAND_META_OVERRIDES` 中，
+ *    避免用户输入精确指令名（如 `slot10`、`cl_crosshair`）时反向扩散出无关噪声。
+ */
+
+export interface CoreBindActionDef {
+  name: string
+  desc: string
+  category: string
+}
+
+/**
+ * 补齐 `cs2Commands.generated.ts` 缺失的 21 条 CS2 核心基础动作（bind / 控制命令）。
+ * 这样在 CFG 编辑器 Ctrl+K、底部说明栏及全量指令检索中，搜「前进」「静步」「开火」「拆包」都能直接命中。
+ */
+export const CORE_BIND_ACTION_DEFS: readonly CoreBindActionDef[] = [
+  { name: '+forward', desc: '向前移动（默认 W）', category: '按键绑定与别名' },
+  { name: '+back', desc: '向后移动（默认 S）', category: '按键绑定与别名' },
+  { name: '+left', desc: '向左移动（默认 A）', category: '按键绑定与别名' },
+  { name: '+right', desc: '向右移动（默认 D）', category: '按键绑定与别名' },
+  { name: '+moveleft', desc: '向左移动（CS:GO 旧指令）', category: '按键绑定与别名' },
+  { name: '+moveright', desc: '向右移动（CS:GO 旧指令）', category: '按键绑定与别名' },
+  { name: '+jump', desc: '跳跃（默认 Space）', category: '按键绑定与别名' },
+  { name: '+duck', desc: '下蹲（默认 Ctrl）', category: '按键绑定与别名' },
+  { name: '+sprint', desc: '静步 / 慢走（默认 Shift）', category: '按键绑定与别名' },
+  { name: '+speed', desc: '静步 / 慢走（CS:GO 旧指令）', category: '按键绑定与别名' },
+  { name: '+walk', desc: '慢走（CS:GO 旧指令）', category: '按键绑定与别名' },
+  { name: '+attack', desc: '开火（默认鼠标左键）', category: '按键绑定与别名' },
+  { name: '+attack2', desc: '开镜 / 拆装消音器（默认右键）', category: '按键绑定与别名' },
+  { name: '+reload', desc: '换弹（默认 R）', category: '按键绑定与别名' },
+  { name: '+use', desc: '互动 / 拆包 / 开门（默认 E）', category: '按键绑定与别名' },
+  { name: '+voicerecord', desc: '按住说话（队内语音）', category: '音频与语音系统' },
+  { name: '+showscores', desc: '查看计分板（默认 Tab）', category: 'HUD抬头显示与雷达' },
+  { name: 'drop', desc: '丢掉当前武器（默认 G）', category: '按键绑定与别名' },
+  { name: 'messagemode', desc: '全局聊天（默认 Y）', category: '聊天与语音通信' },
+  { name: 'messagemode2', desc: '队内聊天（默认 U）', category: '聊天与语音通信' },
+  { name: 'buy', desc: '快捷买枪或装备（如 buy ak47）', category: '经济系统与购买' },
+]
+
+/**
+ * 双向概念同义词簇。
+ * 任一词被搜索时，同簇内其他词作为同义变体参与 Pass 1 召回（单字词仅做精确标签匹配，不做子串乱扫）。
+ */
+export const CONCEPT_SYNONYM_GROUPS: readonly (readonly string[])[] = [
+  // ---- 基础移动 ----
+  ['前进', '向前', '往前', '向前移动', 'forward'],
+  ['后退', '向后', '往后', '倒退', '向后移动', 'back'],
+  ['左移', '向左', '往左', '向左移动', '向左平移', 'left', 'moveleft'],
+  ['右移', '向右', '往右', '向右移动', '向右平移', 'right', 'moveright'],
+  ['静步', '慢走', '静音走', '行走', '走路', '无声走', 'sprint', 'walk', 'speed'],
+  ['下蹲', '蹲', '蹲下', '蹲伏', '潜行', 'duck', 'crouch'],
+  ['跳跃', '跳', '起跳', '大跳', '连跳', 'jump', 'bhop'],
+
+  // ---- 战斗与交互 ----
+  ['开火', '射击', '开枪', '点射', '主攻击', 'attack', 'fire', 'shoot'],
+  ['开镜', '瞄准', '副攻击', '右键', '特殊动作', '消音器', 'attack2', 'zoom', 'scope'],
+  ['换弹', '装弹', '上弹', '换子弹', '填弹', 'reload'],
+  ['拆包', '拆弹', '互动', '开门', '捡枪', '使用', 'use', 'defuse'],
+  ['丢枪', '扔枪', '丢弃', '扔武器', '发枪', '丢武器', 'drop'],
+  ['检视', '检查', '看枪', '转刀', '赏枪', 'lookatweapon', 'inspect'],
+  ['左右手', '换手', '左手', '右手', '切手', '持枪手', 'switchhands', 'lefthanded'],
+  ['下包', '埋包', '安包', '炸弹', 'c4', 'bomb'],
+
+  // ---- 武器与道具 ----
+  ['主武器', '步枪', '长枪', '主枪'],
+  ['手枪', '副武器', '小枪', 'pistol'],
+  ['切刀', '匕首', '刀', '近战', '小刀', 'knife'],
+  ['投掷物', '道具', '手雷包', 'grenade'],
+  ['手雷', '高爆', '高爆雷', '高爆手雷', '高爆手榴弹', '手榴弹', '破片', '炸雷', 'he', 'hegrenade'],
+  ['闪光', '闪光弹', '闪', '白', '震撼弹', '闪光震撼弹', 'flash', 'flashbang'],
+  ['烟雾', '烟雾弹', '烟', '封烟', '烟雷', 'smoke', 'smokegrenade'],
+  ['诱饵', '诱饵弹', '假雷', 'decoy'],
+  ['火', '燃烧', '燃烧弹', '燃烧瓶', '火瓶', '莫洛托夫', 'molotov', 'incgrenade', 'inferno'],
+  ['电击枪', '电枪', '泰瑟', '电击', 'zeus', 'taser'],
+  ['切枪', '切回', 'q切', '上次武器', '上一个武器', 'lastinv'],
+
+  // ---- 购买与经济 ----
+  ['购买', '买枪', '商店', '购物', '买装备', 'buy', 'buymenu'],
+  ['重买', '重新购买', '上回合装备', 'rebuy'],
+  ['自动购买', '自动买枪', 'autobuy'],
+  ['退枪', '退款', '卖出', '退回', '退货', 'sellback', 'sellbackall'],
+  ['全甲', '头甲', '头盔', 'vesthelm', 'kevlar'],
+  ['半甲', '防弹衣', '护甲', '小甲', 'vest'],
+  ['钳子', '拆弹器', '拆包钳', 'defuser'],
+  ['沙鹰', '沙漠之鹰', 'deagle'],
+  ['大狙', '狙', '狙击', 'awp'],
+  ['鸟狙', '轻狙', 'ssg08', 'scout'],
+  ['ak', 'ak47', '阿卡'],
+  ['m4', 'm4a1', 'm4a4', '消音m4', 'm4a1_silencer'],
+  ['金钱', '经济', '钱', '资金', '启动资金', 'money', 'cash', 'startmoney'],
+
+  // ---- 准星 ----
+  ['准星', '准心', '十字准星', '瞄准星', 'crosshair'],
+  ['颜色', '色彩', '配色', 'color'],
+  ['厚度', '粗细', '宽度', 'thickness'],
+  ['长度', '大小', '尺寸', 'size', 'length'],
+  ['间距', '间隙', '开口', '缝隙', 'gap'],
+  ['描边', '轮廓', '黑边', '外框', 'outline'],
+  ['中心点', '中间点', '圆点', 'dot'],
+  ['透明度', '透明', 'alpha'],
+  ['跟枪', '后坐力跟随', '压枪准星', 'recoil'],
+  ['狙击准星', '开镜线', '狙击线', 'sniper'],
+  ['道具准星', '投掷准星', '烟雾准星', 'grenadecrosshair'],
+  ['样式', '风格', '静态', '动态', 'style'],
+
+  // ---- 雷达与 HUD ----
+  ['雷达', '小地图', 'radar'],
+  ['缩放', '变焦', '放大', '缩小', '比例', 'scale'],
+  ['居中', '中心', '居中显示', 'centered'],
+  ['旋转', '转动', 'rotate'],
+  ['图标', '点大小', 'icon'],
+  ['界面', '抬头显示', 'hud'],
+  ['计分板', '战绩', '比分', '排行榜', 'showscores', 'scoreboard'],
+  ['队友装备', '队友信息', '头顶装备', 'team_equipment', 'teamid'],
+  ['控制台', '指令台', 'console', 'toggleconsole'],
+  ['标记', '标点', '报点', 'player_ping'],
+  ['聊天', '打字', '公屏', '全局聊天', '队内聊天', 'chat', 'say', 'messagemode'],
+  ['无线电', '语音指令', '快捷指令', 'radio'],
+  ['涂鸦', '喷漆', 'graffiti', 'spray'],
+
+  // ---- 持枪视角 ----
+  ['持枪', '持枪视角', '手臂', '手模', 'viewmodel'],
+  ['视野', '视场角', '视角', 'fov'],
+  ['预设', '默认位置', 'presetpos'],
+
+  // ---- 鼠标与灵敏度 ----
+  ['灵敏度', '鼠标速度', '拉枪速度', 'sens', 'sensitivity'],
+  ['开镜灵敏度', '狙镜灵敏度', '倍镜灵敏度', 'zoom_sensitivity'],
+  ['鼠标', 'mouse'],
+  ['横轴', '左右速度', 'yaw', 'm_yaw'],
+  ['纵轴', '上下速度', '反转', 'pitch', 'm_pitch'],
+
+  // ---- 音频与语音 ----
+  ['音量', '声音', '主音量', '音频', 'volume', 'sound', 'snd'],
+  ['语音', '麦克风', '开麦', '说话', '连麦', '麦', 'voice', 'voip', 'voicerecord', 'mic'],
+  ['静音', '闭麦', '闭嘴', '残局', '离合', '屏蔽语音', '屏蔽队友', 'mute', 'clutch'],
+  ['音乐', '背景音乐', 'bgm', 'music'],
+  ['十秒', '倒计时', '拆包音乐', 'tensecond'],
+  ['耳机', '立体声', '声道', '均衡器', 'headphone', 'speaker'],
+
+  // ---- 帧率、网络与画面 ----
+  ['帧率', '帧数', '帧速率', '刷新率', '锁帧', 'fps', 'frametime', 'showfps'],
+  ['上限', '限制', '封顶', 'max'],
+  ['显示', '开启', '展示', '计数器', 'show'],
+  ['延迟', '网络', '丢包', '抖动', '网络监控', '网络信息', '遥测', 'ping', 'telemetry', 'latency', 'loss', 'jitter', 'net'],
+  ['带宽', '速率', 'rate'],
+  ['缓冲', '补偿', 'tick', 'interp', 'buffering'],
+  ['亮度', '伽马', 'gamma', 'brightness'],
+  ['阴影', '画质', '渲染', '抗锯齿', '垂直同步', 'shadow', 'vsync', 'render'],
+  ['清血迹', '清弹痕', '清除血迹', 'cleardecals'],
+
+  // ---- 跑图、作弊、人机、比赛与 Demo ----
+  ['作弊', '练习模式', '跑图', '开作弊', 'cheats', 'sv_cheats'],
+  ['穿墙', '飞天', '飞行', '自由飞行', 'noclip'],
+  ['无敌', '上帝模式', '锁血', 'god', 'gods'],
+  ['无限子弹', '无限弹药', '子弹无限', 'infinite_ammo'],
+  ['重扔', '重投', '再扔一次', 'rethrow'],
+  ['弹道', '轨迹', '抛物线', '落点', '着弹点', 'trajectory', 'impacts', 'showimpacts'],
+  ['机器人', '人机', '电脑', '电脑人', '假人', 'bot'],
+  ['踢出', '踢人', '清空机器人', 'kick'],
+  ['放置', '放人机', 'place'],
+  ['定住', '停止', '不动', '静止', 'stop'],
+  ['难度', '等级', 'difficulty'],
+  ['热身', 'warmup'],
+  ['冻结', '冻结时间', '买枪时间', 'freeze', 'freezetime'],
+  ['回合', '回合时间', '每局', 'round', 'roundtime'],
+  ['重开', '重启', '刷新对局', 'restart', 'restartgame'],
+  ['暂停', 'pause', 'unpause'],
+  ['回放', '录像', '观战', 'demo', 'demoui', 'spec', 'spectate'],
+  ['透视', '线框', 'xray', 'wireframe'],
+  ['坐标', '位置', '身法', '速度显示', 'showpos'],
+
+  // ---- 脚本与控制台 ----
+  ['绑定', '改键', '按键', '快捷键', 'bind', 'unbind'],
+  ['别名', '脚本', '宏', 'alias'],
+  ['切换', '开关', '循环', 'toggle'],
+  ['递增', '逐档', '增减', '调节', 'incrementvar'],
+  ['倍率', '乘倍', 'multvar'],
+  ['执行', '加载配置', 'exec'],
+  ['退出', '断开', '重连', 'quit', 'disconnect', 'retry'],
+]
+
+/**
+ * 单向指令口语与语义标签覆盖表（指令名 → 中文口语/别名）。
+ *
+ * 主要覆盖：
+ * 1. 数据集缺失描述的常用指令（如 `switchhands`）；
+ * 2. 机翻词导致搜不到的指令（如 `clutch_mode_toggle`「离合」→「残局/闭麦/静音」，
+ *    `+lookatweapon`「检查」→「检视」，`option_speed_method`「行走」→「静步」，
+ *    `cl_radar_scale`「变焦」→「缩放」）；
+ * 3. 高频核心动作与竞技参数，使其在同义词搜索时稳居前列。
+ */
+export const COMMAND_META_OVERRIDES: Readonly<Record<string, readonly string[]>> = {
+  // 移动
+  '+forward': ['前进', '向前', '往前', '向前移动', '移动', 'w'],
+  '+back': ['后退', '向后', '往后', '倒退', '向后移动', '移动', 's'],
+  '+left': ['左移', '向左', '往左', '向左移动', '向左平移', '移动', 'a'],
+  '+right': ['右移', '向右', '往右', '向右移动', '向右平移', '移动', 'd'],
+  '+moveleft': ['左移', '向左', '往左', '向左平移', '旧版左移'],
+  '+moveright': ['右移', '向右', '往右', '向右平移', '旧版右移'],
+  '+jump': ['跳跃', '跳', '起跳', '大跳', '连跳', '空格', 'jump'],
+  '+duck': ['下蹲', '蹲', '蹲下', '蹲伏', '潜行', 'ctrl', 'crouch'],
+  '+sprint': ['静步', '慢走', '静音走', '行走', '走路', 'shift', 'walk'],
+  '+speed': ['静步', '慢走', '旧版静步', 'walk'],
+  '+walk': ['静步', '慢走', '旧版慢走'],
+  'option_speed_method': ['静步', '静步方式', '静步切换', '慢走模式', '按住静步', '切换静步'],
+  'option_duck_method': ['下蹲', '蹲下方式', '下蹲切换', '按住下蹲', '切换下蹲'],
+
+  // 战斗与交互
+  '+attack': ['开火', '射击', '开枪', '主攻击', '左键', 'fire'],
+  '+attack2': ['开镜', '瞄准', '副攻击', '右键', '消音器', 'zoom'],
+  '+reload': ['换弹', '装弹', '上弹', '换子弹', '填弹'],
+  '+use': ['拆包', '拆弹', '互动', '开门', '捡枪', '使用', 'defuse'],
+  'drop': ['丢枪', '扔枪', '丢弃', '扔武器', '发枪'],
+  '+lookatweapon': ['检视', '看枪', '转刀', '赏枪', '检查武器', 'inspect'],
+  'switchhands': ['左右手', '换手', '切手', '左手', '右手', '切换左右手', '持枪手', 'lefthanded'],
+  'cl_prefer_lefthanded': ['左右手', '左手', '右手', '默认左手', '持枪手', '换手'],
+
+  // 武器槽位
+  'slot1': ['主武器', '步枪', '长枪', '切主枪', '主枪'],
+  'slot2': ['手枪', '副武器', '小枪', '切手枪'],
+  'slot3': ['切刀', '匕首', '刀', '近战', '小刀', 'knife'],
+  'slot4': ['投掷物', '道具', '循环切换投掷物', '手雷包', 'grenade'],
+  'slot5': ['炸弹', 'c4', '下包', '埋包', '切包', 'bomb'],
+  'slot6': ['手雷', '高爆', '高爆雷', '高爆手雷', '高爆手榴弹', '破片', 'he', 'hegrenade'],
+  'slot7': ['闪光', '闪光弹', '闪', '白', '震撼弹', 'flash', 'flashbang'],
+  'slot8': ['烟雾', '烟雾弹', '烟', '封烟', 'smoke', 'smokegrenade'],
+  'slot9': ['诱饵', '诱饵弹', '假雷', 'decoy'],
+  'slot10': ['火', '燃烧', '燃烧弹', '燃烧瓶', '火瓶', '莫洛托夫', 'molotov', 'incgrenade'],
+  'slot11': ['电击枪', '电枪', '泰瑟', '电击', 'zeus', 'taser'],
+  'lastinv': ['切枪', '切回', 'q切', '上次武器', '上一个武器'],
+
+  // 交流与界面
+  '+voicerecord': ['语音', '开麦', '麦克风', '说话', '按住说话', '队内语音', 'mic'],
+  'clutch_mode_toggle': ['残局', '残局静音', '闭麦', '闭嘴', '一键静音', '静音队友', '屏蔽语音', 'mute'],
+  'voice_modenable': ['语音开关', '静音', '闭麦', '屏蔽语音', '关闭语音', '队内语音', 'mute'],
+  'snd_voipvolume': ['语音音量', '队友音量', '麦声音', '语音大小'],
+  'player_ping': ['标记', '标点', '报点', 'ping'],
+  'messagemode': ['全局聊天', '公屏打字', '所有人聊天', '聊天'],
+  'messagemode2': ['队内聊天', '队伍打字', '队友聊天', '聊天'],
+  '+showscores': ['计分板', '战绩', '比分', '排行榜', 'tab'],
+  '+cl_show_team_equipment': ['队友装备', '显示队友装备', '头顶装备'],
+  'cl_teamid_overhead_mode': ['队友信息', '队友头顶', '队友装备', '显示队友'],
+  'buymenu': ['购买菜单', '商店', '买枪菜单', '买装备'],
+  'buy': ['买枪', '快捷购买', '购买装备', '一键买枪'],
+  'rebuy': ['重买', '重新购买', '上回合装备'],
+  'autobuy': ['自动购买', '自动买枪'],
+  'sellbackall': ['退枪', '退回装备', '全部退款', '卖出装备'],
+  'toggleconsole': ['控制台', '打开控制台', '指令台'],
+
+  // 鼠标与灵敏度
+  'sensitivity': ['灵敏度', '鼠标灵敏度', '鼠标速度', '拉枪速度', 'sens'],
+  'zoom_sensitivity_ratio': ['开镜灵敏度', '狙镜灵敏度', '倍镜灵敏度'],
+  'm_yaw': ['横轴灵敏度', '左右灵敏度', '横轴', '拉伸灵敏度'],
+  'm_pitch': ['纵轴灵敏度', '上下灵敏度', '纵轴', '鼠标反转'],
+  'sensitivity_y_scale': ['纵轴缩放', '上下灵敏度'],
+
+  // 雷达与 HUD
+  'cl_radar_scale': ['雷达缩放', '小地图缩放', '雷达比例', '雷达放大', '雷达缩小', '雷达'],
+  'cl_radar_scale_alternate': ['雷达备用缩放', '雷达切换缩放', '雷达缩放', '雷达'],
+  'cl_radar_always_centered': ['雷达居中', '小地图居中', '雷达中心', '雷达'],
+  'cl_radar_rotate': ['雷达旋转', '小地图旋转', '雷达'],
+  'cl_radar_icon_scale_min': ['雷达图标', '雷达点大小', '小地图点大小', '雷达'],
+  'cl_radar_square_with_scoreboard': ['计分板方形雷达', '雷达方形', '雷达'],
+  'cl_hud_radar_scale': ['雷达大小', '小地图尺寸', '雷达框大小', '雷达'],
+  'cl_hud_color': ['界面颜色', 'hud颜色'],
+  'hud_scaling': ['界面缩放', 'hud缩放', 'hud大小'],
+  'hud_showtargetid': ['显示目标名', '准星指人显示名字'],
+  'cl_drawhud': ['隐藏界面', '开关hud', '纯净画面'],
+  'cl_draw_only_deathnotices': ['只显示击杀提示', '录屏纯净画面'],
+  'cl_showloadout': ['一直显示武器栏', '右下角武器栏'],
+  'cl_use_opens_buy_menu': ['e键买枪', '互动键打开商店'],
+  'cl_silencer_mode': ['右键拆消音器', '防止误拆消音器', '消音器'],
+
+  // 准星
+  'crosshair': ['准星开关', '显示准星', '准星'],
+  'cl_crosshairstyle': ['准星样式', '静态准星', '动态准星', '准星'],
+  'cl_crosshaircolor': ['准星颜色', '准星配色', '准星'],
+  'cl_crosshaircolor_r': ['准星颜色红', '准星红色', '准星颜色'],
+  'cl_crosshaircolor_g': ['准星颜色绿', '准星绿色', '准星颜色'],
+  'cl_crosshaircolor_b': ['准星颜色蓝', '准星蓝色', '准星颜色'],
+  'cl_crosshairsize': ['准星长度', '准星大小', '准星尺寸', '准星'],
+  'cl_crosshairthickness': ['准星粗细', '准星厚度', '准星'],
+  'cl_crosshairgap': ['准星间距', '准星间隙', '准星开口', '准星'],
+  'cl_crosshairdot': ['准星中心点', '准星圆点', '准星'],
+  'cl_crosshair_drawoutline': ['准星描边', '准星黑边', '准星轮廓', '准星'],
+  'cl_crosshair_outlinethickness': ['准星描边粗细', '准星黑边厚度', '准星'],
+  'cl_crosshairalpha': ['准星透明度', '准星'],
+  'cl_crosshair_recoil': ['跟枪准星', '后坐力跟随', '压枪准星', '准星'],
+  'cl_crosshair_t': ['t型准星', 'T字准星', '准星'],
+  'cl_crosshair_sniper_width': ['狙击准星粗细', '开镜线宽度', '狙击线'],
+  'cl_grenadecrosshair_smoke': ['烟雾准星', '道具准星', '全屏烟雾线'],
+  'cl_grenadecrosshair_flash': ['闪光准星', '道具准星'],
+  'cl_grenadecrosshair_explosive': ['手雷准星', '道具准星'],
+  'cl_grenadecrosshair_fire': ['燃烧弹准星', '火瓶准星', '道具准星'],
+  'cl_show_observer_crosshair': ['显示队友准星', '观战准星'],
+
+  // 持枪视角
+  'viewmodel_fov': ['持枪视野', '手臂视野', '持枪视角', 'fov'],
+  'viewmodel_offset_x': ['持枪左右偏移', '手臂左右', '持枪视角'],
+  'viewmodel_offset_y': ['持枪前后偏移', '手臂前后', '持枪视角'],
+  'viewmodel_offset_z': ['持枪上下偏移', '手臂上下', '持枪视角'],
+  'viewmodel_presetpos': ['持枪预设', '经典持枪', '持枪视角'],
+
+  // 帧率与网络遥测
+  'fps_max': ['帧率上限', '锁帧', '帧数限制', '帧率', 'fps'],
+  'fps_max_ui': ['主菜单帧率上限', '大厅锁帧', '帧率'],
+  'cl_showfps': ['显示帧率', '显示帧数', '帧率显示', 'fps显示', '帧率'],
+  'cl_hud_telemetry_frametime_show': ['帧率显示', '帧时间显示', '右上角fps', '网络监控', '帧率'],
+  'cl_hud_telemetry_ping_show': ['延迟显示', 'ping显示', '右上角延迟', '网络监控', '延迟'],
+  'cl_hud_telemetry_net_misdelivery_show': ['丢包显示', '网络丢包', '网络监控', '丢包'],
+  'cl_hud_telemetry_net_quality_graph_show': ['网络抖动图', '网络曲线', '网络监控', '抖动'],
+  'cl_net_buffer_ticks': ['网络缓冲', '丢包补偿', '防抖动'],
+  'rate': ['网络带宽', '最大带宽', '网络速率'],
+  'r_fullscreen_gamma': ['屏幕亮度', '伽马值', '游戏亮度'],
+
+  // 音频
+  'volume': ['主音量', '游戏声音', '总音量', '音量'],
+  'snd_menumusic_volume': ['大厅音乐', '主菜单音乐', '音乐音量'],
+  'snd_roundstart_volume': ['开局音乐', '回合开始音乐'],
+  'snd_roundend_volume': ['回合结束音乐'],
+  'snd_tensecondwarning_volume': ['十秒音乐', '十秒倒计时', '拆包十秒提示', 'c4倒计时'],
+  'snd_mvp_volume': ['mvp音乐', '音乐盒音量'],
+  'snd_deathcamera_volume': ['死亡回放音乐'],
+  'snd_mute_losefocus': ['切屏静音', '后台静音', '切出游戏静音'],
+  'snd_headphone_eq': ['耳机均衡器', '音频模式', '清脆声音'],
+  'snd_spatialize_lerp': ['左右声道分离', '立体声定位', '听脚步'],
+  'snd_steamaudio_enable_perspective_correction': ['视角校正', '听声辨位'],
+
+  // 跑图 / 练习 / Bot / 比赛
+  'sv_cheats': ['开作弊', '练习模式', '跑图作弊', '作弊'],
+  'noclip': ['穿墙', '飞天', '飞行', '自由飞行', '跑图'],
+  'god': ['无敌', '锁血', '上帝模式'],
+  'gods': ['全体无敌', '所有人无敌'],
+  'sv_infinite_ammo': ['无限子弹', '无限弹药', '无限道具', '跑图'],
+  'sv_grenade_trajectory_prac_pipreview': ['投掷物落点预览', '道具画中画', '烟雾落点', '弹道'],
+  'sv_grenade_trajectory_prac_trailtime': ['道具轨迹时间', '弹道轨迹', '抛物线'],
+  'sv_rethrow_last_grenade': ['重扔', '重投', '重扔上一颗道具', '跑图'],
+  'sv_showimpacts': ['弹道着弹点', '显示弹孔', '着弹点', '弹道'],
+  'ammo_grenade_limit_total': ['道具携带上限', '无限带雷', '带五个道具'],
+  'mp_freezetime': ['冻结时间', '买枪时间', '开局冻结', '冻结'],
+  'mp_roundtime': ['回合时间', '每局时间'],
+  'mp_roundtime_defuse': ['爆破回合时间', '跑图60分钟', '回合时间'],
+  'mp_buytime': ['购买时间', '买枪时间'],
+  'mp_buy_anywhere': ['随地买枪', '任意位置购买'],
+  'mp_maxmoney': ['最大金钱', '金钱上限'],
+  'mp_startmoney': ['开局金钱', '初始金钱'],
+  'mp_restartgame': ['重开对局', '刷新比赛', '重开'],
+  'mp_warmup_end': ['结束热身', '跳过热身'],
+  'mp_limitteams': ['取消人数限制', '队伍平衡'],
+  'mp_autoteambalance': ['关闭自动平衡', '队伍平衡'],
+  'mp_pause_match': ['暂停比赛', '比赛暂停'],
+  'mp_unpause_match': ['恢复比赛', '取消暂停'],
+  'bot_add': ['添加机器人', '加人机', '机器人'],
+  'bot_add_t': ['添加匪徒人机', '加T人机', '机器人'],
+  'bot_add_ct': ['添加警察人机', '加CT人机', '机器人'],
+  'bot_kick': ['踢出机器人', '清空人机', '踢人机', '机器人'],
+  'bot_stop': ['定住机器人', '人机不动', '停止人机', '机器人'],
+  'bot_place': ['放置机器人', '放人机', '机器人'],
+  'bot_mimic': ['机器人模仿', '人机同步动作'],
+  'bot_quota': ['机器人数量', '人机人数'],
+  'cl_showpos': ['显示坐标速度', '身法速度', '位置显示', '坐标'],
+  'mat_wireframe': ['线框透视', '透视墙体'],
+  'r_drawothermodels': ['人物线框', '透视模型'],
+  'demoui': ['demo控制台', '回放进度条', '录像控制'],
+  'spec_show_xray': ['观战透视', 'x光透视'],
+
+  // 常用脚本与系统命令
+  'bind': ['绑定按键', '改键', '设快捷键'],
+  'unbind': ['解绑按键', '取消绑定'],
+  'unbindall': ['解绑所有按键', '清空按键'],
+  'alias': ['自定义别名', '宏', '脚本'],
+  'toggle': ['循环切换', '一键开关', '切换参数'],
+  'incrementvar': ['逐档增减', '调节参数', '递增参数'],
+  'multvar': ['按倍率缩放', '乘倍调节'],
+  'exec': ['执行配置', '加载cfg', '运行autoexec'],
+  'quit': ['退出游戏'],
+  'disconnect': ['断开连接', '退回大厅'],
+  'retry': ['重新连接', '重连服务器'],
+  'status': ['查看服务器状态', '玩家列表'],
+  'clear': ['清空控制台'],
+  'con_enable': ['启用控制台', '允许打开控制台'],
+  'mm_dedicated_search_maxping': ['匹配最大延迟', '匹配最大ping', '限ping'],
+}
+
+/**
+ * 常用指令先验集合：用于把真实高频指令从大量冷门/调试指令中顶到前列。
+ * 自动包含 `COMMAND_META_OVERRIDES` 里的所有键。
+ */
+export const POPULAR_COMMANDS: ReadonlySet<string> = new Set([
+  ...Object.keys(COMMAND_META_OVERRIDES),
+  'cl_crosshair_dynamic_maxdist_splitratio',
+  'cl_crosshair_dynamic_splitalpha_innermod',
+  'cl_crosshair_dynamic_splitalpha_outermod',
+  'cl_crosshair_dynamic_splitdist',
+  'cl_crosshair_friendly_warning',
+  'cl_crosshairgap_useweaponvalue',
+  'cl_crosshairusealpha',
+  'cl_autohelp',
+  'cl_color',
+  'cl_dm_buyrandomweapons',
+  'cl_join_advertise',
+  'cl_mute_enemy_team',
+  'cl_mute_all_but_friends_and_party',
+  'cl_sanitize_player_names',
+  'cl_show_clan_in_death_notice',
+  'cl_scoreboard_mouse_enable_binding',
+  'cl_allow_animated_avatars',
+  'r_show_build_info',
+  'gameinstructor_enable',
+  'ui_steam_overlay_notification_position',
+  'engine_low_latency_sleep_after_client_tick',
+  'cq_netgraph',
+  'sv_regeneration_force_on',
+  'mp_respawn_on_death_ct',
+  'mp_respawn_on_death_t',
+  'mp_drop_knife_enable',
+  'mp_give_player_c4',
+  'mp_ignore_round_win_conditions',
+  'mp_halftime',
+  'mp_overtime_enable',
+  'mp_friendlyfire',
+  'mp_solid_teammates',
+  'mp_free_armor',
+  'give',
+  'impulse',
+  'host_timescale',
+  'record',
+  'playdemo',
+  'say',
+  'say_team',
+  'echo',
+  'key_listboundkeys',
+  'host_writeconfig',
+])
+
+/**
+ * 表明用户有意搜索作弊/跑图类指令的关键词；命中时不施加 `cheats` 轻微降权。
+ */
+export const CHEAT_INTENT_KEYWORDS: ReadonlySet<string> = new Set([
+  '作弊', '跑图', '练习', '练习模式', '穿墙', '飞天', '飞行', '无敌', '锁血',
+  '无限子弹', '无限弹药', '重扔', '重投', '弹道', '轨迹', '抛物线', '着弹点',
+  '透视', '线框', '坐标', '身法', 'cheats', 'sv_cheats', 'noclip', 'god', 'gods',
+  'rethrow', 'trajectory', 'impacts', 'showimpacts', 'wireframe', 'showpos',
+  'infinite_ammo', 'give', 'impulse',
+])
+
+/**
+ * 零依赖精简拼音映射表（仅覆盖 CS2 高频中文词的全拼 + 无歧义首字母）。
+ *
+ * 刻意排除任何可能与 CS2 真实英文前缀冲突的 2 字母缩写（如 `cl`/`mp`/`sv`/`he`/`ak`/`tv`/`ui`/`ai`），
+ * 确保英文前缀输入零干扰。
+ */
+export const CS2_PINYIN_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  // 移动
+  qianjin: ['前进'],
+  qj: ['前进'],
+  xiangqian: ['向前'],
+  houtui: ['后退'],
+  ht: ['后退'],
+  zuoyi: ['左移'],
+  youyi: ['右移'],
+  jingbu: ['静步'],
+  jb: ['静步'],
+  manzou: ['慢走'],
+  xiadun: ['下蹲'],
+  dunxia: ['蹲下'],
+  tiaoyue: ['跳跃'],
+  datiao: ['大跳'],
+  liantiao: ['连跳'],
+
+  // 战斗与交互
+  kaihuo: ['开火'],
+  sheji: ['射击'],
+  kaijing: ['开镜'],
+  miaozhun: ['瞄准'],
+  huandan: ['换弹'],
+  zhuangdan: ['装弹'],
+  chaibao: ['拆包'],
+  chb: ['拆包'],
+  chaidan: ['拆弹'],
+  diuqiang: ['丢枪'],
+  rengqiang: ['扔枪'],
+  jianshi: ['检视'],
+  kanqiang: ['看枪'],
+  zhuandao: ['转刀'],
+  zuoyoushou: ['左右手'],
+  zys: ['左右手'],
+  huanshou: ['换手'],
+  zuoshou: ['左手'],
+  youshou: ['右手'],
+
+  // 武器与道具
+  zhuwuqi: ['主武器'],
+  shouqiang: ['手枪'],
+  qiedao: ['切刀'],
+  qd: ['切刀'],
+  bishou: ['匕首'],
+  touzhiwu: ['投掷物'],
+  daoju: ['道具'],
+  shoulei: ['手雷'],
+  gaobao: ['高爆'],
+  shanguang: ['闪光'],
+  shanguangdan: ['闪光弹'],
+  yanwu: ['烟雾'],
+  yanwudan: ['烟雾弹'],
+  youer: ['诱饵'],
+  youerdan: ['诱饵弹'],
+  ranshao: ['燃烧'],
+  ranshaodan: ['燃烧弹'],
+  ranshaoping: ['燃烧瓶'],
+  huoping: ['火瓶'],
+  dianjiqiang: ['电击枪'],
+  dianqiang: ['电枪'],
+  qieqiang: ['切枪'],
+
+  // 购买与经济
+  maiqiang: ['买枪'],
+  goumai: ['购买'],
+  chongmai: ['重买'],
+  tuiqiang: ['退枪'],
+  quanjia: ['全甲'],
+  toujia: ['头甲'],
+  banjia: ['半甲'],
+  fangdanyi: ['防弹衣'],
+  qianzi: ['钳子'],
+  chaidanqi: ['拆弹器'],
+  shaying: ['沙鹰'],
+  daju: ['大狙'],
+  niaoju: ['鸟狙'],
+  jinqian: ['金钱'],
+  jingji: ['经济'],
+
+  // 准星 / 雷达 / 视角 / 鼠标
+  zhunxing: ['准星'],
+  zhunxin: ['准星'],
+  zx: ['准星'],
+  yanse: ['颜色'],
+  cuxi: ['粗细'],
+  houdu: ['厚度'],
+  changdu: ['长度'],
+  jianju: ['间距'],
+  miaobian: ['描边'],
+  heibian: ['黑边'],
+  zhongxindian: ['中心点'],
+  toumingdu: ['透明度'],
+  genqiang: ['跟枪'],
+  leida: ['雷达'],
+  xiaoditu: ['小地图'],
+  suofang: ['缩放'],
+  juzhong: ['居中'],
+  xuanzhuan: ['旋转'],
+  jifenban: ['计分板'],
+  duiyouzhuangbei: ['队友装备'],
+  kongzhitai: ['控制台'],
+  biaoji: ['标记'],
+  biaodian: ['标点'],
+  liaotian: ['聊天'],
+  dazi: ['打字'],
+  chiqiang: ['持枪'],
+  chiqiangshijiao: ['持枪视角'],
+  shoubi: ['手臂'],
+  lingmindu: ['灵敏度'],
+  lmd: ['灵敏度'],
+  shubiao: ['鼠标'],
+  kaijinglingmindu: ['开镜灵敏度'],
+
+  // 音频与语音
+  yinliang: ['音量'],
+  shengyin: ['声音'],
+  yuyin: ['语音'],
+  maikefeng: ['麦克风'],
+  kaimai: ['开麦'],
+  jingyin: ['静音'],
+  jy: ['静音'],
+  bimai: ['闭麦'],
+  bm: ['闭麦'],
+  canju: ['残局'],
+  yinyue: ['音乐'],
+  shimiao: ['十秒'],
+  erji: ['耳机'],
+
+  // 性能、网络与跑图
+  zhenlv: ['帧率'],
+  zhenshu: ['帧数'],
+  suozhen: ['锁帧'],
+  yanchi: ['延迟'],
+  wangluo: ['网络'],
+  diubao: ['丢包'],
+  doudong: ['抖动'],
+  liangdu: ['亮度'],
+  huazhi: ['画质'],
+  zuobi: ['作弊'],
+  paotu: ['跑图'],
+  chuanqiang: ['穿墙'],
+  feitian: ['飞天'],
+  wudi: ['无敌'],
+  wuxianzidan: ['无限子弹'],
+  chongreng: ['重扔'],
+  chongtou: ['重投'],
+  dandao: ['弹道'],
+  guiji: ['轨迹'],
+  jiqiren: ['机器人'],
+  renji: ['人机'],
+  dongjie: ['冻结'],
+  dongjieshijian: ['冻结时间'],
+  huihe: ['回合'],
+  reshen: ['热身'],
+  chongkai: ['重开'],
+  zanting: ['暂停'],
+  huifang: ['回放'],
+  toushi: ['透视'],
+  zuobiao: ['坐标'],
+  shenfa: ['身法'],
+  bangding: ['绑定'],
+  gaijian: ['改键'],
+  bieming: ['别名'],
+  jiaoben: ['脚本'],
+  qiehuan: ['切换'],
+  zhixing: ['执行'],
+}

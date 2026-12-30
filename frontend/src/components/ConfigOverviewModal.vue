@@ -808,7 +808,7 @@ watch(
               @click="emit('open-cfg-file', 'autoexec.cfg')"
             >
               <SvgIcon name="alert-triangle" :size="12" />
-              <span>区块异常 · 去修复</span>
+              <span>格式异常 · 去检查</span>
             </button>
 
             <button

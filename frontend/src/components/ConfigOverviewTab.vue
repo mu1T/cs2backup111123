@@ -4,6 +4,7 @@ import SvgIcon from './SvgIcon.vue'
 import ConvarSectionGrid, { type ResolvedOverviewRow } from './ConvarSectionGrid.vue'
 import type { ConfigProfile, ConvarEntry, ManagedKeybindsState } from '../types'
 import { findCommand } from '../utils/cfgCommands'
+import { matchesFuzzyQuery } from '../utils/commandFuzzySearch'
 import {
   AUDIO_VISUAL_SECTION_FIELDS,
   MOUSE_DPI_PRESETS,
@@ -185,6 +186,19 @@ const keybindSummary = computed(() => {
   }
 })
 
+const EXEC_ISSUE_KIND_LABEL: Record<string, string> = {
+  missing: '找不到文件',
+  cycle: '循环引用',
+  depth_limit: '嵌套层数过多',
+  read_error: '读取失败',
+}
+
+function formatExecIssue(issue: { target: string; kind: string; message?: string }): string {
+  if (issue.message) return issue.message
+  const kindLabel = EXEC_ISSUE_KIND_LABEL[issue.kind]
+  return kindLabel ? `${issue.target}（${kindLabel}）` : issue.target
+}
+
 // 全量 ConVars 检索表
 interface FullConvarRow {
   entry: ConvarEntry
@@ -209,16 +223,15 @@ const allConvarRows = computed<FullConvarRow[]>(() => {
 })
 
 const filteredAllConvars = computed(() => {
-  const q = convarSearch.value.trim().toLowerCase()
+  const q = convarSearch.value.trim()
   return allConvarRows.value.filter((row) => {
     if (convarSourceFilter.value === 'cfg_override' && !row.entry.overridden_by_cfg) return false
     if (convarSourceFilter.value === 'non_default' && row.entry.source === 'default') return false
     if (!q) return true
-    return (
-      row.entry.name.toLowerCase().includes(q) ||
-      row.entry.value.toLowerCase().includes(q) ||
-      row.badge.label.toLowerCase().includes(q) ||
-      row.desc.toLowerCase().includes(q)
+    return matchesFuzzyQuery(
+      q,
+      [row.entry.name, row.desc, row.entry.value, row.badge.label],
+      [row.entry.name],
     )
   })
 })
@@ -276,7 +289,7 @@ const filteredAllConvars = computed(() => {
         <SvgIcon name="info" :size="14" class="notice-icon" />
         <div class="notice-body">
           <strong>子配置文件加载提醒（{{ profile.exec_issues.length }} 项）</strong>
-          <span>{{ profile.exec_issues.map((i) => `${i.target} (${i.kind})`).join(' · ') }}</span>
+          <span>{{ profile.exec_issues.map(formatExecIssue).join(' · ') }}</span>
         </div>
       </div>
 
@@ -308,7 +321,7 @@ const filteredAllConvars = computed(() => {
               v-model="convarSearch"
               type="text"
               class="input-control search-input"
-              placeholder="搜参数名、数值或中文说明…"
+              placeholder="搜参数、数值或说明…"
               data-testid="all-convars-search"
             />
           </div>

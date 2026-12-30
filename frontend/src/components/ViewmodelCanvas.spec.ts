@@ -210,14 +210,14 @@ describe('ViewmodelCanvas', () => {
     mock.emitStatus('fallback', '404 Not Found')
     await nextTick()
     expect(wrapper.find('.vm-notice-fallback').exists()).toBe(true)
-    expect(wrapper.find('.vm-chip-status').text()).toBe('标定几何体')
+    expect(wrapper.find('.vm-chip-status').text()).toBe('简化模型')
     expect(wrapper.emitted('status-change')?.[0]).toEqual(['fallback', '404 Not Found'])
 
     mock.emitStatus('glb')
     await nextTick()
     expect(wrapper.find('.vm-notice-loading').exists()).toBe(false)
     expect(wrapper.find('.vm-notice-fallback').exists()).toBe(false)
-    expect(wrapper.find('.vm-chip-status').text()).toBe('GLB 实模')
+    expect(wrapper.find('.vm-chip-status').text()).toBe('3D 模型')
   })
 
   it('toggles crosshair overlay canvas visibility based on props', async () => {

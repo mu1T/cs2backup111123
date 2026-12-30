@@ -162,7 +162,7 @@ export function describeCrosshairSource(
   if (sourceValues.some((src) => src === 'user_convars' || src === 'machine_convars')) {
     return { label: '来自游戏内 .vcfg', kind: 'vcfg', fromAutoexec: false }
   }
-  return { label: '引擎默认', kind: 'default', fromAutoexec: false }
+  return { label: '游戏默认', kind: 'default', fromAutoexec: false }
 }
 
 /**
@@ -179,5 +179,5 @@ export function describeViewmodelSource(
   if (sourceValues.some((src) => src === 'user_convars' || src === 'machine_convars')) {
     return { label: '来自本地配置', fromAutoexec: false }
   }
-  return { label: '引擎默认', fromAutoexec: false }
+  return { label: '游戏默认', fromAutoexec: false }
 }

@@ -327,7 +327,7 @@ describe('useGameCfg 写入侧', () => {
       await confirm.mock.calls[0][0].onConfirm()
 
       expect(h.rollbackGameCFG).toHaveBeenCalledTimes(1)
-      expect(showMessage).toHaveBeenCalledWith('已成功回退 5 个通用配置文件至还原前的状态！')
+      expect(showMessage).toHaveBeenCalledWith('已将 5 个通用配置文件恢复到还原前的状态！')
       expect(afterRestore).toHaveBeenCalledTimes(1)
     })
 

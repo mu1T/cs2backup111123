@@ -112,7 +112,7 @@ describe('configOverview three-tier action translator & categorization', () => {
   it('uses Tier 1 competitive map for common actions and compound actions', () => {
     const res = translateBindAction('+attack', aliases)
     expect(res.tier).toBe('competitive')
-    expect(res.label).toBe('开火 / 主攻击')
+    expect(res.label).toBe('开火')
 
     const compound = translateBindAction('slot3; slot7', aliases)
     expect(compound.tier).toBe('competitive')

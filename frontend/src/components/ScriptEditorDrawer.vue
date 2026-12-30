@@ -74,8 +74,8 @@ const minInput = ref('0.3')
 const maxInput = ref('0.9')
 const stepInput = ref('0.2')
 const stateSteps = ref<{ label: string; commands: string[] }[]>([
-  { label: '状态 1', commands: [''] },
-  { label: '状态 2', commands: [''] },
+  { label: '模式 1', commands: [''] },
+  { label: '模式 2', commands: [''] },
 ])
 
 // Optional same-transaction bind key
@@ -138,8 +138,8 @@ function resetToFresh(kind: ManagedScriptKind = 'hold_release', prefillKey = '')
   maxInput.value = '0.9'
   stepInput.value = '0.2'
   stateSteps.value = [
-    { label: '状态 1', commands: [''] },
-    { label: '状态 2', commands: [''] },
+    { label: '模式 1', commands: [''] },
+    { label: '模式 2', commands: [''] },
   ]
 }
 
@@ -168,12 +168,12 @@ function hydrateFromScript(sc: ManagedScript, isEdit: boolean) {
     stateSteps.value =
       sc.states && sc.states.length >= 2
         ? sc.states.map((s, idx) => ({
-            label: s.label || `状态 ${idx + 1}`,
+            label: s.label || `模式 ${idx + 1}`,
             commands: s.commands.length > 0 ? [...s.commands] : [''],
           }))
         : [
-            { label: '状态 1', commands: [''] },
-            { label: '状态 2', commands: [''] },
+            { label: '模式 1', commands: [''] },
+            { label: '模式 2', commands: [''] },
           ]
   } else {
     modeGroup.value = 'macro'
@@ -207,7 +207,7 @@ const currentDraft = computed<ManagedScript>(() => {
     base.step = stepInput.value.trim()
   } else if (kind === 'state_machine') {
     base.states = stateSteps.value.map((st, idx) => ({
-      label: st.label.trim() || `状态 ${idx + 1}`,
+      label: st.label.trim() || `模式 ${idx + 1}`,
       commands: st.commands.map((c) => c.trim()).filter(Boolean),
     }))
   }
@@ -443,7 +443,7 @@ onUnmounted(() => {
 
 function addStateStep() {
   if (stateSteps.value.length >= 16) return
-  stateSteps.value.push({ label: `状态 ${stateSteps.value.length + 1}`, commands: [''] })
+  stateSteps.value.push({ label: `模式 ${stateSteps.value.length + 1}`, commands: [''] })
 }
 
 function removeStateStep(idx: number) {
@@ -950,7 +950,7 @@ function handleSubmit() {
                 v-if="stateSteps.length > 2"
                 type="button"
                 class="btn-icon-remove"
-                title="删除此状态"
+                title="删除此模式"
                 @click="removeStateStep(sIdx)"
               >
                 <SvgIcon name="trash" :size="11" />
@@ -966,7 +966,7 @@ function handleSubmit() {
                   v-model="st.commands[cIdx]"
                   type="text"
                   class="drawer-input mono-font"
-                  placeholder="该状态下执行的指令，如 snd_voipvolume 0"
+                  placeholder="该模式下执行的指令，如 snd_voipvolume 0"
                   :data-testid="`script-state-cmd-${sIdx}-${cIdx}`"
                   @focus="openSlotAc(`state:${sIdx}:${cIdx}`, st.commands[cIdx])"
                   @input="openSlotAc(`state:${sIdx}:${cIdx}`, st.commands[cIdx])"

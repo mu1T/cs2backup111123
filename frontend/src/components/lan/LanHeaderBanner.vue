@@ -43,7 +43,7 @@ const emit = defineEmits<{
       <button
         class="btn btn-secondary"
         :disabled="importingPortable"
-        title="导入离线 .zip 压缩包，校验通过后会放进已下载的备份列表"
+        title="导入离线 .zip 压缩包，检查无误后会放进已下载的备份列表"
         @click="emit('import-portable')"
       >
         <SvgIcon

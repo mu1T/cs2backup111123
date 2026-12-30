@@ -520,7 +520,7 @@ function handleSubmit() {
               type="text"
               autocomplete="off"
               class="drawer-input mono-font"
-              placeholder="输入指令或中文自动补全（↑↓ 选，Tab 确认）"
+              placeholder="输入指令或中文，如 跳、雷达（Tab 补全）"
               data-testid="keybind-action-input"
               @focus="onActionInputFocus"
               @input="onActionInputChange"
@@ -589,7 +589,7 @@ function handleSubmit() {
               v-model="browserQuery"
               type="text"
               class="browser-search-input"
-              placeholder="搜中文效果或英文指令，如：雷达、语音、准星、cl_showfps…"
+              placeholder="搜动作或指令，如 静步、雷达、fps"
               data-testid="command-browser-search"
             />
           </div>

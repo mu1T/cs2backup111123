@@ -374,7 +374,7 @@ async function handleImport() {
     }
   } catch (e) {
     // 失败时保留输入框里的内容，方便用户改一个字符重试。
-    showToast(e instanceof Error ? e.message : '分享码解析失败', 'error')
+    showToast(e instanceof Error ? e.message : '无法识别这个分享码', 'error')
   } finally {
     importing.value = false
   }

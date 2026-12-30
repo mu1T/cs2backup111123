@@ -238,7 +238,7 @@ export function useGameCfg(opts: UseGameCfgOptions) {
   function rollback() {
     opts.confirm({
       title: '撤销通用 CFG 还原',
-      message: '确认将游戏通用 CFG 回退至上次还原操作之前的配置吗？',
+      message: '确认把游戏通用 CFG 恢复到上次还原前的配置吗？',
       detail: '会恢复到上次还原之前的配置。',
       icon: 'restore',
       confirmText: '确认撤销',
@@ -254,7 +254,7 @@ export function useGameCfg(opts: UseGameCfgOptions) {
         try {
           mirrorLog('正在撤销游戏通用 CFG 的还原操作...')
           const count = await rollbackGameCFG()
-          opts.showMessage(`已成功回退 ${count} 个通用配置文件至还原前的状态！`)
+          opts.showMessage(`已将 ${count} 个通用配置文件恢复到还原前的状态！`)
           mirrorLog(`通用 CFG 撤销还原成功，已恢复 ${count} 个文件`)
           await opts.afterRestore()
         } catch (err) {

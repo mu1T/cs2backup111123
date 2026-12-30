@@ -238,7 +238,7 @@ watch(
             v-model="searchText"
             type="text"
             class="search-input"
-            placeholder="过滤指令 / 键值 / 文件..."
+            placeholder="搜日志或文件…"
             aria-label="过滤运行日志"
           />
           <button
@@ -265,7 +265,7 @@ watch(
 
         <button
           class="action-btn copy-btn"
-          :title="isCopied ? '已复制！' : '复制当前筛选日志（含指令/键值明细）'"
+          :title="isCopied ? '已复制！' : '复制当前筛选日志（含参数变更明细）'"
           :disabled="filteredLogs.length === 0"
           @click.stop="handleCopyAllLogs"
         >
@@ -324,7 +324,7 @@ watch(
             <button
               v-if="entry.changes && entry.changes.length > 0"
               class="detail-toggle-btn"
-              :title="isRowExpanded(entry.id) ? '收起变更明细' : '展开指令/键值变更明细'"
+              :title="isRowExpanded(entry.id) ? '收起变更明细' : '展开参数变更明细'"
               @click="toggleRowDetails(entry.id)"
             >
               <SvgIcon :name="isRowExpanded(entry.id) ? 'chevron-down' : 'chevron-right'" :size="11" />

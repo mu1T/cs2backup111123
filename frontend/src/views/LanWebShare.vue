@@ -274,7 +274,7 @@ onMounted(() => {
                 type="text"
                 maxlength="6"
                 pattern="[0-9]*"
-                placeholder="请输入 6 位数字 PIN"
+                placeholder="6 位 PIN 码"
                 class="pin-input"
                 autofocus
                 :disabled="authSubmitting"
@@ -602,6 +602,12 @@ onMounted(() => {
   outline: none;
   border-color: var(--accent);
   box-shadow: none;
+}
+
+.pin-input::placeholder {
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: 1px;
 }
 
 .error-msg {

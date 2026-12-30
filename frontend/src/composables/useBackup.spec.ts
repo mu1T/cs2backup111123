@@ -300,7 +300,7 @@ describe('useBackup', () => {
 
       expect(h.rollbackUserRestore).toHaveBeenCalledWith('123')
       expect(reloadAccountDetail).toHaveBeenCalledWith('123')
-      expect(showMessage).toHaveBeenCalledWith('账号 [123] 已成功回退至还原前的原始配置！')
+      expect(showMessage).toHaveBeenCalledWith('账号 [123] 已恢复到还原前的配置！')
       expect(api.canRollbackUser.value).toBe(false)
     })
 

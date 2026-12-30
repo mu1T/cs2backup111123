@@ -92,7 +92,7 @@ defineEmits<{
         v-if="canRollback"
         class="btn-winui-danger-subtle"
         :disabled="actionLoading || !cs2CfgPath"
-        title="撤销上一次通用 CFG 还原，回退至还原前自动备份的状态"
+        title="撤销上一次通用 CFG 还原，恢复到还原前自动备份的配置"
         @click="$emit('rollback')"
       >
         <SvgIcon name="refresh" size="14" />

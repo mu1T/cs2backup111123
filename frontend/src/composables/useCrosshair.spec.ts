@@ -215,7 +215,7 @@ describe('useCrosshair', () => {
     )
     await api.load('')
     expect(h.getCrosshairState).toHaveBeenLastCalledWith('')
-    expect(api.sourceLabel.value).toBe('引擎默认')
+    expect(api.sourceLabel.value).toBe('游戏默认')
   })
 
   it('handleSaved 按传入或当前 accountId 重载准星摘要', async () => {
