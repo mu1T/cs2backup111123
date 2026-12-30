@@ -267,22 +267,59 @@ describe('LocalBackupView extracted components', () => {
     wrapper.unmount()
   })
 
-  it('LocalCommandBar disables buttons without selected user and emits command actions', async () => {
+  it('LocalCommandBar disables user-scoped buttons without selected user and emits portable ZIP + command actions', async () => {
     const wrapper = mount(LocalCommandBar, {
       props: { hasSelectedUser: false, snapshotCount: 3 },
     })
 
     const buttons = wrapper.findAll('.command-bar-btn')
-    expect(buttons).toHaveLength(2)
-    expect(buttons.every((b) => b.attributes('disabled') !== undefined)).toBe(true)
+    expect(buttons).toHaveLength(4)
+    expect(buttons[0].attributes('disabled')).toBeDefined()
+    expect(buttons[1].attributes('disabled')).toBeDefined()
+    expect(buttons[2].attributes('disabled')).toBeUndefined()
+    expect(buttons[3].attributes('disabled')).toBeUndefined()
     expect(wrapper.find('.command-badge').text()).toBe('3')
 
     await wrapper.setProps({ hasSelectedUser: true })
     await buttons[0].trigger('click')
     await buttons[1].trigger('click')
+    await wrapper.get('[data-testid="cmd-export-portable"]').trigger('click')
+    await wrapper.get('[data-testid="cmd-import-portable"]').trigger('click')
 
     expect(wrapper.emitted('open-text-editor')).toHaveLength(1)
     expect(wrapper.emitted('open-snapshots')).toHaveLength(1)
+    expect(wrapper.emitted('export-portable')).toHaveLength(1)
+    expect(wrapper.emitted('import-portable')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('SwitchAccountModal supports optional launch CS2 with PerfectWorld / Worldwide server choice', async () => {
+    const wrapper = mount(SwitchAccountModal, {
+      props: {
+        visible: true,
+        targetUser: sampleUser,
+        loading: false,
+        defaultLaunchCS2: true,
+        defaultLaunchServer: 'perfectworld',
+      },
+    })
+
+    expect(wrapper.find('[data-testid="switch-server-picker"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="switch-server-worldwide"]').trigger('click')
+    await wrapper.get('[data-testid="switch-confirm-btn"]').trigger('click')
+
+    expect(wrapper.emitted('confirm')?.[0]).toEqual([
+      { launchCS2: true, serverMode: 'worldwide' },
+    ])
+
+    // Unchecking launch CS2 hides server picker and emits launchCS2: false
+    await wrapper.get('[data-testid="switch-launch-cs2-checkbox"]').setValue(false)
+    expect(wrapper.find('[data-testid="switch-server-picker"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="switch-confirm-btn"]').trigger('click')
+    expect(wrapper.emitted('confirm')?.[1]).toEqual([
+      { launchCS2: false, serverMode: '' },
+    ])
+
     wrapper.unmount()
   })
 })

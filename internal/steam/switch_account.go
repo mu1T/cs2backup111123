@@ -241,8 +241,18 @@ func SwitchSteamAccount(steamPath, accountName string) error {
 
 // SwitchSteamAccountWithReport switches the active Steam account and returns detailed registry and VDF changes.
 func SwitchSteamAccountWithReport(steamPath, accountName string) ([]logger.LogChange, error) {
+	return SwitchSteamAccountWithOptions(steamPath, accountName, false, "")
+}
+
+// SwitchSteamAccountWithOptions switches the active Steam account and optionally launches CS2
+// with an explicit server mode ("", "perfectworld", or "worldwide").
+func SwitchSteamAccountWithOptions(steamPath, accountName string, launchCS2 bool, serverMode string) ([]logger.LogChange, error) {
 	if strings.TrimSpace(accountName) == "" {
 		return nil, errors.New("accountName cannot be empty")
+	}
+	mode := strings.ToLower(strings.TrimSpace(serverMode))
+	if launchCS2 && mode != "" && mode != "perfectworld" && mode != "worldwide" {
+		return nil, fmt.Errorf("不支持的 CS2 启动区服选项: %s", serverMode)
 	}
 
 	if steamPath == "" {
@@ -371,9 +381,25 @@ func SwitchSteamAccountWithReport(steamPath, accountName string) ([]logger.LogCh
 		}
 	}
 
-	// 4. Start Steam
-	if err := StartSteam(steamPath); err != nil {
+	// 4. Start Steam (optionally launching CS2 directly with selected server mode)
+	if err := StartSteamWithOptions(steamPath, launchCS2, mode); err != nil {
 		return nil, fmt.Errorf("failed to start steam: %w", err)
+	}
+
+	if launchCS2 {
+		launchDesc := "-applaunch 730"
+		if mode == "perfectworld" {
+			launchDesc += " -perfectworld"
+		} else if mode == "worldwide" {
+			launchDesc += " -worldwide"
+		}
+		changes = append(changes, logger.LogChange{
+			Kind:     "flag",
+			Action:   "set",
+			Key:      "steam_launch",
+			NewValue: launchDesc,
+			Note:     "切号后直接启动 CS2",
+		})
 	}
 
 	return changes, nil

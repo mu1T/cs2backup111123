@@ -4,8 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"cs2backup/internal/atomicfile"
 	"cs2backup/internal/logger"
@@ -284,4 +286,185 @@ func (s *Service) CreateConfigFile(accountID, rawName string) (string, error) {
 	}
 
 	return name, nil
+}
+
+// PracticeCFGTemplate is a curated, battle-tested CS2 offline grenade/map practice config.
+const PracticeCFGTemplate = `// CS2 离线跑图 / 道具练习配置（由 CS2 配置备份工具生成）
+// 进本地自定义地图后，在控制台输入：exec practice
+sv_cheats 1
+bot_kick
+mp_limitteams 0
+mp_autoteambalance 0
+mp_roundtime 60
+mp_roundtime_defuse 60
+mp_roundtime_hostage 60
+mp_freezetime 0
+mp_buytime 9999
+mp_buy_anywhere 1
+mp_maxmoney 60000
+mp_startmoney 60000
+mp_warmup_end
+sv_infinite_ammo 2
+ammo_grenade_limit_total 5
+sv_grenade_trajectory_prac_pipreview 1
+sv_grenade_trajectory_prac_trailtime 8
+sv_showimpacts 1
+sv_showimpacts_time 6
+sv_regeneration_force_on 1
+mp_restartgame 1
+
+// 常用跑图快捷命令参考（可按需取消注释并改键）：
+// bind "v" "noclip"
+// bind "n" "sv_rethrow_last_grenade"
+// bind "k" "ent_fire smokegrenade_projectile kill; stopsound"
+echo "practice.cfg loaded! 跑图练习模式已开启"
+`
+
+func isProtectedConfigFile(accountID, relPath string) (bool, string) {
+	norm := strings.ReplaceAll(strings.TrimSpace(relPath), `\`, "/")
+	base := strings.ToLower(path.Base(norm))
+	if accountID == "game_cfg" {
+		if ClassifyGameCFG(norm) == CFGSourceValve {
+			return true, "游戏官方内置配置文件不允许删除或重命名"
+		}
+		if !strings.HasSuffix(base, ".cfg") {
+			return true, "仅支持删除或重命名自定义 .cfg 配置文件"
+		}
+		return false, ""
+	}
+	// Userdata scope: protect engine .vcfg and video settings; only custom .cfg files may be deleted/renamed.
+	if strings.HasSuffix(base, ".vcfg") || base == "cs2_video.txt" || base == "video.txt" || base == "config.cfg" {
+		return true, "账号核心游戏配置不允许删除或重命名，仅支持自定义 .cfg 文件"
+	}
+	if !strings.HasSuffix(base, ".cfg") {
+		return true, "仅支持删除或重命名自定义 .cfg 配置文件"
+	}
+	return false, ""
+}
+
+// CreatePracticeCFG creates a new practice.cfg populated with CS2 offline practice commands.
+// Refuses to overwrite an existing practice.cfg.
+func (s *Service) CreatePracticeCFG(accountID string) (string, error) {
+	name, err := s.CreateConfigFile(accountID, "practice.cfg")
+	if err != nil {
+		return "", err
+	}
+	targetPath, err := s.resolveConfigFilePath(accountID, name)
+	if err != nil {
+		return "", err
+	}
+	if _, err := atomicfile.Write(targetPath, []byte(PracticeCFGTemplate), atomicfile.Options{Mode: 0o644}); err != nil {
+		_ = os.Remove(targetPath)
+		return "", fmt.Errorf("写入跑图模板失败: %w", err)
+	}
+	return name, nil
+}
+
+// DeleteConfigFile safely backs up and deletes a custom .cfg file (never official or core .vcfg files).
+// Returns the backup file path saved inside <backupPath>/deleted_cfg/.
+func (s *Service) DeleteConfigFile(accountID, relPath string) (string, error) {
+	if protected, reason := isProtectedConfigFile(accountID, relPath); protected {
+		return "", errors.New(reason)
+	}
+	targetPath, err := s.resolveConfigFilePath(accountID, relPath)
+	if err != nil {
+		return "", err
+	}
+	fi, err := atomicfile.LstatNoSymlink(targetPath)
+	if err != nil {
+		return "", fmt.Errorf("检查待删除配置文件 %s 失败: %w", relPath, err)
+	}
+	if fi.IsDir() {
+		return "", fmt.Errorf("不能删除目录: %s", relPath)
+	}
+
+	raw, err := os.ReadFile(targetPath)
+	if err != nil {
+		return "", fmt.Errorf("删除前读取备份内容失败: %w", err)
+	}
+
+	ts := time.Now().Format("20060102_150405")
+	safeRel := strings.NewReplacer("/", "_", `\`, "_", ":", "_").Replace(strings.TrimSpace(relPath))
+	backupRoot := s.GetBackupPath()
+	backupDir := filepath.Join(backupRoot, "deleted_cfg")
+	backupPath := filepath.Join(backupDir, fmt.Sprintf("%s_%s_%s.bak", accountID, ts, safeRel))
+	if _, err := atomicfile.Write(backupPath, raw, atomicfile.Options{Mode: 0o644}); err != nil {
+		return "", fmt.Errorf("删除前保存留底备份失败: %w", err)
+	}
+
+	_ = atomicfile.SetReadOnly(targetPath, false)
+	if err := os.Remove(targetPath); err != nil {
+		return "", fmt.Errorf("删除配置文件失败: %w", err)
+	}
+	return backupPath, nil
+}
+
+// RenameConfigFile renames a custom .cfg file within its same directory (never official or core .vcfg files).
+// Returns the updated POSIX-style relative path.
+func (s *Service) RenameConfigFile(accountID, oldRelPath, newName string) (string, error) {
+	if protected, reason := isProtectedConfigFile(accountID, oldRelPath); protected {
+		return "", errors.New(reason)
+	}
+	oldTarget, err := s.resolveConfigFilePath(accountID, oldRelPath)
+	if err != nil {
+		return "", err
+	}
+	fi, err := os.Stat(oldTarget)
+	if err != nil {
+		return "", fmt.Errorf("找不到原配置文件 %s: %w", oldRelPath, err)
+	}
+	if fi.IsDir() {
+		return "", fmt.Errorf("不能重命名目录: %s", oldRelPath)
+	}
+
+	cleanNewBase, err := NormalizeNewCFGName(newName)
+	if err != nil {
+		return "", err
+	}
+
+	normOld := strings.ReplaceAll(strings.TrimSpace(oldRelPath), `\`, "/")
+	oldDir := path.Dir(normOld)
+	newRel := cleanNewBase
+	if oldDir != "." && oldDir != "" {
+		newRel = path.Join(oldDir, cleanNewBase)
+	}
+	if protected, reason := isProtectedConfigFile(accountID, newRel); protected {
+		return "", errors.New(reason)
+	}
+
+	newTarget, err := s.resolveConfigFilePath(accountID, newRel)
+	if err != nil {
+		return "", err
+	}
+
+	oldBase := filepath.Base(oldTarget)
+	if oldBase == cleanNewBase {
+		return newRel, nil
+	}
+
+	// Refuse colliding with any other file (case-insensitive on Windows).
+	if !strings.EqualFold(oldBase, cleanNewBase) {
+		if entries, err := os.ReadDir(filepath.Dir(newTarget)); err == nil {
+			for _, ent := range entries {
+				if strings.EqualFold(ent.Name(), cleanNewBase) {
+					return "", fmt.Errorf("%s 已存在，请换一个文件名", ent.Name())
+				}
+			}
+		}
+	}
+
+	wasRO, _ := atomicfile.IsReadOnly(oldTarget)
+	if wasRO {
+		_ = atomicfile.SetReadOnly(oldTarget, false)
+	}
+	if err := os.Rename(oldTarget, newTarget); err != nil {
+		if wasRO {
+			_ = atomicfile.SetReadOnly(oldTarget, true)
+		}
+		return "", fmt.Errorf("重命名配置文件失败: %w", err)
+	}
+	if wasRO {
+		_ = atomicfile.SetReadOnly(newTarget, true)
+	}
+	return newRel, nil
 }

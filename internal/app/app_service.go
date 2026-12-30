@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -81,9 +82,12 @@ type AppService struct {
 	viewmodelPresets *viewmodel.PresetStore
 	lanServer        *lan.Server
 	discoveryService *lan.DiscoveryService
-	lanClient        *lan.Client
-	pathOpener       PathOpenerFunc
-	settingsStore    *settings.Store
+	lanClient         *lan.Client
+	pathOpener        PathOpenerFunc
+	urlOpener         URLOpenerFunc
+	settingsStore     *settings.Store
+	updateCheckClient *http.Client
+	updateCheckURL    string
 
 	watcherMu     sync.Mutex
 	watcherCustom bool
@@ -109,6 +113,7 @@ func NewAppServiceWithConfigDir(configDir string) *AppService {
 	}
 
 	logBuf := logger.NewLogBuffer(1000)
+	logBuf.SetFileSink(logger.NewRotatingFileSink(filepath.Join(configDir, "logs", "app.log"), 0, 0))
 	recordInitErr := func(component string, err error) {
 		if err == nil {
 			return
@@ -187,6 +192,7 @@ func NewAppServiceWithConfigDir(configDir string) *AppService {
 		discoveryService: discSvc,
 		lanClient:        lanCli,
 		pathOpener:       defaultPathOpener,
+		urlOpener:        defaultURLOpener,
 		settingsStore:    settingsStore,
 		info: AppInfo{
 			Name:        "CS2 Config Backup & Sync",

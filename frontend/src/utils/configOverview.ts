@@ -178,11 +178,34 @@ export interface SourceBadgeMeta {
   tooltip: string
 }
 
+export type OverviewFieldEditor =
+  | {
+      kind: 'range'
+      min: number
+      max: number
+      step: number
+      decimals?: number
+      unit?: string
+      zeroLabel?: string
+    }
+  | {
+      kind: 'bool'
+    }
+  | {
+      kind: 'enum'
+      options: { value: string; label: string }[]
+    }
+  | {
+      kind: 'readonly'
+      reason: string
+    }
+
 export interface OverviewFieldSpec {
   key: string
   label: string
   hint?: string
   format?: (raw: string) => string
+  editor?: OverviewFieldEditor
 }
 
 export interface ConfigOverviewProfileSummary {
@@ -240,14 +263,31 @@ export function formatBoolDisplay(raw: string): string {
   return raw
 }
 
-/** 实时计算 eDPI、cm/360° 与非默认 m_yaw 提醒状态。 */
-export function calculateMouseMetrics(profile: ConfigProfile | null | undefined, dpi: number): MouseMetrics {
+/** 标准化布尔值为 '1' 或 '0'。 */
+export function normalizeBoolConvarValue(raw: string | undefined): '0' | '1' {
+  const v = String(raw ?? '').trim().toLowerCase()
+  return v === '1' || v === 'true' ? '1' : '0'
+}
+
+/** 实时计算 eDPI、cm/360° 与非默认 m_yaw 提醒状态（支持编辑态草稿覆盖值）。 */
+export function calculateMouseMetrics(
+  profile: ConfigProfile | null | undefined,
+  dpi: number,
+  overrides?: Record<string, string>,
+): MouseMetrics {
   const safeDpi = Number.isFinite(dpi) && dpi > 0 ? dpi : DEFAULT_MOUSE_DPI
   const convars = profile?.convars ?? {}
-  const sensitivity = parseNumericConvar(convars.sensitivity, 1.25)
-  const zoomSensitivityRatio = parseNumericConvar(convars.zoom_sensitivity_ratio, 1)
-  const mYaw = parseNumericConvar(convars.m_yaw, DEFAULT_CS2_M_YAW)
-  const sensitivityYScale = parseNumericConvar(convars.sensitivity_y_scale, 1)
+  const readNum = (key: string, fallback: number): number => {
+    if (overrides && Object.prototype.hasOwnProperty.call(overrides, key)) {
+      const n = Number(String(overrides[key] ?? '').trim())
+      if (Number.isFinite(n)) return n
+    }
+    return parseNumericConvar(convars[key], fallback)
+  }
+  const sensitivity = readNum('sensitivity', 1.25)
+  const zoomSensitivityRatio = readNum('zoom_sensitivity_ratio', 1)
+  const mYaw = readNum('m_yaw', DEFAULT_CS2_M_YAW)
+  const sensitivityYScale = readNum('sensitivity_y_scale', 1)
 
   const edpi = safeDpi * sensitivity
   const denom = safeDpi * sensitivity * Math.abs(mYaw)
@@ -884,47 +924,215 @@ const NET_BUFFER_LABELS: Record<string, string> = {
   '2': '2 · 2 Tick 缓冲',
 }
 
+const enumOptionsFromMap = (labels: Record<string, string>) =>
+  Object.entries(labels).map(([value, label]) => ({ value, label }))
+
 export const MOUSE_SECTION_FIELDS: OverviewFieldSpec[] = [
-  { key: 'sensitivity', label: '鼠标灵敏度', format: (v) => formatNumericDisplay(v, 4) },
-  { key: 'zoom_sensitivity_ratio', label: '开镜灵敏度倍率', format: (v) => formatNumericDisplay(v, 4) },
-  { key: 'm_yaw', label: '横向灵敏度比例 (m_yaw)', format: (v) => formatNumericDisplay(v, 5) },
-  { key: 'sensitivity_y_scale', label: '垂直灵敏度比例', format: (v) => formatNumericDisplay(v, 4) },
+  {
+    key: 'sensitivity',
+    label: '鼠标灵敏度',
+    format: (v) => formatNumericDisplay(v, 4),
+    editor: { kind: 'range', min: 0.1, max: 10, step: 0.01, decimals: 4 },
+  },
+  {
+    key: 'zoom_sensitivity_ratio',
+    label: '开镜灵敏度倍率',
+    format: (v) => formatNumericDisplay(v, 4),
+    editor: { kind: 'range', min: 0.1, max: 3, step: 0.01, decimals: 4 },
+  },
+  {
+    key: 'm_yaw',
+    label: '横向灵敏度比例 (m_yaw)',
+    format: (v) => formatNumericDisplay(v, 5),
+    editor: { kind: 'range', min: 0.01, max: 0.05, step: 0.0005, decimals: 5 },
+  },
+  {
+    key: 'sensitivity_y_scale',
+    label: '垂直灵敏度比例',
+    format: (v) => formatNumericDisplay(v, 4),
+    editor: { kind: 'range', min: 0.5, max: 2, step: 0.05, decimals: 4 },
+  },
 ]
 
 export const RADAR_HUD_SECTION_FIELDS: OverviewFieldSpec[] = [
-  { key: 'cl_hud_radar_scale', label: '雷达框体大小', format: (v) => formatNumericDisplay(v, 2) },
-  { key: 'cl_radar_scale', label: '雷达地图缩放', format: (v) => formatNumericDisplay(v, 2) },
-  { key: 'cl_radar_always_centered', label: '雷达始终居中', format: formatBoolDisplay },
-  { key: 'cl_radar_rotate', label: '雷达随视角旋转', format: formatBoolDisplay },
-  { key: 'cl_radar_icon_scale_min', label: '雷达图标最小尺寸', format: (v) => formatNumericDisplay(v, 2) },
-  { key: 'hud_scaling', label: 'HUD 整体缩放', format: (v) => formatNumericDisplay(v, 2) },
-  { key: 'cl_hud_color', label: 'HUD 主题色', format: (v) => HUD_COLOR_LABELS[v.trim()] ?? v },
-  { key: 'safezonex', label: 'HUD 水平安全区', format: (v) => formatNumericDisplay(v, 2) },
-  { key: 'safezoney', label: 'HUD 垂直安全区', format: (v) => formatNumericDisplay(v, 2) },
+  {
+    key: 'cl_hud_radar_scale',
+    label: '雷达框体大小',
+    format: (v) => formatNumericDisplay(v, 2),
+    editor: { kind: 'range', min: 0.8, max: 1.3, step: 0.05, decimals: 2 },
+  },
+  {
+    key: 'cl_radar_scale',
+    label: '雷达地图缩放',
+    format: (v) => formatNumericDisplay(v, 2),
+    editor: { kind: 'range', min: 0.25, max: 1.0, step: 0.05, decimals: 2 },
+  },
+  {
+    key: 'cl_radar_always_centered',
+    label: '雷达始终居中',
+    format: formatBoolDisplay,
+    editor: { kind: 'bool' },
+  },
+  {
+    key: 'cl_radar_rotate',
+    label: '雷达随视角旋转',
+    format: formatBoolDisplay,
+    editor: { kind: 'bool' },
+  },
+  {
+    key: 'cl_radar_icon_scale_min',
+    label: '雷达图标最小尺寸',
+    format: (v) => formatNumericDisplay(v, 2),
+    editor: { kind: 'range', min: 0.4, max: 1.25, step: 0.05, decimals: 2 },
+  },
+  {
+    key: 'hud_scaling',
+    label: 'HUD 整体缩放',
+    format: (v) => formatNumericDisplay(v, 2),
+    editor: { kind: 'range', min: 0.5, max: 1.1, step: 0.05, decimals: 2 },
+  },
+  {
+    key: 'cl_hud_color',
+    label: 'HUD 主题色',
+    format: (v) => HUD_COLOR_LABELS[v.trim()] ?? v,
+    editor: { kind: 'enum', options: enumOptionsFromMap(HUD_COLOR_LABELS) },
+  },
+  {
+    key: 'safezonex',
+    label: 'HUD 水平安全区',
+    format: (v) => formatNumericDisplay(v, 2),
+    editor: { kind: 'range', min: 0.5, max: 1.0, step: 0.01, decimals: 2 },
+  },
+  {
+    key: 'safezoney',
+    label: 'HUD 垂直安全区',
+    format: (v) => formatNumericDisplay(v, 2),
+    editor: { kind: 'range', min: 0.5, max: 1.0, step: 0.01, decimals: 2 },
+  },
 ]
 
 export const NETWORK_TELEMETRY_SECTION_FIELDS: OverviewFieldSpec[] = [
-  { key: 'cl_predict_body_shot_fx', label: '命中身体伤害预测', format: formatBoolDisplay },
-  { key: 'cl_predict_head_shot_fx', label: '命中爆头伤害预测', format: formatBoolDisplay },
-  { key: 'cl_predict_kill_ragdolls', label: '击杀布娃娃预测', format: formatBoolDisplay },
-  { key: 'cl_net_buffer_ticks', label: '抖动缓冲 (Tick)', format: (v) => NET_BUFFER_LABELS[v.trim()] ?? v },
-  { key: 'cl_hud_telemetry_frametime_show', label: '帧数 / 帧时间显示', format: (v) => TELEMETRY_SHOW_LABELS[v.trim()] ?? v },
-  { key: 'cl_hud_telemetry_ping_show', label: '延迟 (Ping) 显示', format: (v) => TELEMETRY_SHOW_LABELS[v.trim()] ?? v },
-  { key: 'cl_hud_telemetry_net_misdelivery_show', label: '丢包 / 抖动显示', format: (v) => TELEMETRY_SHOW_LABELS[v.trim()] ?? v },
-  { key: 'cl_hud_telemetry_net_detailed', label: '详细网络状态图', format: formatBoolDisplay },
-  { key: 'rate', label: '最大网络带宽 (rate)', format: (v) => formatNumericDisplay(v, 0) },
-  { key: 'mm_dedicated_search_maxping', label: '匹配最大延迟上限 (ms)', format: (v) => formatNumericDisplay(v, 0) },
+  {
+    key: 'cl_predict_body_shot_fx',
+    label: '命中身体伤害预测',
+    format: formatBoolDisplay,
+    editor: { kind: 'bool' },
+  },
+  {
+    key: 'cl_predict_head_shot_fx',
+    label: '命中爆头伤害预测',
+    format: formatBoolDisplay,
+    editor: { kind: 'bool' },
+  },
+  {
+    key: 'cl_predict_kill_ragdolls',
+    label: '击杀布娃娃预测',
+    format: formatBoolDisplay,
+    editor: { kind: 'bool' },
+  },
+  {
+    key: 'cl_net_buffer_ticks',
+    label: '抖动缓冲 (Tick)',
+    format: (v) => NET_BUFFER_LABELS[v.trim()] ?? v,
+    editor: { kind: 'enum', options: enumOptionsFromMap(NET_BUFFER_LABELS) },
+  },
+  {
+    key: 'cl_hud_telemetry_frametime_show',
+    label: '帧数 / 帧时间显示',
+    format: (v) => TELEMETRY_SHOW_LABELS[v.trim()] ?? v,
+    editor: { kind: 'enum', options: enumOptionsFromMap(TELEMETRY_SHOW_LABELS) },
+  },
+  {
+    key: 'cl_hud_telemetry_ping_show',
+    label: '延迟 (Ping) 显示',
+    format: (v) => TELEMETRY_SHOW_LABELS[v.trim()] ?? v,
+    editor: { kind: 'enum', options: enumOptionsFromMap(TELEMETRY_SHOW_LABELS) },
+  },
+  {
+    key: 'cl_hud_telemetry_net_misdelivery_show',
+    label: '丢包 / 抖动显示',
+    format: (v) => TELEMETRY_SHOW_LABELS[v.trim()] ?? v,
+    editor: { kind: 'enum', options: enumOptionsFromMap(TELEMETRY_SHOW_LABELS) },
+  },
+  {
+    key: 'cl_hud_telemetry_net_detailed',
+    label: '详细网络状态图',
+    format: formatBoolDisplay,
+    editor: { kind: 'bool' },
+  },
+  {
+    key: 'rate',
+    label: '最大网络带宽 (rate)',
+    format: (v) => formatNumericDisplay(v, 0),
+    editor: { kind: 'range', min: 98304, max: 1000000, step: 10000, decimals: 0 },
+  },
+  {
+    key: 'mm_dedicated_search_maxping',
+    label: '匹配最大延迟上限 (ms)',
+    format: (v) => formatNumericDisplay(v, 0),
+    editor: { kind: 'range', min: 25, max: 350, step: 5, decimals: 0, unit: 'ms' },
+  },
 ]
 
 export const AUDIO_VISUAL_SECTION_FIELDS: OverviewFieldSpec[] = [
-  { key: 'volume', label: '主音量', format: (v) => formatNumericDisplay(v, 2) },
-  { key: 'snd_voipvolume', label: '队友语音音量', format: (v) => formatNumericDisplay(v, 2) },
-  { key: 'snd_headphone_eq', label: '耳机均衡器 (EQ)', format: (v) => HEADPHONE_EQ_LABELS[v.trim()] ?? v },
-  { key: 'snd_spatialize_lerp', label: '左右声道隔离度', format: (v) => formatNumericDisplay(v, 2) },
-  { key: 'snd_steamaudio_enable_perspective_correction', label: '声学透视校正', format: formatBoolDisplay },
-  { key: 'snd_mvp_volume', label: '回合 MVP 音乐音量', format: (v) => formatNumericDisplay(v, 2) },
-  { key: 'sound_device_override', label: '音频输出设备', format: (v) => (v.trim() ? v : '系统默认') },
-  { key: 'r_fullscreen_gamma', label: '全屏伽马亮度', format: (v) => formatNumericDisplay(v, 2) },
-  { key: 'fps_max', label: '游戏内帧率上限', format: (v) => (Number(v) === 0 ? '0 (不限制)' : formatNumericDisplay(v, 0)) },
-  { key: 'cl_spec_flashbang_opacity', label: '观战致盲不透明度', format: (v) => formatNumericDisplay(v, 2) },
+  {
+    key: 'volume',
+    label: '主音量',
+    format: (v) => formatNumericDisplay(v, 2),
+    editor: { kind: 'range', min: 0, max: 1, step: 0.01, decimals: 2 },
+  },
+  {
+    key: 'snd_voipvolume',
+    label: '队友语音音量',
+    format: (v) => formatNumericDisplay(v, 2),
+    editor: { kind: 'range', min: 0, max: 2, step: 0.05, decimals: 2 },
+  },
+  {
+    key: 'snd_headphone_eq',
+    label: '耳机均衡器 (EQ)',
+    format: (v) => HEADPHONE_EQ_LABELS[v.trim()] ?? v,
+    editor: { kind: 'enum', options: enumOptionsFromMap(HEADPHONE_EQ_LABELS) },
+  },
+  {
+    key: 'snd_spatialize_lerp',
+    label: '左右声道隔离度',
+    format: (v) => formatNumericDisplay(v, 2),
+    editor: { kind: 'range', min: 0, max: 1, step: 0.05, decimals: 2 },
+  },
+  {
+    key: 'snd_steamaudio_enable_perspective_correction',
+    label: '声学透视校正',
+    format: formatBoolDisplay,
+    editor: { kind: 'bool' },
+  },
+  {
+    key: 'snd_mvp_volume',
+    label: '回合 MVP 音乐音量',
+    format: (v) => formatNumericDisplay(v, 2),
+    editor: { kind: 'range', min: 0, max: 1, step: 0.05, decimals: 2 },
+  },
+  {
+    key: 'sound_device_override',
+    label: '音频输出设备',
+    format: (v) => (v.trim() ? v : '系统默认'),
+    editor: { kind: 'readonly', reason: '绑定当前电脑音频硬件，不写入通用 autoexec.cfg' },
+  },
+  {
+    key: 'r_fullscreen_gamma',
+    label: '全屏伽马亮度',
+    format: (v) => formatNumericDisplay(v, 2),
+    editor: { kind: 'range', min: 1.0, max: 4.0, step: 0.05, decimals: 2 },
+  },
+  {
+    key: 'fps_max',
+    label: '游戏内帧率上限',
+    format: (v) => (Number(v) === 0 ? '0 (不限制)' : formatNumericDisplay(v, 0)),
+    editor: { kind: 'range', min: 0, max: 1000, step: 10, decimals: 0, zeroLabel: '不限制' },
+  },
+  {
+    key: 'cl_spec_flashbang_opacity',
+    label: '观战致盲不透明度',
+    format: (v) => formatNumericDisplay(v, 2),
+    editor: { kind: 'range', min: 0, max: 1, step: 0.05, decimals: 2 },
+  },
 ]

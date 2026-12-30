@@ -16,6 +16,9 @@ import {
   getConfigFileReadOnly,
   saveConfigFileText,
   createConfigFile,
+  createPracticeCFG,
+  deleteConfigFile,
+  renameConfigFile,
   getGameCFGFiles,
   getUserCFGFiles,
 } from '../utils/wails'
@@ -119,6 +122,148 @@ const effectiveAccountId = computed(() => {
 
 // Effective clean relative path
 const currentRelPath = computed(() => normalizePath(selectedPresetPath.value.trim()).path)
+
+const currentFileEntry = computed(() =>
+  availableFiles.value.find((f) => f.name === currentRelPath.value) ?? null
+)
+
+// 仅允许对自定义 .cfg 执行重命名或删除（官方内置与账号核心 .vcfg / cs2_video.txt 及 .txt 受保护）
+const canManageCurrentFile = computed(() => {
+  const rel = currentRelPath.value
+  if (!rel) return false
+  const base = rel.split('/').pop()?.toLowerCase() || ''
+  if (currentScope.value === 'game') {
+    if (currentFileEntry.value?.source === 'valve') return false
+    return base.endsWith('.cfg')
+  }
+  if (base.endsWith('.vcfg') || base === 'cs2_video.txt' || base === 'video.txt' || base === 'config.cfg') {
+    return false
+  }
+  return base.endsWith('.cfg')
+})
+
+const managingFile = ref(false)
+
+const handleCreatePracticeTemplate = async () => {
+  if (managingFile.value || creatingFile.value) return
+  const run = async () => {
+    const allowed = await confirmIfCS2Running({
+      confirm: showConfirm,
+      actionLabel: '新建跑图练习模板 practice.cfg',
+    })
+    if (!allowed) return
+    managingFile.value = true
+    try {
+      const created = await createPracticeCFG('game_cfg')
+      currentScope.value = 'game'
+      await loadAvailableFiles()
+      selectedPresetPath.value = created
+      await loadFile()
+      showToast('已新建跑图练习模板 practice.cfg，进本地地图后控制台输入 exec practice 即可启用', 'success')
+      emit('saved', created)
+    } catch (err: any) {
+      const msg = err?.message || String(err)
+      if (msg.includes('已存在')) {
+        currentScope.value = 'game'
+        await loadAvailableFiles()
+        const existing = availableFiles.value.find((f) => f.name.toLowerCase() === 'practice.cfg')
+        if (existing) {
+          selectedPresetPath.value = existing.name
+          await loadFile()
+          showToast('practice.cfg 已存在，已直接为你打开原文件（未覆盖）', 'success')
+          return
+        }
+      }
+      showToast(`新建跑图模板失败: ${msg}`, 'error')
+    } finally {
+      managingFile.value = false
+    }
+  }
+  askConfirmDiscard('切换到新建的跑图模板 practice.cfg 将放弃当前未保存修改，确定吗？', () => {
+    void run()
+  })
+}
+
+const handleRenameCurrentFile = () => {
+  if (!canManageCurrentFile.value || managingFile.value) return
+  const oldRel = currentRelPath.value
+  const oldBase = oldRel.split('/').pop() || oldRel
+  const runPrompt = () => {
+    showConfirm({
+      title: '重命名配置文件',
+      message: `请输入「${oldBase}」的新文件名（自动补全 .cfg 后缀）`,
+      detail: '仅支持重命名自定义配置文件；官方和核心游戏配置受保护。',
+      icon: 'info',
+      confirmText: '确认重命名',
+      cancelText: '取消',
+      prompt: true,
+      promptPlaceholder: '例如：my_practice.cfg',
+      promptDefault: oldBase,
+      onConfirm: async (nextName?: string) => {
+        const trimmed = (nextName || '').trim()
+        if (!trimmed || trimmed === oldBase) return
+        const allowed = await confirmIfCS2Running({
+          confirm: showConfirm,
+          actionLabel: `重命名配置文件 [${oldBase}]`,
+        })
+        if (!allowed) return
+        managingFile.value = true
+        try {
+          const renamed = await renameConfigFile(effectiveAccountId.value, oldRel, trimmed)
+          await loadAvailableFiles()
+          selectedPresetPath.value = renamed
+          await loadFile()
+          showToast(`已重命名为 ${renamed}`, 'success')
+          emit('saved', renamed)
+        } catch (err: any) {
+          showToast(`重命名失败: ${err?.message || err}`, 'error')
+        } finally {
+          managingFile.value = false
+        }
+      },
+    })
+  }
+  askConfirmDiscard('重命名前请先保存或放弃当前未保存修改，确定放弃修改并继续重命名吗？', runPrompt)
+}
+
+const handleDeleteCurrentFile = () => {
+  if (!canManageCurrentFile.value || managingFile.value) return
+  const targetRel = currentRelPath.value
+  showConfirm({
+    title: '删除自定义配置文件',
+    message: `确定删除「${targetRel}」吗？`,
+    detail: '删除前会自动在备份仓库的 deleted_cfg 目录保留一份备份，方便误删时找回。',
+    icon: 'warning',
+    confirmText: '确认删除',
+    cancelText: '取消',
+    isDanger: true,
+    onConfirm: async () => {
+      const allowed = await confirmIfCS2Running({
+        confirm: showConfirm,
+        actionLabel: `删除配置文件 [${targetRel}]`,
+      })
+      if (!allowed) return
+      managingFile.value = true
+      try {
+        await deleteConfigFile(effectiveAccountId.value, targetRel)
+        const list = await loadAvailableFiles()
+        selectedPresetPath.value = list[0]?.name || ''
+        if (selectedPresetPath.value) {
+          await loadFile()
+        } else {
+          fileContent.value = ''
+          originalContent.value = ''
+        }
+        showToast(`已删除 ${targetRel}（已留底备份）`, 'success')
+        emit('saved', targetRel)
+      } catch (err: any) {
+        showToast(`删除失败: ${err?.message || err}`, 'error')
+      } finally {
+        managingFile.value = false
+      }
+    },
+  })
+}
 
 // Dirty state check
 const isDirty = computed(() => {
@@ -623,12 +768,47 @@ onUnmounted(() => {
           <button
             type="button"
             class="btn btn-secondary btn-sm file-new-btn"
-            :disabled="filesLoading || creatingFile"
+            :disabled="filesLoading || creatingFile || managingFile"
             :title="`在 ${currentScope === 'game' ? 'game/csgo/cfg' : '730/local/cfg'} 下新建一个 .cfg 文件`"
             @click="openNewFile"
           >
             <SvgIcon name="plus" :size="13" />
             <span>新建</span>
+          </button>
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm file-action-btn"
+            :disabled="filesLoading || creatingFile || managingFile"
+            data-testid="btn-create-practice-cfg"
+            title="在 game/csgo/cfg 下新建一套开箱即用的离线跑图练习模板 practice.cfg"
+            @click="handleCreatePracticeTemplate"
+          >
+            <SvgIcon name="zap" :size="13" />
+            <span>跑图模板</span>
+          </button>
+          <button
+            v-if="canManageCurrentFile"
+            type="button"
+            class="btn btn-secondary btn-sm file-action-btn"
+            :disabled="filesLoading || managingFile"
+            data-testid="btn-rename-cfg"
+            title="重命名当前自定义配置文件"
+            @click="handleRenameCurrentFile"
+          >
+            <SvgIcon name="edit" :size="12" />
+            <span>重命名</span>
+          </button>
+          <button
+            v-if="canManageCurrentFile"
+            type="button"
+            class="btn btn-secondary btn-sm file-action-btn danger-action"
+            :disabled="filesLoading || managingFile"
+            data-testid="btn-delete-cfg"
+            title="删除当前自定义配置文件（删除前自动留底备份）"
+            @click="handleDeleteCurrentFile"
+          >
+            <SvgIcon name="trash" :size="12" />
+            <span>删除</span>
           </button>
           <span class="file-count">{{ availableFiles.length }} 个文件</span>
 

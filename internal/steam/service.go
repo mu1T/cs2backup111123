@@ -387,6 +387,12 @@ func (s *Service) SwitchSteamAccount(accountName string) error {
 
 // SwitchSteamAccountWithReport switches the active Steam account and returns registry/VDF changes.
 func (s *Service) SwitchSteamAccountWithReport(accountName string) ([]logger.LogChange, error) {
+	return s.SwitchSteamAccountWithOptions(accountName, false, "")
+}
+
+// SwitchSteamAccountWithOptions switches the active Steam account and optionally starts CS2
+// with the chosen server mode ("", "perfectworld", or "worldwide").
+func (s *Service) SwitchSteamAccountWithOptions(accountName string, launchCS2 bool, serverMode string) ([]logger.LogChange, error) {
 	path := s.GetSteamPath()
 	if path == "" {
 		detected, err := s.DetectSteamPath()
@@ -397,7 +403,7 @@ func (s *Service) SwitchSteamAccountWithReport(accountName string) ([]logger.Log
 	if path == "" {
 		return nil, ErrSteamNotFound
 	}
-	return SwitchSteamAccountWithReport(path, accountName)
+	return SwitchSteamAccountWithOptions(path, accountName, launchCS2, serverMode)
 }
 
 // usernameRefreshWindow 是「多久再去社区接口核对一次昵称」。

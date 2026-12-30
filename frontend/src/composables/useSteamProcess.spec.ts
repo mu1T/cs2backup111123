@@ -7,6 +7,7 @@ const h = vi.hoisted(() => ({
   startSteam: vi.fn(),
   shutdownSteam: vi.fn(),
   switchSteamAccount: vi.fn(),
+  switchSteamAccountWithOptions: vi.fn(),
 }))
 
 vi.mock('../utils/wails', () => h)
@@ -256,6 +257,19 @@ describe('useSteamProcess', () => {
       const { api } = setup()
       await api.confirmSwitch()
       expect(h.switchSteamAccount).not.toHaveBeenCalled()
+    })
+
+    it('勾选切完直接进 CS2 并选国服时，调用 switchSteamAccountWithOptions 并带 perfectworld', async () => {
+      h.isCS2Running.mockResolvedValue(false)
+      h.switchSteamAccountWithOptions.mockResolvedValue(undefined)
+      h.isSteamRunning.mockResolvedValue(true)
+      const { api, showMessage } = setup()
+
+      await api.requestSwitch(USER)
+      await api.confirmSwitch({ launchCS2: true, serverMode: 'perfectworld' })
+
+      expect(h.switchSteamAccountWithOptions).toHaveBeenCalledWith('zywoo_official', true, 'perfectworld')
+      expect(showMessage).toHaveBeenCalledWith(expect.stringContaining('国服'))
     })
   })
 })

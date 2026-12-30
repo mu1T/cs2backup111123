@@ -46,6 +46,11 @@ import type {
   ManagedScriptMutation,
   ManagedScriptDeleteRequest,
   ManagedScriptWriteReport,
+  ManagedConvarsState,
+  ManagedConvarsMutation,
+  ManagedConvarsWriteReport,
+  DoctorFixReport,
+  UpdateCheckResult,
 } from './index'
 
 export interface AppBindings {
@@ -172,6 +177,18 @@ export interface AppBindings {
   SaveManagedScript: (req: ManagedScriptMutation) => Promise<ManagedScriptWriteReport>
   DeleteManagedScript: (req: ManagedScriptDeleteRequest) => Promise<ManagedScriptWriteReport>
   ClearManagedScripts: (removeBoundKeybinds: boolean) => Promise<ManagedScriptWriteReport>
+  GetManagedConvars: (accountID: string) => Promise<ManagedConvarsState>
+  SaveManagedConvars: (req: ManagedConvarsMutation) => Promise<ManagedConvarsWriteReport>
+  ClearManagedConvars: () => Promise<ManagedConvarsWriteReport>
+  SaveConfigCardFile: (defaultFilename: string, format: string, content: string) => Promise<string>
+  SwitchSteamAccountWithOptions: (accountName: string, launchCS2: boolean, serverMode: string) => Promise<void>
+  ApplyConfigDoctorFix: (accountID: string, fixKind: string, target: string) => Promise<DoctorFixReport>
+  CreatePracticeCFG: (accountID: string) => Promise<string>
+  DeleteConfigFile: (accountID: string, relPath: string) => Promise<void>
+  RenameConfigFile: (accountID: string, oldRelPath: string, newName: string) => Promise<string>
+  ExportDiagnosticBundle: () => Promise<string>
+  CheckForUpdates: () => Promise<UpdateCheckResult>
+  OpenReleasePage: (targetURL: string) => Promise<void>
   SetLANRateLimit: (bytesPerSec: number) => Promise<void>
   SetLANBindAddress: (addr: string) => Promise<void>
   GetBackupRetention: () => Promise<number>

@@ -1,24 +1,68 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import type { UserCardInfo } from '../../types'
+import { computed, ref, watch } from 'vue'
+import type { CS2LaunchServer, UserCardInfo } from '../../types'
 import SvgIcon from '../SvgIcon.vue'
 import { useEscapeHandler } from '../../utils/modalStack'
 
-const props = defineProps<{
-  visible: boolean
-  targetUser: UserCardInfo | null
-  loading: boolean
-}>()
+export interface SwitchConfirmOptions {
+  launchCS2: boolean
+  serverMode: CS2LaunchServer
+}
+
+const props = withDefaults(
+  defineProps<{
+    visible: boolean
+    targetUser: UserCardInfo | null
+    loading: boolean
+    defaultLaunchCS2?: boolean
+    defaultLaunchServer?: CS2LaunchServer | string
+  }>(),
+  {
+    defaultLaunchCS2: false,
+    defaultLaunchServer: '',
+  }
+)
 
 const emit = defineEmits<{
-  (e: 'confirm'): void
+  (e: 'confirm', options: SwitchConfirmOptions): void
   (e: 'close'): void
 }>()
+
+function normalizeServer(raw: string | undefined): CS2LaunchServer {
+  if (raw === 'perfectworld' || raw === 'worldwide') return raw
+  return ''
+}
+
+const launchCS2 = ref(false)
+const serverMode = ref<CS2LaunchServer>('')
+
+watch(
+  () => props.visible,
+  (vis) => {
+    if (!vis) return
+    launchCS2.value = Boolean(props.defaultLaunchCS2)
+    serverMode.value = normalizeServer(props.defaultLaunchServer)
+  },
+  { immediate: true }
+)
 
 useEscapeHandler(
   computed(() => props.visible),
   () => emit('close')
 )
+
+const SERVER_OPTIONS: { value: CS2LaunchServer; label: string; desc: string }[] = [
+  { value: 'perfectworld', label: '国服', desc: '-perfectworld' },
+  { value: 'worldwide', label: '国际服', desc: '-worldwide' },
+  { value: '', label: '按账号启动项', desc: '不额外指定' },
+]
+
+function handleConfirm() {
+  emit('confirm', {
+    launchCS2: launchCS2.value,
+    serverMode: launchCS2.value ? serverMode.value : '',
+  })
+}
 </script>
 
 <template>
@@ -56,16 +100,49 @@ useEscapeHandler(
             <span class="detail-value mono-font">{{ targetUser.account_name }}</span>
           </div>
         </div>
+
+        <!-- Optional Launch CS2 & Server Selector -->
+        <div class="switch-launch-box">
+          <label class="switch-launch-toggle">
+            <input
+              v-model="launchCS2"
+              type="checkbox"
+              data-testid="switch-launch-cs2-checkbox"
+            />
+            <span class="toggle-text">切完直接进 CS2（自动带 <code>-applaunch 730</code>）</span>
+          </label>
+
+          <div v-if="launchCS2" class="server-picker" data-testid="switch-server-picker">
+            <span class="server-picker-label">启动哪个区服？</span>
+            <div class="server-options" role="radiogroup" aria-label="CS2 启动区服">
+              <button
+                v-for="opt in SERVER_OPTIONS"
+                :key="opt.value || 'default'"
+                type="button"
+                role="radio"
+                :aria-checked="serverMode === opt.value"
+                class="server-opt-btn"
+                :class="{ active: serverMode === opt.value }"
+                :data-testid="`switch-server-${opt.value || 'default'}`"
+                @click="serverMode = opt.value"
+              >
+                <span class="opt-name">{{ opt.label }}</span>
+                <span class="opt-flag mono-font">{{ opt.desc }}</span>
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
       <div class="switch-modal-footer">
         <button
           class="btn btn-primary"
           :disabled="loading"
-          @click="emit('confirm')"
+          data-testid="switch-confirm-btn"
+          @click="handleConfirm"
         >
           <SvgIcon v-if="!loading" name="check" size="14" />
           <span v-if="loading" class="spinner-small"></span>
-          <span>{{ loading ? '正在切换...' : '确认切换' }}</span>
+          <span>{{ loading ? '正在切换...' : launchCS2 ? '切换并启动 CS2' : '确认切换' }}</span>
         </button>
         <button
           class="btn btn-secondary"
@@ -94,8 +171,8 @@ useEscapeHandler(
 
 .switch-modal-container {
   width: 90%;
-  max-width: 440px;
-  background-color: #2c2c2c;
+  max-width: 460px;
+  background-color: var(--bg-surface);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-dialog);
@@ -135,7 +212,7 @@ useEscapeHandler(
 }
 
 .shield-close-btn:hover {
-  color: #ffffff;
+  color: var(--color-text);
 }
 
 .switch-modal-body {
@@ -152,7 +229,7 @@ useEscapeHandler(
 }
 
 .switch-confirm-msg strong {
-  color: #ffffff;
+  color: var(--color-text);
 }
 
 .switch-account-detail-box {
@@ -185,6 +262,98 @@ useEscapeHandler(
   white-space: nowrap;
 }
 
+.switch-launch-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+}
+
+.switch-launch-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--color-text);
+  cursor: pointer;
+  user-select: none;
+}
+
+.switch-launch-toggle input {
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.switch-launch-toggle code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 0 4px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-3);
+  color: var(--accent-light);
+}
+
+.server-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--divider);
+}
+
+.server-picker-label {
+  font-size: 11.5px;
+  color: var(--color-text-muted);
+}
+
+.server-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.server-opt-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 7px 6px;
+  border-radius: var(--radius-control);
+  background: var(--bg-app);
+  border: 1px solid var(--border-control);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  transition: var(--transition-fast);
+}
+
+.server-opt-btn:hover {
+  border-color: var(--border-control-hover);
+  color: var(--color-text);
+}
+
+.server-opt-btn.active {
+  background: var(--tone-info-weak);
+  border-color: var(--tone-info-stroke);
+  color: var(--color-text);
+}
+
+.opt-name {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.opt-flag {
+  font-size: 10.5px;
+  color: var(--color-text-muted);
+}
+
+.server-opt-btn.active .opt-flag {
+  color: var(--accent-light);
+}
+
 .switch-modal-footer {
   display: flex;
   align-items: center;
@@ -198,54 +367,38 @@ useEscapeHandler(
 .btn {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
   gap: 6px;
-  padding: 6px 12px;
-  border-radius: 6px;
-  font-size: 12px;
-  font-weight: 600;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: var(--radius-control);
+  font-size: 12.5px;
+  font-weight: 500;
   cursor: pointer;
-  transition: all 0.15s ease;
-  border: 1px solid transparent;
-}
-
-.btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.btn-primary {
-  background: var(--accent);
-  color: #ffffff;
-}
-
-.btn-primary:hover:not(:disabled) {
-  opacity: 0.9;
-  transform: translateY(-1px);
-}
-
-.btn-secondary {
-  background: #1f2330;
-  border-color: var(--stroke-2);
-  color: var(--color-text-secondary);
-}
-
-.btn-secondary:hover:not(:disabled) {
-  background: #282d3d;
-  color: #ffffff;
-  border-color: rgba(255, 255, 255, 0.2);
-}
-
-.mono-font {
-  font-family: var(--font-mono);
-}
-
-.text-accent {
-  color: var(--accent-cs2);
 }
 
 .spinner-small {
-  --spinner-border: rgba(255, 255, 255, 0.2);
-  --spinner-top: var(--accent-cs2);
+  width: 12px;
+  height: 12px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-top-color: var(--accent-text);
+  border-radius: var(--radius-full);
+  animation: spin 0.7s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes modalScaleIn {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 </style>

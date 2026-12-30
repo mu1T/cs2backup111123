@@ -28,11 +28,15 @@ export interface AppInfo {
   arch: string
 }
 
+export type CS2LaunchServer = '' | 'perfectworld' | 'worldwide'
+
 export interface AppSettings {
   auto_start: boolean
   minimize_to_tray: boolean
   sniff_changes: boolean
   auto_backup_on_cs2_exit: boolean
+  launch_cs2_after_switch?: boolean
+  cs2_launch_server?: CS2LaunchServer | string
 }
 
 export interface ActiveAccountChanges {
@@ -864,4 +868,58 @@ export interface ManagedScriptWriteReport {
   diagnostics: ScriptDiagnostic[]
   bound_keys_affected: string[]
   changes: LogChange[]
+}
+
+export interface ManagedConvarEntry {
+  name: string
+  value: string
+  line: number
+}
+
+export interface ManagedConvarsState {
+  autoexec_path: string
+  autoexec_exists: boolean
+  has_managed_block: boolean
+  malformed_block: boolean
+  autoexec_in_launch_options: boolean
+  entries: ManagedConvarEntry[]
+}
+
+export interface ManagedConvarsMutation {
+  updates?: Record<string, string>
+  remove_keys?: string[]
+}
+
+export interface ManagedConvarsWriteReport {
+  autoexec_path: string
+  backup_path?: string
+  created: boolean
+  entry_count: number
+  removed_block: boolean
+  entries: ManagedConvarEntry[]
+  changes: LogChange[]
+}
+
+export type DoctorFixKind =
+  | 'double_ext_cfg'
+  | 'utf8_bom'
+  | 'missing_autoexec_launch'
+  | 'deprecated_launch_flags'
+
+export interface DoctorFixReport {
+  fix_kind: DoctorFixKind | string
+  summary: string
+  fixed_items: string[]
+  backup_paths: string[]
+  changes: LogChange[]
+}
+
+export interface UpdateCheckResult {
+  current_version: string
+  latest_version: string
+  has_update: boolean
+  release_url: string
+  release_name: string
+  published_at: string
+  notes_summary: string
 }

@@ -1,7 +1,21 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import SvgIcon from './SvgIcon.vue'
-import type { DoctorCategory, DoctorCheckItem, DoctorFinding, DoctorReport } from '../types'
+import type {
+  DoctorCategory,
+  DoctorCheckItem,
+  DoctorFinding,
+  DoctorFixKind,
+  DoctorReport,
+} from '../types'
+
+export interface DoctorFixRequest {
+  fixKind: DoctorFixKind
+  target: string
+  title: string
+  message: string
+  detail: string
+}
 
 const props = withDefaults(
   defineProps<{
@@ -9,11 +23,13 @@ const props = withDefaults(
     report?: DoctorReport | null
     loading?: boolean
     error?: string
+    fixingId?: string
   }>(),
   {
     report: null,
     loading: false,
     error: '',
+    fixingId: '',
   },
 )
 
@@ -22,6 +38,7 @@ const emit = defineEmits<{
   (e: 'open-cfg-file', filename: string): void
   (e: 'focus-launch-options'): void
   (e: 'open-keybinds'): void
+  (e: 'apply-fix', payload: DoctorFixRequest): void
 }>()
 
 interface CategoryMeta {
@@ -169,6 +186,59 @@ function statusLabel(status: string): string {
   return '通过'
 }
 
+function resolveFixKind(item: DoctorCheckItem): DoctorFixKind | null {
+  if (!isAbnormalStatus(item.status)) return null
+  if (item.id === 'double_ext_cfg' || item.id.startsWith('double_ext_cfg:')) return 'double_ext_cfg'
+  if (item.id === 'utf8_bom' || item.id.startsWith('utf8_bom:')) return 'utf8_bom'
+  if (item.id === 'missing_autoexec_launch') return 'missing_autoexec_launch'
+  if (item.id === 'deprecated_launch_flags') return 'deprecated_launch_flags'
+  return null
+}
+
+function handleApplyFix(item: DoctorCheckItem) {
+  const fixKind = resolveFixKind(item)
+  if (!fixKind) return
+  const evText = item.evidence?.length ? item.evidence.join('、') : item.action_target || ''
+
+  if (fixKind === 'double_ext_cfg') {
+    emit('apply-fix', {
+      fixKind,
+      target: '',
+      title: '修复 .cfg.txt 双后缀文件',
+      message: `确定去掉多余的 .txt 后缀吗？（${evText || '检测到的 .cfg.txt 文件'}）`,
+      detail: '修复前会自动保留 .bak 备份；若同名 .cfg 已存在则拒绝覆盖，防止丢配置。',
+    })
+    return
+  }
+  if (fixKind === 'utf8_bom') {
+    emit('apply-fix', {
+      fixKind,
+      target: '',
+      title: '移除 UTF-8 BOM 文件头',
+      message: `确定移除以下 CFG 文件的 UTF-8 BOM 头吗？（${evText || 'autoexec.cfg'}）`,
+      detail: '仅去掉文件开头 3 个隐藏字节，保留原有指令和换行符，写入前自动留底 .bak 备份。',
+    })
+    return
+  }
+  if (fixKind === 'missing_autoexec_launch') {
+    emit('apply-fix', {
+      fixKind,
+      target: '',
+      title: '补充 +exec autoexec.cfg 启动项',
+      message: '确定往当前账号的 CS2 启动项末尾追加 +exec autoexec.cfg 吗？',
+      detail: '保留你现有的其他启动项并自动留底 .bak 备份；如检测到 Steam 正在运行，会先提示安全退出 Steam 再写入。',
+    })
+    return
+  }
+  emit('apply-fix', {
+    fixKind,
+    target: '',
+    title: '清理废弃 CS:GO 启动参数',
+    message: `确定从当前账号启动项移除这些旧参数吗？（${evText || '-tickrate / -threads / -high / -novid'}）`,
+    detail: '只移除已失效或容易引发卡顿的 CS:GO 老参数并自动留底 .bak 备份；如 Steam 正在运行会先提示安全退出。',
+  })
+}
+
 function statusIcon(status: string): string {
   if (status === 'warning') return 'alert-triangle'
   if (status === 'suggestion' || status === 'info') return 'info'
@@ -195,7 +265,7 @@ function statusIcon(status: string): string {
             </span>
           </template>
         </div>
-        <span class="pane-sub">仅检查，不改文件</span>
+        <span class="pane-sub">默认只读检查；机械小问题支持二次确认后留底一键修复</span>
       </div>
 
       <div class="doctor-toolbar-right">
@@ -324,8 +394,20 @@ function statusIcon(status: string): string {
                 </div>
               </div>
 
-              <div v-if="hasAction(item)" class="check-action-col">
+              <div v-if="hasAction(item) || resolveFixKind(item)" class="check-action-col">
                 <button
+                  v-if="resolveFixKind(item)"
+                  type="button"
+                  class="btn btn-primary btn-sm"
+                  :disabled="Boolean(fixingId)"
+                  :data-testid="`doctor-fix-${item.id}`"
+                  @click="handleApplyFix(item)"
+                >
+                  <SvgIcon name="zap" :size="12" />
+                  <span>{{ fixingId === resolveFixKind(item) ? '修复中…' : '一键修复' }}</span>
+                </button>
+                <button
+                  v-if="hasAction(item)"
                   type="button"
                   class="btn btn-secondary btn-sm"
                   :data-testid="`doctor-action-${item.id}`"

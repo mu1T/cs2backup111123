@@ -4,6 +4,7 @@ import ConfigOverviewModal from './ConfigOverviewModal.vue'
 import type {
   ConfigProfile,
   DoctorReport,
+  ManagedConvarsState,
   ManagedKeybindsState,
   ManagedScriptsState,
   SemanticDiffReport,
@@ -23,7 +24,15 @@ const mockGetManagedScripts = vi.fn()
 const mockSaveManagedScript = vi.fn()
 const mockDeleteManagedScript = vi.fn()
 const mockClearManagedScripts = vi.fn()
+const mockGetManagedConvars = vi.fn()
+const mockSaveManagedConvars = vi.fn()
+const mockClearManagedConvars = vi.fn()
+const mockSaveConfigCardFile = vi.fn()
+const mockGetCrosshairState = vi.fn()
+const mockApplyConfigDoctorFix = vi.fn()
 const mockIsCS2Running = vi.fn()
+const mockIsSteamRunning = vi.fn()
+const mockShutdownSteam = vi.fn()
 
 vi.mock('../utils/wails', () => ({
   getAccountConfigProfile: (...args: unknown[]) => mockGetAccountConfigProfile(...args),
@@ -36,7 +45,15 @@ vi.mock('../utils/wails', () => ({
   saveManagedScript: (...args: unknown[]) => mockSaveManagedScript(...args),
   deleteManagedScript: (...args: unknown[]) => mockDeleteManagedScript(...args),
   clearManagedScripts: (...args: unknown[]) => mockClearManagedScripts(...args),
+  getManagedConvars: (...args: unknown[]) => mockGetManagedConvars(...args),
+  saveManagedConvars: (...args: unknown[]) => mockSaveManagedConvars(...args),
+  clearManagedConvars: (...args: unknown[]) => mockClearManagedConvars(...args),
+  saveConfigCardFile: (...args: unknown[]) => mockSaveConfigCardFile(...args),
+  getCrosshairState: (...args: unknown[]) => mockGetCrosshairState(...args),
+  applyConfigDoctorFix: (...args: unknown[]) => mockApplyConfigDoctorFix(...args),
   isCS2Running: (...args: unknown[]) => mockIsCS2Running(...args),
+  isSteamRunning: (...args: unknown[]) => mockIsSteamRunning(...args),
+  shutdownSteam: (...args: unknown[]) => mockShutdownSteam(...args),
 }))
 
 function createFixtureProfile(overrides: Partial<ConfigProfile> = {}): ConfigProfile {
@@ -252,6 +269,49 @@ describe('ConfigOverviewModal', () => {
       bound_keys_affected: [],
       changes: [],
     })
+    mockGetManagedConvars.mockReset()
+    mockGetManagedConvars.mockResolvedValue({
+      autoexec_path: 'C:\\cs2\\game\\csgo\\cfg\\autoexec.cfg',
+      autoexec_exists: true,
+      has_managed_block: false,
+      malformed_block: false,
+      autoexec_in_launch_options: true,
+      entries: [],
+    } satisfies ManagedConvarsState)
+    mockSaveManagedConvars.mockReset()
+    mockSaveManagedConvars.mockResolvedValue({
+      autoexec_path: 'C:\\cs2\\game\\csgo\\cfg\\autoexec.cfg',
+      created: false,
+      entry_count: 2,
+      removed_block: false,
+      entries: [],
+      changes: [],
+    })
+    mockClearManagedConvars.mockReset()
+    mockClearManagedConvars.mockResolvedValue({
+      autoexec_path: 'C:\\cs2\\game\\csgo\\cfg\\autoexec.cfg',
+      created: false,
+      entry_count: 0,
+      removed_block: true,
+      entries: [],
+      changes: [],
+    })
+    mockSaveConfigCardFile.mockReset()
+    mockSaveConfigCardFile.mockResolvedValue('C:\\Users\\test\\card.png')
+    mockGetCrosshairState.mockReset()
+    mockGetCrosshairState.mockResolvedValue({ share_code: 'CSGO-TEST-12345' })
+    mockApplyConfigDoctorFix.mockReset()
+    mockApplyConfigDoctorFix.mockResolvedValue({
+      fix_kind: 'missing_autoexec_launch',
+      summary: '已向启动项补充 +exec autoexec.cfg（已留底备份）',
+      fixed_items: ['+exec autoexec.cfg'],
+      backup_paths: [],
+      changes: [],
+    })
+    mockIsSteamRunning.mockReset()
+    mockIsSteamRunning.mockResolvedValue(false)
+    mockShutdownSteam.mockReset()
+    mockShutdownSteam.mockResolvedValue(undefined)
     mockIsCS2Running.mockReset()
     mockIsCS2Running.mockResolvedValue(false)
     writeTextMock.mockClear()
@@ -871,6 +931,166 @@ describe('ConfigOverviewModal', () => {
 
     expect(mockGetManagedKeybinds.mock.calls.length).toBeGreaterThan(kbCallsBefore)
     expect(mockGetManagedScripts.mock.calls.length).toBeGreaterThan(scCallsBefore)
+    wrapper.unmount()
+  })
+
+  it('supports inline visual editing of radar/audio/telemetry/sensitivity convars with live eDPI update, single restore, and clear-all', async () => {
+    mockGetManagedConvars.mockResolvedValue({
+      autoexec_path: 'C:\\cs2\\game\\csgo\\cfg\\autoexec.cfg',
+      autoexec_exists: true,
+      has_managed_block: true,
+      malformed_block: false,
+      autoexec_in_launch_options: true,
+      entries: [{ name: 'sensitivity', value: '2', line: 3 }],
+    } satisfies ManagedConvarsState)
+
+    const wrapper = mount(ConfigOverviewModal, {
+      props: { visible: true, accountId: '123456789', username: 'ZywOo_CS2' },
+      global: { stubs: { Teleport: true } },
+    })
+    await flushPromises()
+
+    // Enter visual edit mode
+    await wrapper.get('[data-testid="toggle-edit-convars"]').trigger('click')
+    expect(wrapper.find('[data-testid="convar-edit-bar"]').exists()).toBe(true)
+
+    // Hardware-bound sound_device_override stays read-only (no input/slider/switch)
+    expect(wrapper.find('[data-testid="input-convar-sound_device_override"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="convar-row-sound_device_override"]').text()).toContain('不写入通用 autoexec.cfg')
+
+    // Adjust sensitivity -> live eDPI updates immediately (800 * 1.5 = 1200)
+    await wrapper.get('[data-testid="input-convar-sensitivity"]').setValue('1.5')
+    expect(wrapper.get('[data-testid="edpi-value"]').text()).toBe('1200')
+
+    // Toggle radar always centered boolean switch (was false -> 1)
+    await wrapper.get('[data-testid="switch-convar-cl_radar_always_centered"]').trigger('click')
+
+    // Change telemetry frametime enum select (was 2 -> 1)
+    await wrapper.get('[data-testid="select-convar-cl_hud_telemetry_frametime_show"]').setValue('1')
+
+    // Save batch to autoexec.cfg (no CS2-running blocking dialog)
+    await wrapper.get('[data-testid="btn-save-managed-convars"]').trigger('click')
+    await flushPromises()
+    expect(mockSaveManagedConvars).toHaveBeenCalledWith({
+      updates: {
+        sensitivity: '1.5',
+        cl_radar_always_centered: '1',
+        cl_hud_telemetry_frametime_show: '1',
+      },
+      remove_keys: undefined,
+    })
+
+    // Re-enter edit mode -> restore single managed key -> save with remove_keys
+    await wrapper.get('[data-testid="toggle-edit-convars"]').trigger('click')
+    await wrapper.get('[data-testid="remove-managed-convar-sensitivity"]').trigger('click')
+    await wrapper.get('[data-testid="btn-save-managed-convars"]').trigger('click')
+    await flushPromises()
+    expect(mockSaveManagedConvars).toHaveBeenLastCalledWith({
+      updates: undefined,
+      remove_keys: ['sensitivity'],
+    })
+
+    // Clear all managed convars via confirm dialog
+    await wrapper.get('[data-testid="toggle-edit-convars"]').trigger('click')
+    await wrapper.get('[data-testid="btn-clear-managed-convars"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('.confirm-modal-box .btn-danger').trigger('click')
+    await flushPromises()
+    expect(mockClearManagedConvars).toHaveBeenCalledTimes(1)
+
+    wrapper.unmount()
+  })
+
+  it('opens ConfigCardModal from overview header and closes only the card modal on Escape (LIFO)', async () => {
+    const wrapper = mount(ConfigOverviewModal, {
+      props: {
+        visible: true,
+        accountId: '123456789',
+        username: 'ZywOo_CS2',
+        videoResolutionText: '1280 × 960 (4:3)',
+        videoRefreshRateText: '240 Hz',
+        crosshairShareCode: 'CSGO-CARD-CODE',
+      },
+      global: { stubs: { Teleport: true } },
+    })
+    await flushPromises()
+
+    await wrapper.get('[data-testid="btn-open-config-card"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="config-card-modal"]').exists()).toBe(true)
+
+    // First Escape closes only ConfigCardModal, keeping ConfigOverviewModal open
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await flushPromises()
+    expect(wrapper.find('[data-testid="config-card-modal"]').exists()).toBe(false)
+    expect(wrapper.emitted('close')).toBeUndefined()
+
+    // Second Escape closes ConfigOverviewModal
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    expect(wrapper.emitted('close')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('supports confirmed one-click Config Doctor fixes for mechanical issues with confirmation dialog', async () => {
+    mockDiagnoseAccountConfig.mockResolvedValue({
+      warning_count: 1,
+      suggestion_count: 1,
+      passed_count: 6,
+      healthy: false,
+      findings: [],
+      checks: [
+        {
+          id: 'missing_autoexec_launch',
+          category: 'launch',
+          name: '启动项自动加载 autoexec',
+          status: 'warning',
+          summary: '目录里有 autoexec.cfg，但启动项里没加 +exec autoexec.cfg',
+          evidence: ['autoexec.cfg'],
+          action_kind: 'launch_options',
+          action_target: '+exec autoexec.cfg',
+        },
+        {
+          id: 'deprecated_launch_flags',
+          category: 'launch',
+          name: '过时的 CS:GO 启动参数',
+          status: 'suggestion',
+          summary: '有 1 个旧版启动参数',
+          evidence: ['-novid'],
+          action_kind: 'launch_options',
+          action_target: '',
+        },
+      ],
+    } satisfies DoctorReport)
+
+    const wrapper = mount(ConfigOverviewModal, {
+      props: { visible: true, accountId: '123456789', username: 'ZywOo_CS2', initialTab: 'doctor' },
+      global: { stubs: { Teleport: true } },
+    })
+    await flushPromises()
+
+    await wrapper.get('[data-testid="doctor-fix-missing_autoexec_launch"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.confirm-modal-box').exists()).toBe(true)
+    expect(mockApplyConfigDoctorFix).not.toHaveBeenCalled()
+
+    await wrapper.get('.confirm-modal-box .btn-primary').trigger('click')
+    await flushPromises()
+    expect(mockApplyConfigDoctorFix).toHaveBeenCalledWith('123456789', 'missing_autoexec_launch', '')
+
+    // When Steam is running during a launch-option fix, prompt to exit Steam first
+    mockApplyConfigDoctorFix.mockClear()
+    mockIsSteamRunning.mockResolvedValueOnce(true)
+    await wrapper.get('[data-testid="doctor-fix-deprecated_launch_flags"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('.confirm-modal-box .btn-primary').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.confirm-modal-box').text()).toContain('检测到 Steam 正在运行')
+    expect(mockApplyConfigDoctorFix).not.toHaveBeenCalled()
+
+    await wrapper.get('.confirm-modal-box .btn-primary').trigger('click')
+    await flushPromises()
+    expect(mockShutdownSteam).toHaveBeenCalledTimes(1)
+    expect(mockApplyConfigDoctorFix).toHaveBeenCalledWith('123456789', 'deprecated_launch_flags', '')
     wrapper.unmount()
   })
 })

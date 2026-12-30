@@ -113,6 +113,13 @@ func shutdownSteamWithInterval(steamPath string, timeout, checkInterval time.Dur
 // StartSteam launches steam.exe in detached background mode without blocking.
 // If launchGame is true, it passes -applaunch 730 to launch CS2 immediately.
 func StartSteam(steamPath string, launchGame ...bool) error {
+	launch := len(launchGame) > 0 && launchGame[0]
+	return StartSteamWithOptions(steamPath, launch, "")
+}
+
+// StartSteamWithOptions launches steam.exe and optionally starts CS2 with an optional server flag
+// ("perfectworld" -> -perfectworld, "worldwide" -> -worldwide, "" -> respect account launch options).
+func StartSteamWithOptions(steamPath string, launchCS2 bool, serverMode string) error {
 	if steamPath == "" {
 		detected, err := DetectSteamPath()
 		if err != nil {
@@ -127,8 +134,18 @@ func StartSteam(steamPath string, launchGame ...bool) error {
 	}
 
 	var args []string
-	if len(launchGame) > 0 && launchGame[0] {
+	if launchCS2 {
 		args = append(args, "-applaunch", "730")
+		switch serverMode {
+		case "":
+			// Respect account's existing launch options
+		case "perfectworld":
+			args = append(args, "-perfectworld")
+		case "worldwide":
+			args = append(args, "-worldwide")
+		default:
+			return fmt.Errorf("unsupported CS2 server mode: %q", serverMode)
+		}
 	}
 
 	return processStarter(steamPath, args...)

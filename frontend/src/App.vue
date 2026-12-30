@@ -19,6 +19,7 @@ import {
   getLANServerStatus,
   checkActiveAccountChanges,
   backupUser,
+  exportDiagnosticBundle,
 } from './utils/wails'
 
 // 运行宿主：Wails 桌面端呈现完整工作台；局域网浏览器访问时呈现轻量共享中心（ADR-0004）
@@ -76,11 +77,14 @@ const appSettings = ref<AppSettings>({
   minimize_to_tray: true,
   sniff_changes: true,
   auto_backup_on_cs2_exit: true,
+  launch_cs2_after_switch: false,
+  cs2_launch_server: '',
 })
 const activeChanges = ref<ActiveAccountChanges | null>(null)
 const dismissedFingerprint = ref('')
 const backingUpActiveAccount = ref(false)
 const isWindowHidden = ref(false)
+const exportingDiagnostics = ref(false)
 
 const showBackupPrompt = computed(() => {
   if (!appSettings.value.sniff_changes) return false
@@ -206,7 +210,8 @@ const clearHibernateTimer = () => {
   }
 }
 
-const canHibernateNow = () => !isHibernationBlocked.value && !showSettingsModal.value
+const canHibernateNow = () =>
+  !isHibernationBlocked.value && !showSettingsModal.value && !exportingDiagnostics.value
 
 const scheduleHibernateIfEligible = () => {
   clearHibernateTimer()
@@ -236,7 +241,7 @@ const handleWindowHidden = () => {
   scheduleHibernateIfEligible()
 }
 
-watch([isHibernationBlocked, showSettingsModal], () => {
+watch([isHibernationBlocked, showSettingsModal, exportingDiagnostics], () => {
   if (isWindowHidden.value && !isBackgroundSuspended.value) {
     if (canHibernateNow()) {
       scheduleHibernateIfEligible()
@@ -303,6 +308,21 @@ const addLog = (message: string, level: LogEntry['level'] = 'info') => {
 const handleClearLogs = async () => {
   await clearLogs()
   logs.value = []
+}
+
+const handleExportDiagnostics = async () => {
+  if (exportingDiagnostics.value) return
+  exportingDiagnostics.value = true
+  try {
+    const saved = await exportDiagnosticBundle()
+    if (saved) {
+      showSystemNotice(`已导出脱敏诊断包：${saved}`)
+    }
+  } catch (err: any) {
+    showSystemNotice(`导出诊断包失败: ${err?.message || err}`)
+  } finally {
+    exportingDiagnostics.value = false
+  }
 }
 
 const refreshLanStatus = async () => {
@@ -411,6 +431,7 @@ onUnmounted(() => {
       :auto-load-paths="true"
       :initial-tab="settingsInitialTab"
       :app-settings="appSettings"
+      :app-version="appInfo.version"
       @close="showSettingsModal = false"
       @saved="handleSettingsSaved"
     />
@@ -429,6 +450,7 @@ onUnmounted(() => {
           :saved-paths="savedPathsEvent"
           :remembered-account-id="lastSelectedAccountId"
           :backup-sync-seq="backupSyncSeq"
+          :app-settings="appSettings"
           @select-account="(id) => (lastSelectedAccountId = id)"
           @open-settings="openSettingsModal('paths')"
           @log-action="(msg) => addLog(msg, 'info')"
@@ -479,7 +501,11 @@ onUnmounted(() => {
       </div>
     </transition>
 
-    <LogDrawer :logs="logs" @clear="handleClearLogs" />
+    <LogDrawer
+      :logs="logs"
+      @clear="handleClearLogs"
+      @export-diagnostics="handleExportDiagnostics"
+    />
   </div>
 </template>
 

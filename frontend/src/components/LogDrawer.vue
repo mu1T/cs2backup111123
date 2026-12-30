@@ -9,6 +9,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'clear'): void
+  (e: 'export-diagnostics'): void
 }>()
 
 const EXPAND_KEY = 'cs2_log_drawer_expanded'
@@ -33,6 +34,10 @@ const CATEGORY_LABELS: Record<string, string> = {
   restore: '还原',
   steam: '账号',
   lan: '局域网',
+  keybind: '改键',
+  script: '脚本',
+  convar: '常用参数',
+  doctor_fix: '配置修复',
 }
 
 const ACTION_LABELS: Record<string, string> = {
@@ -271,6 +276,16 @@ watch(
         >
           <SvgIcon :name="isCopied ? 'check' : 'copy'" :size="13" />
           <span>{{ isCopied ? '已复制' : '复制' }}</span>
+        </button>
+
+        <button
+          class="action-btn"
+          title="导出脱敏诊断包（含滚动落盘日志与脱敏配置清单）"
+          data-testid="log-export-diagnostics"
+          @click.stop="emit('export-diagnostics')"
+        >
+          <SvgIcon name="archive" :size="13" />
+          <span>诊断包</span>
         </button>
 
         <button

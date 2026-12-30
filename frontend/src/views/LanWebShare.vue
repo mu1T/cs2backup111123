@@ -142,71 +142,61 @@ const fetchBackups = async () => {
   }
 }
 
-const getDownloadUrl = (backupId: string): string => {
+const getDownloadUrl = (backupId: string, includeTokenFallback = false): string => {
   let url = `/api/lan/download/${backupId}`
-  if (authToken.value) {
+  if (includeTokenFallback && authToken.value) {
     url += `?token=${encodeURIComponent(authToken.value)}`
   }
   return url
 }
 
-// ---- 下载状态：进度 / 失败重试 ----
+// ---- 流式直连下载状态：不做 JS 内存缓冲，交由浏览器原生流式落盘（避免大包吃满内存） ----
 const downloadingId = ref<string | null>(null)
-const downloadProgress = ref(0)
+const downloadNoticeId = ref<string | null>(null)
 const downloadErrorId = ref<string | null>(null)
 const downloadErrorMsg = ref('')
 
-const saveBlob = (blob: Blob, filename: string) => {
-  const url = URL.createObjectURL(blob)
+const triggerNativeStreamDownload = (url: string, filename: string) => {
   const a = document.createElement('a')
   a.href = url
   a.download = filename
+  a.rel = 'noopener'
   document.body.appendChild(a)
   a.click()
   document.body.removeChild(a)
-  setTimeout(() => URL.revokeObjectURL(url), 4000)
 }
 
 const handleDownload = async (item: SharedBackupItem) => {
   if (downloadingId.value) return
   downloadingId.value = item.id
-  downloadProgress.value = 0
+  downloadNoticeId.value = null
   downloadErrorId.value = null
   downloadErrorMsg.value = ''
 
+  let downloadUrl = getDownloadUrl(item.id, false)
+  const filename = item.filename || `cs2-backup-${item.id}.zip`
+
   try {
-    const res = await fetch(getDownloadUrl(item.id))
-    if (!res.ok) {
-      if (res.status === 401 || res.status === 403) {
+    // 1. 优先用 HttpOnly Cookie 进行零响应体 HEAD 预检，避免把 token 留在下载历史 URL 中；
+    //    仅当浏览器禁用 Cookie 且持有 authToken 时降级附带 ?token=
+    let headRes = await fetch(downloadUrl, { method: 'HEAD', credentials: 'same-origin' })
+    if ((headRes.status === 401 || headRes.status === 403) && authToken.value) {
+      downloadUrl = getDownloadUrl(item.id, true)
+      headRes = await fetch(downloadUrl, { method: 'HEAD', credentials: 'same-origin' })
+    }
+    if (!headRes.ok) {
+      if (headRes.status === 401 || headRes.status === 403) {
         throw new Error('登录已失效，请刷新页面重新输入 PIN 码')
       }
-      throw new Error(`服务器返回 ${res.status}，备份包可能已被移除`)
+      throw new Error(`服务器返回 ${headRes.status}，备份包可能已被移除`)
     }
 
-    const total = Number(res.headers.get('content-length') || 0)
-    const filename = item.filename || `cs2-backup-${item.id}.zip`
-
-    if (res.body && typeof res.body.getReader === 'function') {
-      const reader = res.body.getReader()
-      const chunks: Uint8Array[] = []
-      let received = 0
-      for (;;) {
-        const { done, value } = await reader.read()
-        if (done) break
-        if (value) {
-          chunks.push(value)
-          received += value.length
-          if (total > 0) {
-            downloadProgress.value = Math.min(99, Math.round((received / total) * 100))
-          }
-        }
-      }
-      saveBlob(new Blob(chunks as BlobPart[], { type: 'application/zip' }), filename)
-    } else {
-      saveBlob(await res.blob(), filename)
-    }
-
-    downloadProgress.value = 100
+    // 2. 交由浏览器原生流式下载落盘（服务端已带 Content-Disposition: attachment 与 Range 续传支持）
+    triggerNativeStreamDownload(downloadUrl, filename)
+    downloadNoticeId.value = item.id
+    window.setTimeout(() => {
+      if (downloadNoticeId.value === item.id) downloadNoticeId.value = null
+    }, 5000)
   } catch (err: any) {
     downloadErrorId.value = item.id
     downloadErrorMsg.value = err?.message || '下载失败，请检查网络后重试'
@@ -365,7 +355,11 @@ onMounted(() => {
               >
                 <span v-if="downloadingId === item.id" class="dl-inline">
                   <span class="spinner-tiny"></span>
-                  <span>正在下载 {{ downloadProgress }}%</span>
+                  <span>正在准备流式下载...</span>
+                </span>
+                <span v-else-if="downloadNoticeId === item.id" class="dl-inline">
+                  <SvgIcon name="check" :size="15" />
+                  <span>已开始下载，请在浏览器下载栏查看进度</span>
                 </span>
                 <span v-else-if="downloadErrorId === item.id" class="dl-inline">
                   <SvgIcon name="refresh" :size="15" />
@@ -376,10 +370,6 @@ onMounted(() => {
                   <span>下载备份包 (含 restore.bat)</span>
                 </span>
               </button>
-
-              <div v-if="downloadingId === item.id" class="dl-progress" role="progressbar" :aria-valuenow="downloadProgress" aria-valuemin="0" aria-valuemax="100">
-                <span class="dl-progress-bar" :style="{ width: downloadProgress + '%' }"></span>
-              </div>
 
               <p v-if="downloadErrorId === item.id" class="dl-error">
                 <SvgIcon name="alert-triangle" :size="13" />

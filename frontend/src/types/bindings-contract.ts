@@ -20,7 +20,7 @@
  * 重新生成绑定：`wails generate module`（需要 Wails v2 CLI）。
  */
 
-import type { app, backup, crosshair, lan, logger, settings, steam, vcfg, video, viewmodel } from '../../wailsjs/go/models'
+import type { app, backup, crosshair, lan, logger, settings, steam, vcfg, version, video, viewmodel } from '../../wailsjs/go/models'
 import type {
   ActiveAccountChanges,
   AppSettings,
@@ -80,6 +80,12 @@ import type {
   ManagedScriptMutation,
   ManagedScriptDeleteRequest,
   ManagedScriptWriteReport,
+  ManagedConvarEntry,
+  ManagedConvarsState,
+  ManagedConvarsMutation,
+  ManagedConvarsWriteReport,
+  DoctorFixReport,
+  UpdateCheckResult,
 } from './index'
 
 /** 只取数据字段，把方法剔掉。 */
@@ -154,6 +160,12 @@ assertCovers<Covers<ManagedScriptsState, vcfg.ManagedScriptsState>>()
 assertCovers<Covers<ManagedScriptMutation, vcfg.ManagedScriptMutation>>()
 assertCovers<Covers<ManagedScriptDeleteRequest, vcfg.ManagedScriptDeleteRequest>>()
 assertCovers<Covers<ManagedScriptWriteReport, vcfg.ManagedScriptWriteReport>>()
+assertCovers<Covers<ManagedConvarEntry, vcfg.ManagedConvarEntry>>()
+assertCovers<Covers<ManagedConvarsState, vcfg.ManagedConvarsState>>()
+assertCovers<Covers<ManagedConvarsMutation, vcfg.ManagedConvarsMutation>>()
+assertCovers<Covers<ManagedConvarsWriteReport, vcfg.ManagedConvarsWriteReport>>()
+assertCovers<Covers<DoctorFixReport, vcfg.DoctorFixReport>>()
+assertCovers<Covers<UpdateCheckResult, version.UpdateCheckResult>>()
 
 // 引用一下，避免被判为未使用。
 void assertCovers

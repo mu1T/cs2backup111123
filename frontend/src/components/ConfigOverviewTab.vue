@@ -1,8 +1,14 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import SvgIcon from './SvgIcon.vue'
 import ConvarSectionGrid, { type ResolvedOverviewRow } from './ConvarSectionGrid.vue'
-import type { ConfigProfile, ConvarEntry, ManagedKeybindsState } from '../types'
+import type {
+  ConfigProfile,
+  ConvarEntry,
+  ManagedConvarsMutation,
+  ManagedConvarsState,
+  ManagedKeybindsState,
+} from '../types'
 import { findCommand } from '../utils/cfgCommands'
 import { matchesFuzzyQuery } from '../utils/commandFuzzySearch'
 import {
@@ -15,6 +21,7 @@ import {
   describeConfigSource,
   formatConvarConsoleCommand,
   formatNumericDisplay,
+  normalizeBoolConvarValue,
   readSavedMouseDpi,
   resolveOverviewViewmodel,
   saveMouseDpi,
@@ -28,10 +35,16 @@ const props = withDefaults(
     error: string
     crosshairSummaryText?: string
     managedState?: ManagedKeybindsState | null
+    managedConvarsState?: ManagedConvarsState | null
+    savingConvars?: boolean
+    convarSaveSeq?: number
   }>(),
   {
     crosshairSummaryText: '',
     managedState: null,
+    managedConvarsState: null,
+    savingConvars: false,
+    convarSaveSeq: 0,
   },
 )
 
@@ -40,6 +53,10 @@ const emit = defineEmits<{
   (e: 'open-crosshair'): void
   (e: 'open-keybinds'): void
   (e: 'focus-launch-options'): void
+  (e: 'save-managed-convars', req: ManagedConvarsMutation): void
+  (e: 'clear-managed-convars'): void
+  (e: 'open-config-card', dpi: number): void
+  (e: 'open-cfg-file', filename: string): void
 }>()
 
 // 鼠标 DPI（仅存 localStorage，不写任何 CS2/后端文件）
@@ -50,6 +67,150 @@ const customDpiInput = ref<string>(String(mouseDpi.value))
 const showAllConvars = ref(false)
 const convarSearch = ref('')
 const convarSourceFilter = ref<'all' | 'cfg_override' | 'non_default'>('all')
+
+// 四分区常用参数可视化调节（只写入 autoexec.cfg 常用参数受管区）
+const editMode = ref(false)
+const draftValues = ref<Record<string, string>>({})
+const pendingRemoveKeys = ref<Record<string, boolean>>({})
+
+const ALL_EDITABLE_FIELD_SPECS: Record<string, OverviewFieldSpec> = Object.fromEntries(
+  [
+    ...MOUSE_SECTION_FIELDS,
+    ...RADAR_HUD_SECTION_FIELDS,
+    ...NETWORK_TELEMETRY_SECTION_FIELDS,
+    ...AUDIO_VISUAL_SECTION_FIELDS,
+  ].map((s) => [s.key, s]),
+)
+
+const managedValuesMap = computed<Record<string, string>>(() => {
+  const out: Record<string, string> = {}
+  for (const e of props.managedConvarsState?.entries ?? []) {
+    out[e.name.toLowerCase()] = e.value
+  }
+  return out
+})
+
+const managedConvarCount = computed(() => props.managedConvarsState?.entries.length ?? 0)
+const isMalformedConvarBlock = computed(() => Boolean(props.managedConvarsState?.malformed_block))
+
+function normalizeForCompare(key: string, raw: string | undefined): string {
+  const spec = ALL_EDITABLE_FIELD_SPECS[key]
+  const trimmed = String(raw ?? '').trim()
+  if (!spec?.editor) return trimmed
+  if (spec.editor.kind === 'bool') {
+    return normalizeBoolConvarValue(trimmed)
+  }
+  if (spec.editor.kind === 'range') {
+    const n = Number(trimmed)
+    if (Number.isFinite(n)) {
+      return formatNumericDisplay(n, spec.editor.decimals ?? 4)
+    }
+  }
+  return trimmed
+}
+
+function baselineValueForKey(key: string): string {
+  if (Object.prototype.hasOwnProperty.call(managedValuesMap.value, key)) {
+    return managedValuesMap.value[key]
+  }
+  return props.profile?.convars?.[key]?.value ?? ''
+}
+
+const dirtyKeysMap = computed<Record<string, boolean>>(() => {
+  const out: Record<string, boolean> = {}
+  for (const [k, v] of Object.entries(draftValues.value)) {
+    if (pendingRemoveKeys.value[k]) continue
+    if (normalizeForCompare(k, v) !== normalizeForCompare(k, baselineValueForKey(k))) {
+      out[k] = true
+    }
+  }
+  return out
+})
+
+const pendingChangeCount = computed(() => {
+  let count = 0
+  for (const k of Object.keys(dirtyKeysMap.value)) {
+    if (dirtyKeysMap.value[k]) count++
+  }
+  for (const k of Object.keys(pendingRemoveKeys.value)) {
+    if (pendingRemoveKeys.value[k]) count++
+  }
+  return count
+})
+
+function resetDrafts() {
+  draftValues.value = {}
+  pendingRemoveKeys.value = {}
+}
+
+function toggleEditMode() {
+  if (editMode.value) {
+    editMode.value = false
+    resetDrafts()
+  } else {
+    showAllConvars.value = false
+    resetDrafts()
+    editMode.value = true
+  }
+}
+
+function handleUpdateDraft(key: string, value: string) {
+  if (pendingRemoveKeys.value[key]) {
+    const nextRem = { ...pendingRemoveKeys.value }
+    delete nextRem[key]
+    pendingRemoveKeys.value = nextRem
+  }
+  draftValues.value = {
+    ...draftValues.value,
+    [key]: value,
+  }
+}
+
+function handleRemoveManaged(key: string) {
+  const nextDraft = { ...draftValues.value }
+  delete nextDraft[key]
+  draftValues.value = nextDraft
+  pendingRemoveKeys.value = {
+    ...pendingRemoveKeys.value,
+    [key]: true,
+  }
+}
+
+function handleUndoDraft(key: string) {
+  if (Object.prototype.hasOwnProperty.call(draftValues.value, key)) {
+    const nextDraft = { ...draftValues.value }
+    delete nextDraft[key]
+    draftValues.value = nextDraft
+  }
+  if (pendingRemoveKeys.value[key]) {
+    const nextRem = { ...pendingRemoveKeys.value }
+    delete nextRem[key]
+    pendingRemoveKeys.value = nextRem
+  }
+}
+
+function handleSaveConvarDrafts() {
+  if (props.savingConvars || isMalformedConvarBlock.value || pendingChangeCount.value === 0) return
+  const updates: Record<string, string> = {}
+  for (const [k, dirty] of Object.entries(dirtyKeysMap.value)) {
+    if (!dirty) continue
+    updates[k] = normalizeForCompare(k, draftValues.value[k])
+  }
+  const removeKeys = Object.keys(pendingRemoveKeys.value).filter((k) => pendingRemoveKeys.value[k])
+  if (Object.keys(updates).length === 0 && removeKeys.length === 0) return
+  emit('save-managed-convars', {
+    updates: Object.keys(updates).length > 0 ? updates : undefined,
+    remove_keys: removeKeys.length > 0 ? removeKeys : undefined,
+  })
+}
+
+watch(
+  () => props.convarSaveSeq,
+  () => {
+    resetDrafts()
+    editMode.value = false
+  },
+)
 
 // 复制反馈
 const copiedId = ref('')
@@ -123,7 +284,9 @@ function buildSectionRows(specs: OverviewFieldSpec[]): ResolvedOverviewRow[] {
   })
 }
 
-const mouseMetrics = computed(() => calculateMouseMetrics(props.profile, mouseDpi.value))
+const mouseMetrics = computed(() =>
+  calculateMouseMetrics(props.profile, mouseDpi.value, editMode.value ? draftValues.value : undefined),
+)
 const mouseRows = computed(() => buildSectionRows(MOUSE_SECTION_FIELDS))
 const radarHudRows = computed(() => buildSectionRows(RADAR_HUD_SECTION_FIELDS))
 const networkRows = computed(() => buildSectionRows(NETWORK_TELEMETRY_SECTION_FIELDS))
@@ -253,17 +416,116 @@ const filteredAllConvars = computed(() => {
       <div class="pane-header">
         <div class="pane-title-group">
           <h4 class="pane-title">参数总览</h4>
-          <span class="pane-sub">当前生效的鼠标、雷达、网络与音画参数，点右侧复制控制台指令</span>
+          <span class="pane-sub">
+            {{
+              editMode
+                ? '拖动滑杆或切换开关调节，保存后仅写入 autoexec.cfg、不改游戏原配置'
+                : '当前生效的鼠标、雷达、网络与音画参数，可直接调节或导出配置名片'
+            }}
+          </span>
         </div>
-        <button
-          type="button"
-          class="btn btn-secondary btn-sm"
-          data-testid="toggle-all-convars"
-          @click="showAllConvars = !showAllConvars"
-        >
-          <SvgIcon :name="showAllConvars ? 'chevron-up' : 'search'" :size="13" />
-          <span>{{ showAllConvars ? '返回概览' : `全部参数 (${allConvarRows.length})` }}</span>
-        </button>
+        <div class="pane-header-actions">
+          <button
+            type="button"
+            class="btn btn-sm"
+            :class="editMode ? 'btn-primary' : 'btn-secondary'"
+            data-testid="toggle-edit-convars"
+            @click="toggleEditMode"
+          >
+            <SvgIcon :name="editMode ? 'check' : 'sliders'" :size="13" />
+            <span>{{ editMode ? '退出调节' : '调节参数' }}</span>
+          </button>
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm"
+            data-testid="btn-open-config-card"
+            @click="emit('open-config-card', mouseDpi)"
+          >
+            <SvgIcon name="external-link" :size="13" />
+            <span>导出名片</span>
+          </button>
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm"
+            data-testid="toggle-all-convars"
+            @click="
+              () => {
+                if (editMode) {
+                  editMode = false
+                  resetDrafts()
+                }
+                showAllConvars = !showAllConvars
+              }
+            "
+          >
+            <SvgIcon :name="showAllConvars ? 'chevron-up' : 'search'" :size="13" />
+            <span>{{ showAllConvars ? '返回概览' : `全部参数 (${allConvarRows.length})` }}</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Visual Edit Mode Sticky Action Bar -->
+      <div
+        v-if="editMode && !showAllConvars"
+        class="edit-action-bar"
+        :class="{ 'has-changes': pendingChangeCount > 0 }"
+        data-testid="convar-edit-bar"
+      >
+        <div class="edit-bar-info">
+          <template v-if="isMalformedConvarBlock">
+            <SvgIcon name="alert-triangle" :size="14" class="warn-icon" />
+            <span>autoexec.cfg 常用参数标记不完整，请先手动检查后再保存。</span>
+          </template>
+          <template v-else-if="pendingChangeCount > 0">
+            <span class="edit-bar-count">已调整 <strong>{{ pendingChangeCount }}</strong> 项</span>
+            <span class="edit-bar-hint">保存将写入 <code>autoexec.cfg</code> 常用参数区</span>
+          </template>
+          <template v-else>
+            <span class="edit-bar-hint">
+              在下方滑杆、开关或下拉框中调节参数（当前已由工具写入 {{ managedConvarCount }} 项）
+            </span>
+          </template>
+        </div>
+
+        <div class="edit-bar-buttons">
+          <button
+            v-if="isMalformedConvarBlock"
+            type="button"
+            class="btn btn-secondary btn-sm"
+            @click="emit('open-cfg-file', 'autoexec.cfg')"
+          >
+            打开 autoexec.cfg
+          </button>
+          <button
+            v-if="managedConvarCount > 0 && !isMalformedConvarBlock"
+            type="button"
+            class="btn btn-secondary btn-sm"
+            :disabled="savingConvars"
+            data-testid="btn-clear-managed-convars"
+            @click="emit('clear-managed-convars')"
+          >
+            清空全部已写 ({{ managedConvarCount }})
+          </button>
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm"
+            :disabled="savingConvars"
+            data-testid="btn-cancel-convar-edit"
+            @click="toggleEditMode"
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            class="btn btn-primary btn-sm"
+            :disabled="savingConvars || isMalformedConvarBlock || pendingChangeCount === 0"
+            data-testid="btn-save-managed-convars"
+            @click="handleSaveConvarDrafts"
+          >
+            <SvgIcon name="check" :size="13" />
+            <span>{{ savingConvars ? '保存中…' : '保存到 autoexec.cfg' }}</span>
+          </button>
+        </div>
       </div>
 
       <!-- Contextual Alerts (only shown when genuinely relevant) -->
@@ -485,8 +747,17 @@ const filteredAllConvars = computed(() => {
             :rows="mouseRows"
             :columns="2"
             :copied-id="copiedId"
+            :edit-mode="editMode"
+            :draft-values="draftValues"
+            :managed-values="managedValuesMap"
+            :dirty-keys="dirtyKeysMap"
+            :pending-remove-keys="pendingRemoveKeys"
+            :disabled="savingConvars || isMalformedConvarBlock"
             format-override-numeric
             @copy="copyCommand"
+            @update-draft="handleUpdateDraft"
+            @remove-managed="handleRemoveManaged"
+            @undo-draft="handleUndoDraft"
           />
         </section>
 
@@ -497,7 +768,16 @@ const filteredAllConvars = computed(() => {
             :rows="radarHudRows"
             :columns="2"
             :copied-id="copiedId"
+            :edit-mode="editMode"
+            :draft-values="draftValues"
+            :managed-values="managedValuesMap"
+            :dirty-keys="dirtyKeysMap"
+            :pending-remove-keys="pendingRemoveKeys"
+            :disabled="savingConvars || isMalformedConvarBlock"
             @copy="copyCommand"
+            @update-draft="handleUpdateDraft"
+            @remove-managed="handleRemoveManaged"
+            @undo-draft="handleUndoDraft"
           />
         </section>
 
@@ -508,7 +788,16 @@ const filteredAllConvars = computed(() => {
             :rows="networkRows"
             :columns="2"
             :copied-id="copiedId"
+            :edit-mode="editMode"
+            :draft-values="draftValues"
+            :managed-values="managedValuesMap"
+            :dirty-keys="dirtyKeysMap"
+            :pending-remove-keys="pendingRemoveKeys"
+            :disabled="savingConvars || isMalformedConvarBlock"
             @copy="copyCommand"
+            @update-draft="handleUpdateDraft"
+            @remove-managed="handleRemoveManaged"
+            @undo-draft="handleUndoDraft"
           />
         </section>
 
@@ -519,7 +808,16 @@ const filteredAllConvars = computed(() => {
             :rows="audioVisualRows"
             :columns="2"
             :copied-id="copiedId"
+            :edit-mode="editMode"
+            :draft-values="draftValues"
+            :managed-values="managedValuesMap"
+            :dirty-keys="dirtyKeysMap"
+            :pending-remove-keys="pendingRemoveKeys"
+            :disabled="savingConvars || isMalformedConvarBlock"
             @copy="copyCommand"
+            @update-draft="handleUpdateDraft"
+            @remove-managed="handleRemoveManaged"
+            @undo-draft="handleUndoDraft"
           />
         </section>
 
@@ -656,6 +954,71 @@ const filteredAllConvars = computed(() => {
 .pane-sub {
   font-size: 12px;
   color: var(--color-text-muted);
+}
+
+.pane-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.edit-action-bar {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: var(--radius-card);
+  background: var(--bg-surface-alt);
+  border: 1px solid var(--border-control);
+  box-shadow: var(--shadow-card);
+}
+
+.edit-action-bar.has-changes {
+  border-color: var(--tone-info-stroke);
+}
+
+.edit-bar-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  min-width: 0;
+}
+
+.edit-bar-count {
+  color: var(--accent-light);
+}
+
+.edit-bar-hint {
+  color: var(--color-text-muted);
+}
+
+.edit-bar-info code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 0 4px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-3);
+  color: var(--color-text);
+}
+
+.warn-icon {
+  color: var(--level-warning);
+  flex-shrink: 0;
+}
+
+.edit-bar-buttons {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
 /* ---- Calm Inline Notice Banners ---- */

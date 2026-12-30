@@ -10,6 +10,10 @@ export function ApplyBackupPrune(arg1) {
   return window['go']['main']['App']['ApplyBackupPrune'](arg1);
 }
 
+export function ApplyConfigDoctorFix(arg1, arg2, arg3) {
+  return window['go']['main']['App']['ApplyConfigDoctorFix'](arg1, arg2, arg3);
+}
+
 export function ApplyDefaultVideoPreset(arg1, arg2) {
   return window['go']['main']['App']['ApplyDefaultVideoPreset'](arg1, arg2);
 }
@@ -30,8 +34,16 @@ export function CheckActiveAccountChanges() {
   return window['go']['main']['App']['CheckActiveAccountChanges']();
 }
 
+export function CheckForUpdates() {
+  return window['go']['main']['App']['CheckForUpdates']();
+}
+
 export function ClearLogs() {
   return window['go']['main']['App']['ClearLogs']();
+}
+
+export function ClearManagedConvars() {
+  return window['go']['main']['App']['ClearManagedConvars']();
 }
 
 export function ClearManagedKeybinds() {
@@ -70,12 +82,20 @@ export function CreateLANPackage(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['CreateLANPackage'](arg1, arg2, arg3, arg4);
 }
 
+export function CreatePracticeCFG(arg1) {
+  return window['go']['main']['App']['CreatePracticeCFG'](arg1);
+}
+
 export function CreateSnapshot(arg1, arg2) {
   return window['go']['main']['App']['CreateSnapshot'](arg1, arg2);
 }
 
 export function DecodeCrosshairCode(arg1, arg2) {
   return window['go']['main']['App']['DecodeCrosshairCode'](arg1, arg2);
+}
+
+export function DeleteConfigFile(arg1, arg2) {
+  return window['go']['main']['App']['DeleteConfigFile'](arg1, arg2);
 }
 
 export function DeleteCrosshairPreset(arg1) {
@@ -128,6 +148,10 @@ export function EncodeCrosshairCode(arg1) {
 
 export function ExportCrosshairCFG(arg1) {
   return window['go']['main']['App']['ExportCrosshairCFG'](arg1);
+}
+
+export function ExportDiagnosticBundle() {
+  return window['go']['main']['App']['ExportDiagnosticBundle']();
 }
 
 export function ExportPortablePackage(arg1, arg2, arg3, arg4) {
@@ -220,6 +244,10 @@ export function GetLaunchOptions(arg1) {
 
 export function GetLogs() {
   return window['go']['main']['App']['GetLogs']();
+}
+
+export function GetManagedConvars(arg1) {
+  return window['go']['main']['App']['GetManagedConvars'](arg1);
 }
 
 export function GetManagedKeybinds(arg1) {
@@ -318,6 +346,10 @@ export function OpenPathInExplorer(arg1) {
   return window['go']['main']['App']['OpenPathInExplorer'](arg1);
 }
 
+export function OpenReleasePage(arg1) {
+  return window['go']['main']['App']['OpenReleasePage'](arg1);
+}
+
 export function PreviewBackupPrune(arg1) {
   return window['go']['main']['App']['PreviewBackupPrune'](arg1);
 }
@@ -332,6 +364,10 @@ export function RegenerateLANPin() {
 
 export function RemoveManualDevice(arg1, arg2) {
   return window['go']['main']['App']['RemoveManualDevice'](arg1, arg2);
+}
+
+export function RenameConfigFile(arg1, arg2, arg3) {
+  return window['go']['main']['App']['RenameConfigFile'](arg1, arg2, arg3);
 }
 
 export function ResolveUserName(arg1) {
@@ -390,6 +426,10 @@ export function SaveAsVideoPreset(arg1, arg2, arg3) {
   return window['go']['main']['App']['SaveAsVideoPreset'](arg1, arg2, arg3);
 }
 
+export function SaveConfigCardFile(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SaveConfigCardFile'](arg1, arg2, arg3);
+}
+
 export function SaveConfigFileText(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['SaveConfigFileText'](arg1, arg2, arg3, arg4);
 }
@@ -400,6 +440,10 @@ export function SaveCrosshair(arg1) {
 
 export function SaveCrosshairPreset(arg1, arg2) {
   return window['go']['main']['App']['SaveCrosshairPreset'](arg1, arg2);
+}
+
+export function SaveManagedConvars(arg1) {
+  return window['go']['main']['App']['SaveManagedConvars'](arg1);
 }
 
 export function SaveManagedKeybind(arg1) {
@@ -520,6 +564,10 @@ export function StopLANServer() {
 
 export function SwitchSteamAccount(arg1) {
   return window['go']['main']['App']['SwitchSteamAccount'](arg1);
+}
+
+export function SwitchSteamAccountWithOptions(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SwitchSteamAccountWithOptions'](arg1, arg2, arg3);
 }
 
 export function SyncLaunchOptions(arg1, arg2) {

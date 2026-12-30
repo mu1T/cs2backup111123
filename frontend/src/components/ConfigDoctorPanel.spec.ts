@@ -33,7 +33,7 @@ describe('ConfigDoctorPanel', () => {
 
     expect(wrapper.find('[data-testid="doctor-healthy"]').exists()).toBe(true)
     expect(wrapper.text()).toContain('配置健康')
-    expect(wrapper.text()).toContain('仅检查，不改文件')
+    expect(wrapper.text()).toContain('默认只读检查')
     expect(wrapper.find('[data-testid="doctor-category-files"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="doctor-category-launch"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="doctor-category-compliance"]').exists()).toBe(true)
@@ -112,8 +112,15 @@ describe('ConfigDoctorPanel', () => {
     expect(wrapper.findAll('.check-row')).toHaveLength(9)
     expect(wrapper.find('[data-testid="doctor-category-environment"]').exists()).toBe(true)
 
-    // Zero auto-fix wording anywhere and zero raw emojis
-    expect(wrapper.text()).not.toContain('一键修复')
+    // Confirmed one-click fixes exist ONLY for mechanical issues (never for compliance/gameplay rules)
+    expect(wrapper.find('[data-testid="doctor-fix-utf8_bom"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="doctor-fix-deprecated_launch_flags"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="doctor-fix-restricted_multi_input"]').exists()).toBe(false)
+
+    await wrapper.get('[data-testid="doctor-fix-utf8_bom"]').trigger('click')
+    expect(wrapper.emitted('apply-fix')?.[0]?.[0]).toMatchObject({ fixKind: 'utf8_bom' })
+
+    // Zero raw emojis
     expect(wrapper.text()).not.toContain('⚠️')
     expect(wrapper.text()).not.toContain('💡')
   })

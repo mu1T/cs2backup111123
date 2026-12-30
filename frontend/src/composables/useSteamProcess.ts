@@ -1,6 +1,12 @@
 import { ref } from 'vue'
-import { isSteamRunning, startSteam, shutdownSteam, switchSteamAccount } from '../utils/wails'
-import type { UserCardInfo } from '../types'
+import {
+  isSteamRunning,
+  startSteam,
+  shutdownSteam,
+  switchSteamAccount,
+  switchSteamAccountWithOptions,
+} from '../utils/wails'
+import type { CS2LaunchServer, UserCardInfo } from '../types'
 import { shouldMirrorBackendLog } from '../utils/logMirror'
 import {
   CS2_RUNNING_STEAM_SHUTDOWN_BLOCK_MSG,
@@ -111,18 +117,43 @@ export function useSteamProcess(opts: UseSteamProcessOptions) {
   }
 
   /** 确认框里点了确认。切换账号会让 Steam 重启，所以成功后要重查进程状态。 */
-  async function confirmSwitch() {
+  async function confirmSwitch(switchOpts?: { launchCS2?: boolean; serverMode?: CS2LaunchServer | string }) {
     const u = switchTargetUser.value
     if (!u) return
 
     const targetAcc = u.account_name || u.account_id
+    const launchCS2 = Boolean(switchOpts?.launchCS2)
+    const serverMode = launchCS2 ? String(switchOpts?.serverMode || '') : ''
+    const serverLabel =
+      serverMode === 'perfectworld'
+        ? '（国服）'
+        : serverMode === 'worldwide'
+          ? '（国际服）'
+          : ''
+
     switchActionLoading.value = true
     try {
-      mirrorLog(`正在切换 Steam 账号至 [${u.username}] (${targetAcc})...`)
-      await switchSteamAccount(targetAcc)
+      mirrorLog(
+        launchCS2
+          ? `正在切换 Steam 账号至 [${u.username}] (${targetAcc}) 并启动 CS2${serverLabel}...`
+          : `正在切换 Steam 账号至 [${u.username}] (${targetAcc})...`
+      )
+      if (launchCS2) {
+        await switchSteamAccountWithOptions(targetAcc, true, serverMode)
+      } else {
+        await switchSteamAccount(targetAcc)
+      }
       switchModalVisible.value = false
-      opts.showMessage('切换成功，Steam 正在重新启动...')
-      mirrorLog(`已成功切换 Steam 账号至 [${u.username}] (${targetAcc})，Steam 正在重新启动`)
+      opts.showMessage(
+        launchCS2
+          ? `切换成功，Steam 正在重启并拉起 CS2${serverLabel}...`
+          : '切换成功，Steam 正在重新启动...'
+      )
+      mirrorLog(
+        launchCS2
+          ? `已成功切换 Steam 账号至 [${u.username}] (${targetAcc})，正在启动 CS2${serverLabel}`
+          : `已成功切换 Steam 账号至 [${u.username}] (${targetAcc})，Steam 正在重新启动`
+      )
       await opts.reloadUsers()
       await checkSteamStatus()
     } catch (err) {

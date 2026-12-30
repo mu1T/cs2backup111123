@@ -19,8 +19,11 @@ import {
   setBackupRetention,
   getAppSettings,
   saveAppSettings,
+  exportDiagnosticBundle,
+  checkForUpdates,
+  openReleasePage,
 } from '../utils/wails'
-import type { AppSettings } from '../types'
+import type { AppSettings, CS2LaunchServer, UpdateCheckResult } from '../types'
 
 const props = withDefaults(
   defineProps<{
@@ -34,6 +37,8 @@ const props = withDefaults(
     appSettings?: AppSettings
     /** 打开时默认展示的子页面：常规设置或路径设置。 */
     initialTab?: 'general' | 'paths'
+    /** 当前应用版本号（用于轻量版本检查展示）。 */
+    appVersion?: string
   }>(),
   {
     steamPath: '',
@@ -41,6 +46,7 @@ const props = withDefaults(
     cs2Path: '',
     autoLoadPaths: false,
     initialTab: 'paths',
+    appVersion: '',
   }
 )
 
@@ -63,7 +69,59 @@ const defaultAppSettings = (): AppSettings => ({
   minimize_to_tray: true,
   sniff_changes: true,
   auto_backup_on_cs2_exit: true,
+  launch_cs2_after_switch: false,
+  cs2_launch_server: '',
 })
+
+function normalizeLaunchServer(raw: string | undefined): CS2LaunchServer {
+  if (raw === 'perfectworld' || raw === 'worldwide') return raw
+  return ''
+}
+
+const exportingDiag = ref(false)
+const diagFeedback = ref('')
+const checkingUpdate = ref(false)
+const updateResult = ref<UpdateCheckResult | null>(null)
+const updateError = ref('')
+
+const handleExportDiagnostics = async () => {
+  if (exportingDiag.value) return
+  exportingDiag.value = true
+  diagFeedback.value = ''
+  errorText.value = ''
+  try {
+    const saved = await exportDiagnosticBundle()
+    if (saved) {
+      diagFeedback.value = `已导出脱敏诊断包：${saved}`
+    }
+  } catch (err: any) {
+    errorText.value = `导出诊断包失败: ${err?.message || err}`
+  } finally {
+    exportingDiag.value = false
+  }
+}
+
+const handleCheckUpdates = async () => {
+  if (checkingUpdate.value) return
+  checkingUpdate.value = true
+  updateError.value = ''
+  try {
+    updateResult.value = await checkForUpdates()
+  } catch (err: any) {
+    updateError.value = err?.message || String(err)
+  } finally {
+    checkingUpdate.value = false
+  }
+}
+
+const handleOpenRelease = async () => {
+  if (!updateResult.value?.release_url) return
+  try {
+    await openReleasePage(updateResult.value.release_url)
+  } catch (err: any) {
+    updateError.value = `打开发布页失败: ${err?.message || err}`
+  }
+}
 
 const steamInput = ref('')
 const backupInput = ref('')
@@ -109,11 +167,15 @@ watch(
               typeof props.appSettings.auto_backup_on_cs2_exit === 'boolean'
                 ? props.appSettings.auto_backup_on_cs2_exit
                 : true,
+            launch_cs2_after_switch: !!props.appSettings.launch_cs2_after_switch,
+            cs2_launch_server: normalizeLaunchServer(props.appSettings.cs2_launch_server),
           }
         : defaultAppSettings()
       appSettingsInput.value = { ...initialApp }
       baselineAppSettings.value = { ...initialApp }
       errorText.value = ''
+      diagFeedback.value = ''
+      updateError.value = ''
       if (props.autoLoadPaths) {
         void loadCurrentPaths(epoch)
       }
@@ -223,6 +285,8 @@ async function loadAppSettings(epoch: number) {
           typeof loaded.auto_backup_on_cs2_exit === 'boolean'
             ? loaded.auto_backup_on_cs2_exit
             : true,
+        launch_cs2_after_switch: !!loaded.launch_cs2_after_switch,
+        cs2_launch_server: normalizeLaunchServer(loaded.cs2_launch_server),
       }
       appSettingsInput.value = { ...normalized }
       baselineAppSettings.value = { ...normalized }
@@ -288,6 +352,8 @@ const handleSave = async () => {
     minimize_to_tray: !!appSettingsInput.value.minimize_to_tray,
     sniff_changes: !!appSettingsInput.value.sniff_changes,
     auto_backup_on_cs2_exit: !!appSettingsInput.value.auto_backup_on_cs2_exit,
+    launch_cs2_after_switch: !!appSettingsInput.value.launch_cs2_after_switch,
+    cs2_launch_server: normalizeLaunchServer(appSettingsInput.value.cs2_launch_server),
   }
 
   saving.value = true
@@ -326,7 +392,9 @@ const handleSave = async () => {
       nextApp.auto_start !== baselineAppSettings.value.auto_start ||
       nextApp.minimize_to_tray !== baselineAppSettings.value.minimize_to_tray ||
       nextApp.sniff_changes !== baselineAppSettings.value.sniff_changes ||
-      nextApp.auto_backup_on_cs2_exit !== baselineAppSettings.value.auto_backup_on_cs2_exit
+      nextApp.auto_backup_on_cs2_exit !== baselineAppSettings.value.auto_backup_on_cs2_exit ||
+      nextApp.launch_cs2_after_switch !== baselineAppSettings.value.launch_cs2_after_switch ||
+      nextApp.cs2_launch_server !== baselineAppSettings.value.cs2_launch_server
     if (appChanged && typeof saveAppSettings === 'function') {
       await saveAppSettings(nextApp)
       baselineAppSettings.value = { ...nextApp }
@@ -555,6 +623,108 @@ const handleSave = async () => {
                 data-testid="toggle-sniff-changes"
               />
             </label>
+
+            <div class="switch-launch-setting-card">
+              <label class="toggle-row-plain">
+                <div class="toggle-info">
+                  <span class="toggle-title">切号后默认勾选「直接启动 CS2」</span>
+                  <span class="label-hint">开启后，在切换 Steam 账号弹窗里默认勾选直接进 CS2，并可选择国服或国际服</span>
+                </div>
+                <input
+                  v-model="appSettingsInput.launch_cs2_after_switch"
+                  type="checkbox"
+                  class="win-switch"
+                  data-testid="toggle-launch-cs2-after-switch"
+                />
+              </label>
+
+              <div v-if="appSettingsInput.launch_cs2_after_switch" class="server-default-row">
+                <span class="label-hint">切号启动默认区服：</span>
+                <select
+                  v-model="appSettingsInput.cs2_launch_server"
+                  class="select-control server-select"
+                  aria-label="切号启动默认区服"
+                  data-testid="select-cs2-launch-server"
+                >
+                  <option value="">按账号启动项（不额外加参数）</option>
+                  <option value="perfectworld">国服 (-perfectworld)</option>
+                  <option value="worldwide">国际服 (-worldwide)</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- Diagnostics & Lightweight Version Check -->
+            <div class="maintenance-card">
+              <div class="maint-row">
+                <div class="toggle-info">
+                  <span class="toggle-title">滚动日志与脱敏诊断包</span>
+                  <span class="label-hint">运行日志自动滚动落盘；导出诊断包会自动隐藏用户名、Steam64、PIN 与令牌</span>
+                </div>
+                <button
+                  type="button"
+                  class="btn btn-secondary btn-sm"
+                  :disabled="exportingDiag"
+                  data-testid="btn-export-diagnostics"
+                  @click="handleExportDiagnostics"
+                >
+                  <SvgIcon name="archive" :size="13" />
+                  <span>{{ exportingDiag ? '打包中…' : '导出诊断包' }}</span>
+                </button>
+              </div>
+              <div v-if="diagFeedback" class="maint-feedback success">{{ diagFeedback }}</div>
+
+              <div class="maint-divider"></div>
+
+              <div class="maint-row">
+                <div class="toggle-info">
+                  <span class="toggle-title">
+                    检查新版本
+                    <span v-if="appVersion" class="ver-pill mono-font">v{{ appVersion }}</span>
+                  </span>
+                  <span class="label-hint">仅查询 GitHub Releases 并提示跳转下载，不会静默替换本地程序</span>
+                </div>
+                <button
+                  type="button"
+                  class="btn btn-secondary btn-sm"
+                  :disabled="checkingUpdate"
+                  data-testid="btn-check-updates"
+                  @click="handleCheckUpdates"
+                >
+                  <SvgIcon name="refresh" :size="13" :class="{ spinning: checkingUpdate }" />
+                  <span>{{ checkingUpdate ? '检查中…' : '检查新版' }}</span>
+                </button>
+              </div>
+
+              <div v-if="updateError" class="maint-feedback error">{{ updateError }}</div>
+              <div
+                v-else-if="updateResult"
+                class="update-result-box"
+                :class="{ 'has-update': updateResult.has_update }"
+                data-testid="update-check-result"
+              >
+                <div class="update-result-head">
+                  <span v-if="updateResult.has_update" class="update-headline">
+                    发现新版本 <strong>{{ updateResult.latest_version }}</strong>
+                  </span>
+                  <span v-else class="update-headline">
+                    当前已是最新版本（{{ updateResult.latest_version || updateResult.current_version }}）
+                  </span>
+                  <button
+                    v-if="updateResult.release_url"
+                    type="button"
+                    class="btn btn-primary btn-sm"
+                    data-testid="btn-open-release"
+                    @click="handleOpenRelease"
+                  >
+                    <SvgIcon name="external-link" :size="12" />
+                    <span>{{ updateResult.has_update ? '前往 GitHub 下载' : '查看发布页' }}</span>
+                  </button>
+                </div>
+                <p v-if="updateResult.notes_summary" class="update-notes">
+                  {{ updateResult.notes_summary }}
+                </p>
+              </div>
+            </div>
           </div>
 
           <div v-if="errorText" class="error-banner">
@@ -849,6 +1019,110 @@ const handleSave = async () => {
 .win-switch:checked::after {
   transform: translateX(20px);
   background: var(--accent-text);
+}
+
+.switch-launch-setting-card,
+.maintenance-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+}
+
+.toggle-row-plain {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  cursor: pointer;
+}
+
+.server-default-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--divider);
+}
+
+.server-select {
+  height: 28px;
+  font-size: 12px;
+  min-width: 220px;
+}
+
+.maint-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.maint-divider {
+  height: 1px;
+  background: var(--divider);
+}
+
+.ver-pill {
+  margin-left: 6px;
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-3);
+  color: var(--color-text-secondary);
+}
+
+.maint-feedback {
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.maint-feedback.success {
+  color: var(--level-success);
+}
+
+.maint-feedback.error {
+  color: var(--level-error);
+}
+
+.update-result-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: var(--radius-control);
+  background: var(--bg-app);
+  border: 1px solid var(--border-control);
+}
+
+.update-result-box.has-update {
+  border-color: var(--tone-info-stroke);
+  background: var(--tone-info-weak);
+}
+
+.update-result-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.update-headline {
+  font-size: 12px;
+  color: var(--color-text);
+}
+
+.update-notes {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--color-text-secondary);
+  white-space: pre-wrap;
 }
 
 </style>

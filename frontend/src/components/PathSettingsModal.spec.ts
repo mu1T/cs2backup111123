@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
+import type { AppSettings } from '../types'
 
 /**
  * 路径设置弹窗：重点验证「CS2 安装目录」这条新增项。
@@ -19,13 +20,26 @@ const h = vi.hoisted(() => ({
   openPathInExplorer: vi.fn(async () => undefined),
   getBackupRetention: vi.fn(async () => 10),
   setBackupRetention: vi.fn(async () => undefined),
-  getAppSettings: vi.fn(async () => ({
+  getAppSettings: vi.fn(async (): Promise<AppSettings> => ({
     auto_start: false,
     minimize_to_tray: true,
     sniff_changes: true,
     auto_backup_on_cs2_exit: true,
+    launch_cs2_after_switch: false,
+    cs2_launch_server: '',
   })),
   saveAppSettings: vi.fn(async () => undefined),
+  exportDiagnosticBundle: vi.fn(async () => 'C:/Exports/diag.zip'),
+  checkForUpdates: vi.fn(async () => ({
+    current_version: '2.3.0',
+    latest_version: 'v2.4.0',
+    has_update: true,
+    release_url: 'https://github.com/mu1T/cs2backup111123/releases/tag/v2.4.0',
+    release_name: 'v2.4.0',
+    published_at: '2026-12-30T10:00:00Z',
+    notes_summary: '新增功能说明',
+  })),
+  openReleasePage: vi.fn(async () => undefined),
 }))
 
 vi.mock('../utils/wails', () => ({
@@ -44,6 +58,9 @@ vi.mock('../utils/wails', () => ({
   setBackupRetention: h.setBackupRetention,
   getAppSettings: h.getAppSettings,
   saveAppSettings: h.saveAppSettings,
+  exportDiagnosticBundle: h.exportDiagnosticBundle,
+  checkForUpdates: h.checkForUpdates,
+  openReleasePage: h.openReleasePage,
 }))
 
 import PathSettingsModal from './PathSettingsModal.vue'
@@ -302,6 +319,8 @@ describe('PathSettingsModal 统一应用与后台设置', () => {
       minimize_to_tray: false,
       sniff_changes: false,
       auto_backup_on_cs2_exit: false,
+      launch_cs2_after_switch: false,
+      cs2_launch_server: '',
     })
     expect(wrapper.emitted('saved')?.[0]?.[0]).toEqual({
       steamPath: 'C:/Steam',
@@ -312,6 +331,8 @@ describe('PathSettingsModal 统一应用与后台设置', () => {
         minimize_to_tray: false,
         sniff_changes: false,
         auto_backup_on_cs2_exit: false,
+        launch_cs2_after_switch: false,
+        cs2_launch_server: '',
       },
       pathsChanged: false,
     })
@@ -340,6 +361,8 @@ describe('PathSettingsModal 统一应用与后台设置', () => {
       minimize_to_tray: true,
       sniff_changes: true,
       auto_backup_on_cs2_exit: true,
+      launch_cs2_after_switch: false,
+      cs2_launch_server: '',
     })
     expect(h.setBackupRetention).not.toHaveBeenCalled()
     expect(wrapper.emitted('saved')?.[0]?.[0]).toMatchObject({ pathsChanged: false })
@@ -366,10 +389,56 @@ describe('PathSettingsModal 统一应用与后台设置', () => {
       minimize_to_tray: true,
       sniff_changes: true,
       auto_backup_on_cs2_exit: false,
+      launch_cs2_after_switch: false,
+      cs2_launch_server: '',
     })
     expect(h.setSteamPath).not.toHaveBeenCalled()
     expect(h.setBackupPath).not.toHaveBeenCalled()
     expect(h.setBackupRetention).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('支持配置切号默认启动 CS2（国服/国际服）、导出脱敏诊断包以及轻量检查 GitHub 新版', async () => {
+    const wrapper = mount(PathSettingsModal, {
+      props: {
+        visible: true,
+        autoLoadPaths: true,
+        initialTab: 'general',
+        appVersion: '2.3.0',
+      },
+      global: { stubs: { Teleport: true } },
+    })
+    await flushPromises()
+
+    // Toggle launch CS2 after switch and choose perfectworld
+    await wrapper.get('[data-testid="toggle-launch-cs2-after-switch"]').setValue(true)
+    await wrapper.get('[data-testid="select-cs2-launch-server"]').setValue('perfectworld')
+
+    // Export diagnostic bundle
+    await wrapper.get('[data-testid="btn-export-diagnostics"]').trigger('click')
+    await flushPromises()
+    expect(h.exportDiagnosticBundle).toHaveBeenCalledTimes(1)
+    expect(wrapper.text()).toContain('C:/Exports/diag.zip')
+
+    // Lightweight GitHub update check + open release page
+    await wrapper.get('[data-testid="btn-check-updates"]').trigger('click')
+    await flushPromises()
+    expect(h.checkForUpdates).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('[data-testid="update-check-result"]').text()).toContain('v2.4.0')
+
+    await wrapper.get('[data-testid="btn-open-release"]').trigger('click')
+    await flushPromises()
+    expect(h.openReleasePage).toHaveBeenCalledWith('https://github.com/mu1T/cs2backup111123/releases/tag/v2.4.0')
+
+    // Save persists launch_cs2_after_switch and cs2_launch_server
+    await wrapper.get('[data-testid="save-settings"]').trigger('click')
+    await flushPromises()
+    expect(h.saveAppSettings).toHaveBeenCalledWith(
+      expect.objectContaining({
+        launch_cs2_after_switch: true,
+        cs2_launch_server: 'perfectworld',
+      }),
+    )
     wrapper.unmount()
   })
 

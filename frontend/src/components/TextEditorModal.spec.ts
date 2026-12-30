@@ -18,6 +18,9 @@ const h = vi.hoisted(() => ({
   getConfigFileReadOnly: vi.fn(async (_accountId: string, _relPath: string) => false),
   saveConfigFileText: vi.fn(async () => undefined),
   createConfigFile: vi.fn(async () => undefined),
+  createPracticeCFG: vi.fn(async () => 'practice.cfg'),
+  deleteConfigFile: vi.fn(async () => undefined),
+  renameConfigFile: vi.fn(async () => 'renamed.cfg'),
   isCS2Running: vi.fn(async () => false),
 }))
 
@@ -28,6 +31,9 @@ vi.mock('../utils/wails', () => ({
   getConfigFileReadOnly: h.getConfigFileReadOnly,
   saveConfigFileText: h.saveConfigFileText,
   createConfigFile: h.createConfigFile,
+  createPracticeCFG: h.createPracticeCFG,
+  deleteConfigFile: h.deleteConfigFile,
+  renameConfigFile: h.renameConfigFile,
   isCS2Running: h.isCS2Running,
 }))
 
@@ -77,6 +83,9 @@ describe('TextEditorModal', () => {
     h.getConfigFileReadOnly.mockResolvedValue(false)
     h.saveConfigFileText.mockResolvedValue(undefined)
     h.createConfigFile.mockResolvedValue(undefined)
+    h.createPracticeCFG.mockResolvedValue('practice.cfg')
+    h.deleteConfigFile.mockResolvedValue(undefined)
+    h.renameConfigFile.mockResolvedValue('renamed.cfg')
     h.isCS2Running.mockResolvedValue(false)
   })
 
@@ -453,6 +462,50 @@ describe('TextEditorModal', () => {
       await flushPromises()
       expect(h.readConfigFile).toHaveBeenCalledWith('game_cfg', 'autoexec.cfg')
       expect((wrapper.find('.mock-cfg-editor').element as HTMLTextAreaElement).value).toBe('echo root\n')
+
+      wrapper.unmount()
+    })
+
+    it('支持一键生成跑图模板 practice.cfg，以及对自定义 CFG 重命名和留底删除（核心文件隐藏删除/重命名）', async () => {
+      h.getGameCFGFiles.mockResolvedValue([
+        { name: 'practice.cfg', size: 320, source: 'player', read_only: false },
+        { name: 'gamemode_competitive.cfg', size: 800, source: 'valve', read_only: false },
+      ])
+      h.readConfigFile.mockImplementation(async (_acc: string, rel: string) => {
+        if (rel === 'practice.cfg') return 'sv_cheats 1\n'
+        if (rel === 'my_prac.cfg') return 'sv_cheats 1\n'
+        return '// official\n'
+      })
+      h.renameConfigFile.mockResolvedValue('my_prac.cfg')
+
+      // 1. User core file cs2_video.txt hides rename/delete buttons
+      const wrapper = mountEditor({ initialFile: 'cs2_video.txt', initialScope: 'user' })
+      await flushPromises()
+      expect(wrapper.find('[data-testid="btn-rename-cfg"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="btn-delete-cfg"]').exists()).toBe(false)
+
+      // 2. Click 「跑图模板」 creates practice.cfg in game_cfg scope and opens it
+      await wrapper.get('[data-testid="btn-create-practice-cfg"]').trigger('click')
+      await flushPromises()
+      expect(h.createPracticeCFG).toHaveBeenCalledWith('game_cfg')
+      expect(wrapper.find('[data-testid="btn-rename-cfg"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="btn-delete-cfg"]').exists()).toBe(true)
+
+      // 3. Rename custom file via ConfirmModal prompt
+      await wrapper.get('[data-testid="btn-rename-cfg"]').trigger('click')
+      await flushPromises()
+      const confirmModal = wrapper.findComponent(ConfirmModal)
+      expect(confirmModal.props('visible')).toBe(true)
+      confirmModal.vm.$emit('confirm', 'my_prac')
+      await flushPromises()
+      expect(h.renameConfigFile).toHaveBeenCalledWith('game_cfg', 'practice.cfg', 'my_prac')
+
+      // 4. Delete custom file via ConfirmModal danger confirm
+      await wrapper.get('[data-testid="btn-delete-cfg"]').trigger('click')
+      await flushPromises()
+      confirmModal.vm.$emit('confirm')
+      await flushPromises()
+      expect(h.deleteConfigFile).toHaveBeenCalledWith('game_cfg', 'my_prac.cfg')
 
       wrapper.unmount()
     })

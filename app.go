@@ -20,6 +20,7 @@ import (
 	"cs2backup/internal/steam"
 	"cs2backup/internal/tray"
 	"cs2backup/internal/vcfg"
+	"cs2backup/internal/version"
 	"cs2backup/internal/video"
 	"cs2backup/internal/viewmodel"
 )
@@ -224,6 +225,11 @@ func (a *App) startup(ctx context.Context) {
 				},
 			},
 		})
+	})
+
+	a.appService.SetURLOpener(func(targetURL string) error {
+		runtime.BrowserOpenURL(a.ctx, targetURL)
+		return nil
 	})
 
 	info := a.appService.GetAppInfo()
@@ -675,6 +681,21 @@ func (a *App) CreateConfigFile(accountID, name string) (string, error) {
 	return a.appService.CreateConfigFile(accountID, name)
 }
 
+// CreatePracticeCFG 一键新建 CS2 离线跑图练习模板 practice.cfg（绝不覆盖已有同名文件）。
+func (a *App) CreatePracticeCFG(accountID string) (string, error) {
+	return a.appService.CreatePracticeCFG(accountID)
+}
+
+// DeleteConfigFile 删除自定义 CFG 文件（官方和核心 .vcfg 受保护；删除前自动留底备份）。
+func (a *App) DeleteConfigFile(accountID, relPath string) error {
+	return a.appService.DeleteConfigFile(accountID, relPath)
+}
+
+// RenameConfigFile 重命名自定义 CFG 文件（官方和核心 .vcfg 受保护）。
+func (a *App) RenameConfigFile(accountID, oldRelPath, newName string) (string, error) {
+	return a.appService.RenameConfigFile(accountID, oldRelPath, newName)
+}
+
 // GetConfigFileReadOnly reports whether a configuration file is read-only
 func (a *App) GetConfigFileReadOnly(accountID, relPath string) (bool, error) {
 	return a.appService.GetConfigFileReadOnly(accountID, relPath)
@@ -763,6 +784,12 @@ func (a *App) StartCS2Game() error {
 // SwitchSteamAccount switches the active Steam account to accountName
 func (a *App) SwitchSteamAccount(accountName string) error {
 	return a.appService.SwitchSteamAccount(accountName)
+}
+
+// SwitchSteamAccountWithOptions switches the active Steam account and optionally launches CS2
+// with an explicit server mode ("", "perfectworld" for 国服, or "worldwide" for 国际服).
+func (a *App) SwitchSteamAccountWithOptions(accountName string, launchCS2 bool, serverMode string) error {
+	return a.appService.SwitchSteamAccountWithOptions(accountName, launchCS2, serverMode)
 }
 
 // GetLaunchOptions retrieves CS2 launch options for an account
@@ -1005,6 +1032,46 @@ func (a *App) DeleteManagedScript(req vcfg.ManagedScriptDeleteRequest) (*vcfg.Ma
 // ClearManagedScripts atomically clears the managed scripts block from game/csgo/cfg/autoexec.cfg
 func (a *App) ClearManagedScripts(removeBoundKeybinds bool) (*vcfg.ManagedScriptWriteReport, error) {
 	return a.appService.ClearManagedScripts(removeBoundKeybinds)
+}
+
+// GetManagedConvars inspects the managed overview parameters block in game/csgo/cfg/autoexec.cfg
+func (a *App) GetManagedConvars(accountID string) (*vcfg.ManagedConvarsState, error) {
+	return a.appService.GetManagedConvars(accountID)
+}
+
+// SaveManagedConvars atomically persists batch overview ConVar edits into game/csgo/cfg/autoexec.cfg
+func (a *App) SaveManagedConvars(req vcfg.ManagedConvarsMutation) (*vcfg.ManagedConvarsWriteReport, error) {
+	return a.appService.SaveManagedConvars(req)
+}
+
+// ClearManagedConvars atomically clears the managed overview parameters block from game/csgo/cfg/autoexec.cfg
+func (a *App) ClearManagedConvars() (*vcfg.ManagedConvarsWriteReport, error) {
+	return a.appService.ClearManagedConvars()
+}
+
+// SaveConfigCardFile prompts for a native save path and writes a shareable CS2 config card (.png or .md)
+func (a *App) SaveConfigCardFile(defaultFilename, format, content string) (string, error) {
+	return a.appService.SaveConfigCardFile(defaultFilename, format, content)
+}
+
+// ApplyConfigDoctorFix runs one of the 4 confirmed mechanical Config Doctor fixes with automatic backup
+func (a *App) ApplyConfigDoctorFix(accountID, fixKind, target string) (*vcfg.DoctorFixReport, error) {
+	return a.appService.ApplyConfigDoctorFix(accountID, fixKind, target)
+}
+
+// ExportDiagnosticBundle exports a sanitized diagnostic ZIP archive containing logs, metadata, and file inventory
+func (a *App) ExportDiagnosticBundle() (string, error) {
+	return a.appService.ExportDiagnosticBundle()
+}
+
+// CheckForUpdates checks GitHub Releases for a newer version (notify & link only, never auto-replaces binary)
+func (a *App) CheckForUpdates() (*version.UpdateCheckResult, error) {
+	return a.appService.CheckForUpdates()
+}
+
+// OpenReleasePage opens a verified official GitHub release page URL in the default browser
+func (a *App) OpenReleasePage(targetURL string) error {
+	return a.appService.OpenReleasePage(targetURL)
 }
 
 // SetAssets sets embedded frontend SPA assets on the LAN server

@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { ref, computed, onUnmounted } from 'vue'
+import { ref, computed, watch, onUnmounted } from 'vue'
 import type { LANServerStatus } from '../../types'
+import { generateQrCodeSvg, type QrCodeSvgData } from '../../utils/qrcode'
 import SvgIcon from '../SvgIcon.vue'
 
 export interface RateOption {
@@ -43,12 +44,39 @@ const shareNameModel = computed({
 
 const copySuccess = ref(false)
 const copyPinSuccess = ref(false)
+const selectedQrUrl = ref('')
 let copyUrlTimer: number | null = null
 let copyPinTimer: number | null = null
 
+const allShareUrls = computed(() => {
+  const list = props.status.all_urls?.length ? props.status.all_urls : props.status.url ? [props.status.url] : []
+  return list.filter(Boolean)
+})
+
+watch(
+  [() => props.status.url, allShareUrls],
+  ([primary, list]) => {
+    if (!selectedQrUrl.value || !list.includes(selectedQrUrl.value)) {
+      selectedQrUrl.value = primary || list[0] || ''
+    }
+  },
+  { immediate: true }
+)
+
+const activeShareUrl = computed(() => selectedQrUrl.value || props.status.url || '')
+
+const qrCode = computed<QrCodeSvgData | null>(() => {
+  if (!props.status.running || !activeShareUrl.value) return null
+  try {
+    return generateQrCodeSvg(activeShareUrl.value, 4)
+  } catch {
+    return null
+  }
+})
+
 const copyUrl = () => {
-  if (!props.status.url) return
-  navigator.clipboard.writeText(props.status.url)
+  if (!activeShareUrl.value) return
+  navigator.clipboard.writeText(activeShareUrl.value)
   copySuccess.value = true
   if (copyUrlTimer) clearTimeout(copyUrlTimer)
   copyUrlTimer = window.setTimeout(() => {
@@ -111,7 +139,7 @@ onUnmounted(() => {
               class="url-input"
               readonly
               title="本机共享服务的访问地址，发给同一局域网内的队友即可打开下载页"
-              :value="status.running ? status.url : '服务未启动'"
+              :value="status.running ? activeShareUrl : '服务未启动'"
               :placeholder="status.running ? '' : '请先点击上方按钮启动服务'"
             />
             <button
@@ -126,11 +154,38 @@ onUnmounted(() => {
           </div>
         </div>
 
-        <!-- Multiple LAN IPs list -->
-        <div v-if="status.running && status.all_urls.length > 1" class="multi-ip-box">
-          <span class="multi-ip-title">备用网卡地址:</span>
-          <div class="multi-ip-list">
-            <span v-for="u in status.all_urls.slice(1)" :key="u" class="ip-chip">{{ u }}</span>
+        <!-- Live SVG QR Code for mobile / netcafe scan -->
+        <div v-if="status.running && qrCode" class="qr-share-box" data-testid="lan-qr-card">
+          <div class="qr-svg-frame">
+            <svg
+              class="qr-svg"
+              :viewBox="qrCode.viewBox"
+              shape-rendering="crispEdges"
+              role="img"
+              :aria-label="`局域网共享二维码 ${activeShareUrl}`"
+              data-testid="lan-qr-svg"
+            >
+              <rect width="100%" height="100%" fill="#ffffff" />
+              <path :d="qrCode.pathData" fill="#111827" />
+            </svg>
+          </div>
+          <div class="qr-share-info">
+            <div class="qr-share-title">扫码直达网页下载</div>
+            <p class="qr-share-hint">
+              同一局域网下手机或另一台电脑扫码直接打开，免手输 IP；大文件自动走浏览器流式下载。
+            </p>
+            <div v-if="allShareUrls.length > 1" class="multi-ip-list">
+              <button
+                v-for="u in allShareUrls"
+                :key="u"
+                type="button"
+                class="ip-chip ip-chip-btn"
+                :class="{ active: u === activeShareUrl }"
+                @click="selectedQrUrl = u"
+              >
+                {{ u }}
+              </button>
+            </div>
           </div>
         </div>
 
@@ -542,5 +597,73 @@ input:checked + .switch-slider:before {
   font-size: 12px;
   color: var(--color-text-muted);
   line-height: 1.4;
+}
+
+.qr-share-box {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px;
+  border-radius: var(--radius-card);
+  background: var(--bg-app-alt);
+  border: 1px solid var(--border-color);
+}
+
+.qr-svg-frame {
+  width: 112px;
+  height: 112px;
+  padding: 6px;
+  border-radius: var(--radius-control);
+  background: #ffffff;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.qr-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.qr-share-info {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.qr-share-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.qr-share-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--color-text-muted);
+}
+
+.ip-chip-btn {
+  cursor: pointer;
+  border: 1px solid var(--border-control);
+  background: var(--bg-control);
+  color: var(--color-text-secondary);
+  transition: var(--transition-fast);
+}
+
+.ip-chip-btn:hover {
+  border-color: var(--border-control-hover);
+  color: var(--color-text);
+}
+
+.ip-chip-btn.active {
+  background: var(--tone-info-weak);
+  border-color: var(--tone-info-stroke);
+  color: var(--accent-light);
 }
 </style>

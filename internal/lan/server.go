@@ -13,6 +13,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -655,7 +656,7 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func (s *Server) handleInfo(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
 	}
@@ -752,7 +753,7 @@ func hasTopLevelCfgDir(dir string) bool {
 }
 
 func (s *Server) handleBackups(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
 	}
@@ -832,11 +833,27 @@ func (s *Server) handleBackups(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func formatContentDisposition(filename string) string {
+	var ascii strings.Builder
+	for _, r := range filename {
+		if r >= 32 && r <= 126 && r != '"' && r != '\\' && r != ';' {
+			ascii.WriteRune(r)
+		} else {
+			ascii.WriteByte('_')
+		}
+	}
+	fallback := strings.TrimSpace(ascii.String())
+	if fallback == "" {
+		fallback = "cs2-backup.zip"
+	}
+	return fmt.Sprintf("attachment; filename=%q; filename*=UTF-8''%s", fallback, url.PathEscape(filename))
+}
+
 func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 	// 限速挂在写出层，两条下载路径共用。
 	w = s.wrapRateLimit(w)
 
-	if r.Method != http.MethodGet {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
 	}
@@ -889,7 +906,7 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 
 		filename := filepath.Base(matchedZIP)
 		w.Header().Set("Content-Type", "application/zip")
-		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
+		w.Header().Set("Content-Disposition", formatContentDisposition(filename))
 		w.Header().Set("Content-Length", fmt.Sprintf("%d", fi.Size()))
 
 		http.ServeContent(w, r, filename, fi.ModTime(), f)
@@ -903,6 +920,18 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 	// 多一次落盘换「进度 + 续传 + 统一路径」，值得。
 	if matchedLocal != nil {
 		filename := fmt.Sprintf("CS2Backup_Local_%s.zip", matchedLocal.AccountID)
+
+		if r.Method == http.MethodHead {
+			if _, err := os.Stat(matchedLocal.Dir); err != nil {
+				http.Error(w, "Backup not found", http.StatusNotFound)
+				return
+			}
+			w.Header().Set("Content-Type", "application/zip")
+			w.Header().Set("Content-Disposition", formatContentDisposition(filename))
+			w.Header().Set("Accept-Ranges", "bytes")
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 
 		tmp, err := os.CreateTemp("", "cs2_lan_pkg_*.zip")
 		if err != nil {
@@ -974,7 +1003,7 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 		defer f.Close()
 
 		w.Header().Set("Content-Type", "application/zip")
-		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
+		w.Header().Set("Content-Disposition", formatContentDisposition(filename))
 		w.Header().Set("Content-Length", fmt.Sprintf("%d", fi.Size()))
 
 		http.ServeContent(w, r, filename, maxModTime, f)

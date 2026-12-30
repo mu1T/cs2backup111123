@@ -3,12 +3,15 @@ import { computed, onUnmounted, ref, watch } from 'vue'
 import SvgIcon from './SvgIcon.vue'
 import ConfirmModal from './ConfirmModal.vue'
 import ConfigOverviewTabView from './ConfigOverviewTab.vue'
+import ConfigCardModal from './ConfigCardModal.vue'
 import KeybindsAndScriptsTab, { type KeybindsSubView } from './KeybindsAndScriptsTab.vue'
-import ConfigDoctorPanel from './ConfigDoctorPanel.vue'
+import ConfigDoctorPanel, { type DoctorFixRequest } from './ConfigDoctorPanel.vue'
 import SemanticDiffPanel from './SemanticDiffPanel.vue'
 import type {
   ConfigProfile,
   DoctorReport,
+  ManagedConvarsMutation,
+  ManagedConvarsState,
   ManagedKeybindMutation,
   ManagedKeybindsState,
   ManagedScriptDeleteRequest,
@@ -18,21 +21,33 @@ import type {
   UserCardInfo,
 } from '../types'
 import {
+  applyConfigDoctorFix,
+  clearManagedConvars,
   clearManagedKeybinds,
   clearManagedScripts,
   compareAccountProfiles,
   deleteManagedScript,
   diagnoseAccountConfig,
   getAccountConfigProfile,
+  getManagedConvars,
   getManagedKeybinds,
   getManagedScripts,
+  isSteamRunning,
+  saveManagedConvars,
   saveManagedKeybind,
   saveManagedScript,
+  shutdownSteam,
 } from '../utils/wails'
+import { readSavedMouseDpi } from '../utils/configOverview'
 import { useEscapeHandler } from '../utils/modalStack'
 import { useFocusTrap } from '../utils/a11y'
 import { useConfirm, type ConfirmOptions } from '../composables/useConfirm'
-import { confirmIfCS2Running } from '../utils/cs2Guard'
+import {
+  confirmIfCS2Running,
+  CS2_RUNNING_STEAM_SHUTDOWN_BLOCK_MSG,
+  ensureCS2NotRunningForSteamShutdown,
+  isCS2RunningError,
+} from '../utils/cs2Guard'
 
 export type ConfigOverviewTab = 'overview' | 'keybinds' | 'compare' | 'doctor'
 
@@ -49,6 +64,12 @@ const props = withDefaults(
     initialTab?: ConfigOverviewTab
     /** 来自主工作台准星摘要的可选展示文案。 */
     crosshairSummaryText?: string
+    /** 来自主工作台的准星分享码（供配置名片展示）。 */
+    crosshairShareCode?: string
+    /** 来自主工作台的分辨率文本（供配置名片展示）。 */
+    videoResolutionText?: string
+    /** 来自主工作台的刷新率文本（供配置名片展示）。 */
+    videoRefreshRateText?: string
     /** 已扫描的本地 Steam 账号列表，供「跨账号对比」选择右侧对比目标。 */
     accounts?: UserCardInfo[]
   }>(),
@@ -58,6 +79,9 @@ const props = withDefaults(
     initialDoctorReport: null,
     initialTab: 'overview',
     crosshairSummaryText: '',
+    crosshairShareCode: '',
+    videoResolutionText: '',
+    videoRefreshRateText: '',
     accounts: () => [],
   },
 )
@@ -71,7 +95,13 @@ const emit = defineEmits<{
   (e: 'keybinds-changed'): void
 }>()
 
-const { confirmState, showConfirm, onConfirmModalConfirm, onConfirmModalCancel } = useConfirm()
+const {
+  confirmState,
+  showConfirm,
+  onConfirmModalConfirm,
+  onConfirmModalSecondary,
+  onConfirmModalCancel,
+} = useConfirm()
 
 function guardedShowConfirm(opts: ConfirmOptions) {
   if (!props.visible) {
@@ -107,11 +137,17 @@ const doctorReport = ref<DoctorReport | null>(props.initialDoctorReport ?? null)
 
 const managedKeybindsState = ref<ManagedKeybindsState | null>(null)
 const managedScriptsState = ref<ManagedScriptsState | null>(null)
+const managedConvarsState = ref<ManagedConvarsState | null>(null)
 const savingKeybind = ref(false)
 const savingScript = ref(false)
+const savingConvars = ref(false)
+const fixingDoctorId = ref('')
 let keybindConfirmPending = false
 const keybindSaveSeq = ref(0)
 const scriptSaveSeq = ref(0)
+const convarSaveSeq = ref(0)
+const configCardVisible = ref(false)
+const configCardDpi = ref(readSavedMouseDpi())
 const keybindFeedback = ref('')
 const keybindFeedbackType = ref<'success' | 'error'>('success')
 let keybindFeedbackTimer: number | undefined
@@ -174,12 +210,18 @@ const autoexecExists = computed(
     Boolean(
       managedKeybindsState.value?.autoexec_exists ||
         managedScriptsState.value?.autoexec_exists ||
+        managedConvarsState.value?.autoexec_exists ||
         profile.value?.autoexec_exists,
     ),
 )
 
 const hasMalformedAutoexecBlock = computed(
-  () => Boolean(managedKeybindsState.value?.malformed_block || managedScriptsState.value?.malformed_block),
+  () =>
+    Boolean(
+      managedKeybindsState.value?.malformed_block ||
+        managedScriptsState.value?.malformed_block ||
+        managedConvarsState.value?.malformed_block,
+    ),
 )
 
 // 跨账号对比状态（左侧固定为当前账号，右侧可选任意其他本地 Steam 账号）
@@ -297,13 +339,159 @@ async function fetchManagedScripts() {
   }
 }
 
+async function fetchManagedConvars() {
+  if (!props.accountId || props.accountId === 'game_cfg') {
+    managedConvarsState.value = null
+    return
+  }
+  try {
+    managedConvarsState.value = await getManagedConvars(props.accountId)
+  } catch {
+    managedConvarsState.value = null
+  }
+}
+
 async function refreshAll() {
   await Promise.all([
     fetchProfile(),
     fetchDoctorReport(),
     fetchManagedKeybinds(),
     fetchManagedScripts(),
+    fetchManagedConvars(),
   ])
+}
+
+async function handleSaveManagedConvars(req: ManagedConvarsMutation) {
+  if (savingConvars.value) return
+  savingConvars.value = true
+  try {
+    const report = await saveManagedConvars(req)
+    convarSaveSeq.value++
+    await refreshAll()
+    emit('keybinds-changed')
+    const msg = report.removed_block
+      ? '已移出全部常用参数设置，恢复游戏原配置'
+      : `已保存常用参数到 autoexec.cfg（共 ${report.entry_count} 项）`
+    showKeybindFeedback(msg, 'success')
+  } catch (err) {
+    showKeybindFeedback(err instanceof Error ? err.message : String(err), 'error')
+  } finally {
+    savingConvars.value = false
+  }
+}
+
+function handleClearManagedConvars() {
+  if (savingConvars.value) return
+  const count = managedConvarsState.value?.entries.length ?? 0
+  showConfirm({
+    title: '清空常用参数设置',
+    message: `确定清空 autoexec.cfg 里全部 ${count} 条常用参数设置吗？`,
+    detail: '只移出本工具写入的常用参数区，自动留份备份，不影响手写内容、准星、持枪和改键。',
+    icon: 'warning',
+    confirmText: '确认清空',
+    cancelText: '取消',
+    isDanger: true,
+    onConfirm: async () => {
+      savingConvars.value = true
+      try {
+        await clearManagedConvars()
+        convarSaveSeq.value++
+        await refreshAll()
+        emit('keybinds-changed')
+        showKeybindFeedback('已清空常用参数设置', 'success')
+      } catch (err) {
+        showKeybindFeedback(err instanceof Error ? err.message : String(err), 'error')
+      } finally {
+        savingConvars.value = false
+      }
+    },
+  })
+}
+
+function handleOpenConfigCard(dpi: number) {
+  configCardDpi.value = dpi
+  configCardVisible.value = true
+}
+
+function handleApplyDoctorFix(req: DoctorFixRequest) {
+  if (fixingDoctorId.value) return
+  const isLaunchFix =
+    req.fixKind === 'missing_autoexec_launch' || req.fixKind === 'deprecated_launch_flags'
+
+  const executeFix = async () => {
+    fixingDoctorId.value = req.fixKind
+    try {
+      const rep = await applyConfigDoctorFix(props.accountId, req.fixKind, req.target)
+      await refreshAll()
+      emit('keybinds-changed')
+      showKeybindFeedback(rep.summary || '已完成修复', 'success')
+    } catch (err) {
+      showKeybindFeedback(err instanceof Error ? err.message : String(err), 'error')
+    } finally {
+      fixingDoctorId.value = ''
+    }
+  }
+
+  showConfirm({
+    title: req.title,
+    message: req.message,
+    detail: req.detail,
+    icon: 'warning',
+    confirmText: '确认修复',
+    cancelText: '取消',
+    onConfirm: async () => {
+      if (isLaunchFix) {
+        let steamRunning = false
+        try {
+          steamRunning = await isSteamRunning()
+        } catch {
+          steamRunning = false
+        }
+        if (steamRunning) {
+          guardedShowConfirm({
+            title: '检测到 Steam 正在运行',
+            message: 'Steam 运行期间修改启动项，退出 Steam 时可能会把刚改的内容覆盖回去，建议先安全退出 Steam 再写入。',
+            detail: '若 CS2 正在运行会拒绝退出 Steam，防止意外中断对局。',
+            icon: 'warning',
+            confirmText: '退出 Steam 并修复',
+            secondaryText: '直接写入（不推荐）',
+            cancelText: '取消',
+            onConfirm: async () => {
+              const allowed = await ensureCS2NotRunningForSteamShutdown({
+                showMessage: (msg, isErr) => showKeybindFeedback(msg, isErr ? 'error' : 'success'),
+              })
+              if (!allowed) return
+              try {
+                await shutdownSteam()
+              } catch (err) {
+                if (isCS2RunningError(err)) {
+                  showKeybindFeedback(CS2_RUNNING_STEAM_SHUTDOWN_BLOCK_MSG, 'error')
+                } else {
+                  showKeybindFeedback(
+                    `退出 Steam 失败: ${err instanceof Error ? err.message : String(err)}`,
+                    'error',
+                  )
+                }
+                return
+              }
+              await executeFix()
+            },
+            onSecondary: async () => {
+              await executeFix()
+            },
+          })
+          return
+        }
+      } else {
+        const allowed = await confirmIfCS2Running({
+          confirm: guardedShowConfirm,
+          actionLabel: req.title,
+        })
+        if (!allowed) return
+      }
+      await executeFix()
+    },
+  })
 }
 
 async function runKeybindMutation(
@@ -541,6 +729,7 @@ watch(
     const accountChanged = prev && prev[1] !== props.accountId
     if (!vis || accountChanged) {
       keybindConfirmPending = false
+      configCardVisible.value = false
       if (confirmState.value.visible) {
         onConfirmModalCancel()
       }
@@ -568,6 +757,7 @@ watch(
       if (props.visible) {
         void fetchManagedKeybinds()
         void fetchManagedScripts()
+        void fetchManagedConvars()
       }
     }
   },
@@ -632,7 +822,7 @@ watch(
                 <span v-if="username && accountId" class="account-id">({{ accountId }})</span>
               </span>
             </div>
-            <p class="modal-subtitle">查看账号游戏配置，改键与脚本只写 autoexec.cfg、不改原配置</p>
+            <p class="modal-subtitle">查看与微调常用配置，改动仅写入 autoexec.cfg、不改游戏原配置</p>
           </div>
         </div>
 
@@ -833,10 +1023,17 @@ watch(
             :error="loadError"
             :crosshair-summary-text="crosshairSummaryText"
             :managed-state="managedKeybindsState"
+            :managed-convars-state="managedConvarsState"
+            :saving-convars="savingConvars"
+            :convar-save-seq="convarSaveSeq"
             @open-viewmodel="emit('open-viewmodel')"
             @open-crosshair="emit('open-crosshair')"
             @open-keybinds="selectNav('keybinds', 'binds')"
             @focus-launch-options="emit('focus-launch-options')"
+            @save-managed-convars="handleSaveManagedConvars"
+            @clear-managed-convars="handleClearManagedConvars"
+            @open-config-card="handleOpenConfigCard"
+            @open-cfg-file="(file) => emit('open-cfg-file', file)"
           />
 
           <KeybindsAndScriptsTab
@@ -913,14 +1110,30 @@ watch(
             :report="doctorReport"
             :loading="doctorLoading"
             :error="doctorError"
+            :fixing-id="fixingDoctorId"
             @refresh="fetchDoctorReport"
             @open-cfg-file="(file) => emit('open-cfg-file', file)"
             @focus-launch-options="emit('focus-launch-options')"
             @open-keybinds="selectNav('keybinds', 'binds')"
+            @apply-fix="handleApplyDoctorFix"
           />
         </main>
       </div>
     </div>
+
+    <ConfigCardModal
+      :visible="configCardVisible"
+      :player-name="username || accountId"
+      :account-id="accountId"
+      :dpi="configCardDpi"
+      :profile="profile"
+      :video-resolution-text="videoResolutionText"
+      :video-refresh-rate-text="videoRefreshRateText"
+      :crosshair-share-code="crosshairShareCode"
+      :crosshair-summary-text="crosshairSummaryText"
+      :script-count="managedScriptsState?.scripts.length ?? 0"
+      @close="configCardVisible = false"
+    />
 
     <ConfirmModal
       :visible="confirmState.visible"
@@ -929,6 +1142,7 @@ watch(
       :detail="confirmState.detail"
       :icon="confirmState.icon"
       :confirm-text="confirmState.confirmText"
+      :secondary-text="confirmState.secondaryText"
       :cancel-text="confirmState.cancelText"
       :is-danger="confirmState.isDanger"
       :show-cancel="confirmState.showCancel"
@@ -936,6 +1150,7 @@ watch(
       :prompt-placeholder="confirmState.promptPlaceholder"
       :prompt-default="confirmState.promptDefault"
       @confirm="onConfirmModalConfirm"
+      @secondary="onConfirmModalSecondary"
       @cancel="onConfirmModalCancel"
     />
   </div>

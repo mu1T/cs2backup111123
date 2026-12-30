@@ -42,6 +42,12 @@ import type {
   ManagedScriptMutation,
   ManagedScriptDeleteRequest,
   ManagedScriptWriteReport,
+  ManagedConvarEntry,
+  ManagedConvarsState,
+  ManagedConvarsMutation,
+  ManagedConvarsWriteReport,
+  DoctorFixReport,
+  UpdateCheckResult,
 } from '../types'
 import {
   mockUsers,
@@ -1873,3 +1879,163 @@ export const mockClearManagedScripts = (
     changes: [],
   }
 }
+
+const MANAGED_CONVARS_MOCK_KEY = 'cs2backup_mock_managed_convars_v1'
+
+function readMockManagedConvars(): ManagedConvarEntry[] {
+  try {
+    const raw = localStorage.getItem(MANAGED_CONVARS_MOCK_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
+export const mockGetManagedConvars = (): ManagedConvarsState => {
+  const entries = readMockManagedConvars()
+  return {
+    autoexec_path: MOCK_AUTOEXEC_PATH,
+    autoexec_exists: true,
+    has_managed_block: entries.length > 0,
+    malformed_block: false,
+    autoexec_in_launch_options: true,
+    entries,
+  }
+}
+
+export const mockSaveManagedConvars = (
+  req: ManagedConvarsMutation
+): ManagedConvarsWriteReport => {
+  const current = new Map<string, ManagedConvarEntry>()
+  for (const e of readMockManagedConvars()) {
+    current.set(e.name.toLowerCase(), e)
+  }
+  const changes: ManagedConvarsWriteReport['changes'] = []
+  for (const rawKey of req.remove_keys ?? []) {
+    const k = rawKey.trim().toLowerCase()
+    const prev = current.get(k)
+    if (prev) {
+      current.delete(k)
+      changes.push({ kind: 'cvar', action: 'remove', key: k, old_value: prev.value })
+    }
+  }
+  for (const [rawKey, rawVal] of Object.entries(req.updates ?? {})) {
+    const k = rawKey.trim().toLowerCase()
+    const v = String(rawVal).trim()
+    const prev = current.get(k)
+    if (!prev) {
+      current.set(k, { name: k, value: v, line: 0 })
+      changes.push({ kind: 'cvar', action: 'add', key: k, new_value: v })
+    } else if (prev.value !== v) {
+      current.set(k, { name: k, value: v, line: prev.line })
+      changes.push({ kind: 'cvar', action: 'replace', key: k, old_value: prev.value, new_value: v })
+    }
+  }
+  const entries = Array.from(current.values()).map((e, idx) => ({ ...e, line: idx + 2 }))
+  if (entries.length === 0) {
+    localStorage.removeItem(MANAGED_CONVARS_MOCK_KEY)
+  } else {
+    localStorage.setItem(MANAGED_CONVARS_MOCK_KEY, JSON.stringify(entries))
+  }
+  return {
+    autoexec_path: MOCK_AUTOEXEC_PATH,
+    created: false,
+    entry_count: entries.length,
+    removed_block: entries.length === 0,
+    entries,
+    changes,
+  }
+}
+
+export const mockClearManagedConvars = (): ManagedConvarsWriteReport => {
+  const prev = readMockManagedConvars()
+  localStorage.removeItem(MANAGED_CONVARS_MOCK_KEY)
+  return {
+    autoexec_path: MOCK_AUTOEXEC_PATH,
+    created: false,
+    entry_count: 0,
+    removed_block: prev.length > 0,
+    entries: [],
+    changes: prev.map((e) => ({ kind: 'cvar', action: 'remove', key: e.name, old_value: e.value })),
+  }
+}
+
+export const mockSaveConfigCardFile = (
+  defaultFilename: string,
+  format: 'png' | 'md' | 'txt',
+  content: string
+): string => {
+  const safeName = defaultFilename.endsWith(`.${format}`) ? defaultFilename : `${defaultFilename}.${format}`
+  if (typeof document !== 'undefined' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+    try {
+      let href = ''
+      let revoke = false
+      if (format === 'png') {
+        href = content.startsWith('data:') ? content : `data:image/png;base64,${content}`
+      } else {
+        const blob = new Blob([content], { type: 'text/plain;charset=utf-8' })
+        href = URL.createObjectURL(blob)
+        revoke = true
+      }
+      const a = document.createElement('a')
+      a.href = href
+      a.download = safeName
+      a.click()
+      if (revoke) {
+        setTimeout(() => URL.revokeObjectURL(href), 1000)
+      }
+    } catch {
+      // ignore in headless test DOM
+    }
+  }
+  return safeName
+}
+
+export const mockApplyConfigDoctorFix = (fixKind: string, target: string): DoctorFixReport => ({
+  fix_kind: fixKind,
+  summary: `已完成修复 (${fixKind}${target ? `: ${target}` : ''})`,
+  fixed_items: target ? [target] : [fixKind],
+  backup_paths: [],
+  changes: [],
+})
+
+export const mockCreatePracticeCFG = (accountID: string): string => {
+  const key = `${accountID}:practice.cfg`
+  if (Object.prototype.hasOwnProperty.call(mockConfigFiles, key)) {
+    throw new Error('practice.cfg 已存在，换个名字')
+  }
+  mockConfigFiles[key] = '// CS2 跑图练习模板\nsv_cheats 1\nbot_kick\nsv_infinite_ammo 2\nsv_grenade_trajectory_prac_pipreview 1\n'
+  return 'practice.cfg'
+}
+
+export const mockDeleteConfigFile = (accountID: string, relPath: string): void => {
+  delete mockConfigFiles[`${accountID}:${relPath}`]
+}
+
+export const mockRenameConfigFile = (accountID: string, oldRelPath: string, newName: string): string => {
+  const cleanNew = newName.trim().endsWith('.cfg') ? newName.trim() : `${newName.trim()}.cfg`
+  const oldKey = `${accountID}:${oldRelPath}`
+  const newKey = `${accountID}:${cleanNew}`
+  if (Object.prototype.hasOwnProperty.call(mockConfigFiles, newKey)) {
+    throw new Error(`${cleanNew} 已存在，请换一个文件名`)
+  }
+  mockConfigFiles[newKey] = mockConfigFiles[oldKey] ?? ''
+  delete mockConfigFiles[oldKey]
+  return cleanNew
+}
+
+export const mockExportDiagnosticBundle = (): string => {
+  return `C:\\Exports\\cs2backup-diagnostics-${Date.now()}.zip`
+}
+
+export const mockCheckForUpdates = (): UpdateCheckResult => ({
+  current_version: '2.4.0',
+  latest_version: 'v2.4.0',
+  has_update: false,
+  release_url: 'https://github.com/mu1T/cs2backup111123/releases',
+  release_name: 'v2.4.0',
+  published_at: new Date().toISOString(),
+  notes_summary: '预览模式下模拟检查：当前已是最新版本。',
+})

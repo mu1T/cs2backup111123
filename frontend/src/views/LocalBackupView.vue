@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import { ref, computed, watch, defineAsyncComponent, onMounted, onUnmounted } from 'vue'
-import type { UserCardInfo, SnapshotInfo, CrosshairSaveResult, ViewmodelWriteReport } from '../types'
+import type {
+  AppSettings,
+  UserCardInfo,
+  SnapshotInfo,
+  CrosshairSaveResult,
+  ViewmodelWriteReport,
+} from '../types'
 import SvgIcon from '../components/SvgIcon.vue'
 import DiffModal from '../components/DiffModal.vue'
 import VideoSettingsModal from '../components/VideoSettingsModal.vue'
@@ -18,13 +24,17 @@ import LocalCommandBar from '../components/local/LocalCommandBar.vue'
 import SnapshotsModal from '../components/local/SnapshotsModal.vue'
 import LaunchOptionsModal from '../components/local/LaunchOptionsModal.vue'
 import SwitchAccountModal from '../components/local/SwitchAccountModal.vue'
+import PortableExportModal from '../components/local/PortableExportModal.vue'
 import {
   subscribeToUserUpdates,
   onWailsEvent,
   openPathInExplorer,
   getBackupRetention,
   listGameCFGVersions,
+  exportPortablePackage,
+  importPortablePackage,
 } from '../utils/wails'
+import { formatSize } from '../utils/format'
 import { describeCrosshairToggle, type AccountSummary } from '../utils/accountSummary'
 import { useToast } from '../composables/useToast'
 import { useConfirm } from '../composables/useConfirm'
@@ -47,6 +57,7 @@ const props = defineProps<{
   arch?: string
   rememberedAccountId?: string
   backupSyncSeq?: number
+  appSettings?: AppSettings
   savedPaths?: {
     seq: number
     steamPath: string
@@ -147,6 +158,7 @@ const handleKeybindsChanged = () => {
   void loadCfgFiles()
   if (selectedAccountId.value && selectedAccountId.value !== 'game_cfg') {
     void loadConfigOverview(selectedAccountId.value)
+    void loadLaunchOptions(selectedAccountId.value)
   }
 }
 
@@ -443,6 +455,60 @@ const handleConfirmRestoreSource = (payload: RestoreSourcePayload) => {
 const handleRollbackUser = () => backupHook.rollbackUser(selectedAccountId.value)
 /** 重查撤销状态。 */
 const checkRollbackStatus = () => backupHook.checkRollbackStatus(selectedAccountId.value)
+
+// 主工作台一键便携 ZIP 导入 / 导出
+const portableExportVisible = ref(false)
+const portableBusy = ref(false)
+
+useHibernationGuard(computed(() => portableExportVisible.value || portableBusy.value))
+
+const openPortableExportModal = () => {
+  portableExportVisible.value = true
+}
+
+const handleSubmitPortableExport = async (payload: {
+  accountId: string
+  name: string
+  includeUserdata: boolean
+  includeCfg: boolean
+}) => {
+  if (portableBusy.value) return
+  portableBusy.value = true
+  try {
+    const savedPath = await exportPortablePackage(
+      payload.accountId,
+      payload.name,
+      payload.includeCfg,
+      payload.includeUserdata
+    )
+    if (!savedPath || !savedPath.trim()) return
+    portableExportVisible.value = false
+    showMessage(`离线便携包已导出：${savedPath}`)
+    emit('log-action', `主工作台导出便携包: ${savedPath}`)
+  } catch (err: any) {
+    showMessage(`导出便携包失败: ${err?.message || err}`, true)
+  } finally {
+    portableBusy.value = false
+  }
+}
+
+const handleImportPortable = async () => {
+  if (portableBusy.value) return
+  portableBusy.value = true
+  try {
+    const res = await importPortablePackage()
+    if (!res) return
+    await loadBackedUpAccounts()
+    showMessage(
+      `已导入便携包 [${res.account_id}]（${res.total_files} 个文件，${formatSize(res.total_bytes)}），点账号卡「还原」即可选择应用`
+    )
+    emit('log-action', `主工作台导入便携包: ${res.account_id}`)
+  } catch (err: any) {
+    showMessage(`导入便携包失败: ${err?.message || err}`, true)
+  } finally {
+    portableBusy.value = false
+  }
+}
 
 // 配置快照：列表、新建、还原、删除、差异比对。
 const snaps = useSnapshots({
@@ -794,8 +860,11 @@ onUnmounted(() => {
         <LocalCommandBar
           :has-selected-user="Boolean(selectedUser)"
           :snapshot-count="snapshots.length"
+          :portable-busy="portableBusy"
           @open-text-editor="() => openTextEditor(undefined, 'user')"
           @open-snapshots="openSnapshotsModal"
+          @export-portable="openPortableExportModal"
+          @import-portable="handleImportPortable"
         />
 
         <!-- 3 Clean Section Cards Stack -->
@@ -926,6 +995,9 @@ onUnmounted(() => {
       :initial-doctor-report="configOverviewDoctorReport"
       :initial-tab="configOverviewInitialTab"
       :crosshair-summary-text="crosshairSummary"
+      :crosshair-share-code="crosshairShareCode"
+      :video-resolution-text="videoResolutionText"
+      :video-refresh-rate-text="videoRefreshRateText"
       @close="closeConfigOverview"
       @open-viewmodel="openViewmodelModal"
       @open-crosshair="openCrosshairModal"
@@ -992,8 +1064,19 @@ onUnmounted(() => {
       :visible="switchModalVisible"
       :target-user="switchTargetUser"
       :loading="switchActionLoading"
+      :default-launch-cs2="Boolean(appSettings?.launch_cs2_after_switch)"
+      :default-launch-server="appSettings?.cs2_launch_server || ''"
       @confirm="confirmSwitchAccount"
       @close="closeSwitchModal"
+    />
+
+    <!-- Portable ZIP Export Modal -->
+    <PortableExportModal
+      :visible="portableExportVisible"
+      :selected-user="selectedUser"
+      :exporting="portableBusy"
+      @submit="handleSubmitPortableExport"
+      @close="portableExportVisible = false"
     />
 
     <!-- Restore Source Modal -->

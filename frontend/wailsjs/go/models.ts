@@ -849,6 +849,8 @@ export namespace settings {
 	    minimize_to_tray: boolean;
 	    sniff_changes: boolean;
 	    auto_backup_on_cs2_exit: boolean;
+	    launch_cs2_after_switch: boolean;
+	    cs2_launch_server: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new AppSettings(source);
@@ -860,6 +862,8 @@ export namespace settings {
 	        this.minimize_to_tray = source["minimize_to_tray"];
 	        this.sniff_changes = source["sniff_changes"];
 	        this.auto_backup_on_cs2_exit = source["auto_backup_on_cs2_exit"];
+	        this.launch_cs2_after_switch = source["launch_cs2_after_switch"];
+	        this.cs2_launch_server = source["cs2_launch_server"];
 	    }
 	}
 
@@ -1476,6 +1480,44 @@ export namespace vcfg {
 	        this.action_target = source["action_target"];
 	    }
 	}
+	export class DoctorFixReport {
+	    fix_kind: string;
+	    summary: string;
+	    fixed_items: string[];
+	    backup_paths: string[];
+	    changes: logger.LogChange[];
+	
+	    static createFrom(source: any = {}) {
+	        return new DoctorFixReport(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.fix_kind = source["fix_kind"];
+	        this.summary = source["summary"];
+	        this.fixed_items = source["fixed_items"];
+	        this.backup_paths = source["backup_paths"];
+	        this.changes = this.convertValues(source["changes"], logger.LogChange);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class DoctorReport {
 	    warning_count: number;
 	    suggestion_count: number;
@@ -1575,6 +1617,118 @@ export namespace vcfg {
 	
 	
 	
+	export class ManagedConvarEntry {
+	    name: string;
+	    value: string;
+	    line: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new ManagedConvarEntry(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.value = source["value"];
+	        this.line = source["line"];
+	    }
+	}
+	export class ManagedConvarsMutation {
+	    updates: Record<string, string>;
+	    remove_keys: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new ManagedConvarsMutation(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.updates = source["updates"];
+	        this.remove_keys = source["remove_keys"];
+	    }
+	}
+	export class ManagedConvarsState {
+	    autoexec_path: string;
+	    autoexec_exists: boolean;
+	    has_managed_block: boolean;
+	    malformed_block: boolean;
+	    autoexec_in_launch_options: boolean;
+	    entries: ManagedConvarEntry[];
+	
+	    static createFrom(source: any = {}) {
+	        return new ManagedConvarsState(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.autoexec_path = source["autoexec_path"];
+	        this.autoexec_exists = source["autoexec_exists"];
+	        this.has_managed_block = source["has_managed_block"];
+	        this.malformed_block = source["malformed_block"];
+	        this.autoexec_in_launch_options = source["autoexec_in_launch_options"];
+	        this.entries = this.convertValues(source["entries"], ManagedConvarEntry);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ManagedConvarsWriteReport {
+	    autoexec_path: string;
+	    backup_path?: string;
+	    created: boolean;
+	    entry_count: number;
+	    removed_block: boolean;
+	    entries: ManagedConvarEntry[];
+	    changes: logger.LogChange[];
+	
+	    static createFrom(source: any = {}) {
+	        return new ManagedConvarsWriteReport(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.autoexec_path = source["autoexec_path"];
+	        this.backup_path = source["backup_path"];
+	        this.created = source["created"];
+	        this.entry_count = source["entry_count"];
+	        this.removed_block = source["removed_block"];
+	        this.entries = this.convertValues(source["entries"], ManagedConvarEntry);
+	        this.changes = this.convertValues(source["changes"], logger.LogChange);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class ManagedKeybindEntry {
 	    key: string;
 	    raw_key: string;
@@ -2166,6 +2320,35 @@ export namespace vcfg {
 		}
 	}
 	
+
+}
+
+export namespace version {
+	
+	export class UpdateCheckResult {
+	    current_version: string;
+	    latest_version: string;
+	    has_update: boolean;
+	    release_url: string;
+	    release_name: string;
+	    published_at: string;
+	    notes_summary: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new UpdateCheckResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.current_version = source["current_version"];
+	        this.latest_version = source["latest_version"];
+	        this.has_update = source["has_update"];
+	        this.release_url = source["release_url"];
+	        this.release_name = source["release_name"];
+	        this.published_at = source["published_at"];
+	        this.notes_summary = source["notes_summary"];
+	    }
+	}
 
 }
 

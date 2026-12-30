@@ -42,12 +42,32 @@ type LogEntry struct {
 	TruncatedCount int         `json:"truncated_count,omitempty"`
 }
 
-// LogBuffer stores a bounded list of log entries in memory.
+// LogBuffer stores a bounded list of log entries in memory and optionally mirrors them
+// to a size-rotating file sink on disk.
 type LogBuffer struct {
 	mu       sync.RWMutex
 	entries  []LogEntry
 	capacity int
 	seq      int64
+	sink     *RotatingFileSink
+}
+
+// SetFileSink attaches a rotating file sink that persists every newly added entry to disk.
+func (b *LogBuffer) SetFileSink(sink *RotatingFileSink) {
+	b.mu.Lock()
+	b.sink = sink
+	b.mu.Unlock()
+}
+
+// ListLogFiles returns active and rotated on-disk log file paths, if a file sink is attached.
+func (b *LogBuffer) ListLogFiles() []string {
+	b.mu.RLock()
+	sink := b.sink
+	b.mu.RUnlock()
+	if sink == nil {
+		return nil
+	}
+	return sink.ListLogFiles()
 }
 
 // NewLogBuffer initializes a thread-safe bounded log buffer.
@@ -94,13 +114,17 @@ func (b *LogBuffer) AddStructured(level, category, target, message string, chang
 	}
 
 	b.mu.Lock()
-	defer b.mu.Unlock()
-
 	if len(b.entries) >= b.capacity {
 		// Evict oldest entries by slicing
 		b.entries = b.entries[1:]
 	}
 	b.entries = append(b.entries, entry)
+	sink := b.sink
+	b.mu.Unlock()
+
+	if sink != nil {
+		_ = sink.WriteEntry(entry)
+	}
 
 	return entry
 }

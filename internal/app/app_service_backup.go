@@ -1,8 +1,9 @@
 package app
 
 import (
-	"strings"
 	"fmt"
+	"path/filepath"
+	"strings"
 
 	"cs2backup/internal/backup"
 	"cs2backup/internal/logger"
@@ -555,6 +556,86 @@ func (s *AppService) CreateConfigFile(accountID, name string) (string, error) {
 	}
 	s.LogInfo(fmt.Sprintf("已新建配置文件 [%s/%s]", accountID, created))
 	return created, nil
+}
+
+// CreatePracticeCFG creates a ready-to-use CS2 offline practice.cfg template without overwriting existing files.
+func (s *AppService) CreatePracticeCFG(accountID string) (string, error) {
+	s.mu.RLock()
+	svc := s.backupService
+	s.mu.RUnlock()
+	if svc == nil {
+		return "", fmt.Errorf("backup service not initialized")
+	}
+
+	created, err := svc.CreatePracticeCFG(accountID)
+	if err != nil {
+		s.LogError(fmt.Sprintf("新建跑图模板失败 [%s]: %v", accountID, err))
+		return "", err
+	}
+	s.LogSuccess(fmt.Sprintf("已新建跑图练习模板 [%s/%s]", accountID, created))
+	return created, nil
+}
+
+// DeleteConfigFile backs up and deletes a custom config file (official and core .vcfg files are protected).
+func (s *AppService) DeleteConfigFile(accountID, relPath string) error {
+	s.mu.RLock()
+	svc := s.backupService
+	s.mu.RUnlock()
+	if svc == nil {
+		return fmt.Errorf("backup service not initialized")
+	}
+
+	backupPath, err := svc.DeleteConfigFile(accountID, relPath)
+	if err != nil {
+		s.LogError(fmt.Sprintf("删除配置文件失败 [%s/%s]: %v", accountID, relPath, err))
+		return err
+	}
+	s.LogSuccessDetail(
+		"config_editor",
+		fmt.Sprintf("%s/%s", accountID, relPath),
+		fmt.Sprintf("已删除自定义配置文件 [%s/%s]（已留底备份）", accountID, relPath),
+		[]logger.LogChange{
+			{
+				Kind:     "file",
+				Action:   "remove",
+				Key:      relPath,
+				OldValue: relPath,
+				Note:     fmt.Sprintf("删除前留底: %s", filepath.Base(backupPath)),
+			},
+		},
+	)
+	return nil
+}
+
+// RenameConfigFile renames a custom config file inside its same directory and returns the new relative path.
+func (s *AppService) RenameConfigFile(accountID, oldRelPath, newName string) (string, error) {
+	s.mu.RLock()
+	svc := s.backupService
+	s.mu.RUnlock()
+	if svc == nil {
+		return "", fmt.Errorf("backup service not initialized")
+	}
+
+	newRel, err := svc.RenameConfigFile(accountID, oldRelPath, newName)
+	if err != nil {
+		s.LogError(fmt.Sprintf("重命名配置文件失败 [%s/%s -> %s]: %v", accountID, oldRelPath, newName, err))
+		return "", err
+	}
+	s.LogSuccessDetail(
+		"config_editor",
+		fmt.Sprintf("%s/%s", accountID, newRel),
+		fmt.Sprintf("已重命名配置文件 [%s -> %s]", oldRelPath, newRel),
+		[]logger.LogChange{
+			{
+				Kind:     "file",
+				Action:   "replace",
+				Key:      oldRelPath,
+				OldValue: oldRelPath,
+				NewValue: newRel,
+			},
+		},
+	)
+	return newRel, nil
 }
 
 // GetConfigFileReadOnly reports whether a CS2 config file has the read-only attribute set.

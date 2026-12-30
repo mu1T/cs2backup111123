@@ -48,10 +48,12 @@ func TestStore_DefaultsAndPreservesOtherFields(t *testing.T) {
 
 	// Save updated settings.
 	updated := AppSettings{
-		AutoStart:           true,
-		MinimizeToTray:      false,
-		SniffChanges:        false,
-		AutoBackupOnCS2Exit: false,
+		AutoStart:            true,
+		MinimizeToTray:       false,
+		SniffChanges:         false,
+		AutoBackupOnCS2Exit:  false,
+		LaunchCS2AfterSwitch: true,
+		CS2LaunchServer:      CS2LaunchServerPerfectWorld,
 	}
 	if err := store.Save(updated); err != nil {
 		t.Fatalf("Save() failed: %v", err)

@@ -92,31 +92,49 @@ func (s *AppService) StartCS2Game() error {
 
 // SwitchSteamAccount switches the active Steam account to the specified accountName.
 func (s *AppService) SwitchSteamAccount(accountName string) error {
+	return s.SwitchSteamAccountWithOptions(accountName, false, "")
+}
+
+// SwitchSteamAccountWithOptions switches the active Steam account and optionally starts CS2
+// with serverMode ("", "perfectworld" for 国服, or "worldwide" for 国际服).
+func (s *AppService) SwitchSteamAccountWithOptions(accountName string, launchCS2 bool, serverMode string) error {
 	s.mu.RLock()
 	svc := s.steamService
 	s.mu.RUnlock()
 
-	s.LogInfo(fmt.Sprintf("正在切换 Steam 登录账号至 [%s]...", accountName))
+	mode := strings.ToLower(strings.TrimSpace(serverMode))
+	launchNote := ""
+	if launchCS2 {
+		switch mode {
+		case "perfectworld":
+			launchNote = "并启动 CS2（国服）"
+		case "worldwide":
+			launchNote = "并启动 CS2（国际服）"
+		default:
+			launchNote = "并启动 CS2"
+		}
+	}
+	s.LogInfo(fmt.Sprintf("正在切换 Steam 登录账号至 [%s]%s...", accountName, launchNote))
+
 	var (
 		changes []logger.LogChange
 		err     error
 	)
 	if svc != nil {
-		changes, err = svc.SwitchSteamAccountWithReport(accountName)
+		changes, err = svc.SwitchSteamAccountWithOptions(accountName, launchCS2, mode)
 	} else {
-		changes, err = steam.SwitchSteamAccountWithReport("", accountName)
+		changes, err = steam.SwitchSteamAccountWithOptions("", accountName, launchCS2, mode)
 	}
 
 	if err != nil {
 		s.LogError(fmt.Sprintf("切换 Steam 账号失败 [%s]: %v", accountName, err))
 		return err
 	}
-	s.LogSuccessDetail(
-		"steam",
-		accountName,
-		fmt.Sprintf("成功切换 Steam 账号至 [%s]，Steam 客户端正在启动", accountName),
-		changes,
-	)
+	summary := fmt.Sprintf("成功切换 Steam 账号至 [%s]，Steam 客户端正在启动", accountName)
+	if launchCS2 {
+		summary = fmt.Sprintf("成功切换 Steam 账号至 [%s]，正在拉起 Steam %s", accountName, launchNote)
+	}
+	s.LogSuccessDetail("steam", accountName, summary, changes)
 	return nil
 }
 

@@ -7,21 +7,42 @@ import (
 	"cs2backup/internal/store"
 )
 
+// CS2 launch server constants used when launching CS2 after switching Steam accounts.
+const (
+	CS2LaunchServerDefault      = ""
+	CS2LaunchServerPerfectWorld = "perfectworld"
+	CS2LaunchServerWorldwide    = "worldwide"
+)
+
+// NormalizeCS2LaunchServer clamps unknown server modes back to empty (respect account launch options).
+func NormalizeCS2LaunchServer(raw string) string {
+	switch raw {
+	case CS2LaunchServerPerfectWorld, CS2LaunchServerWorldwide:
+		return raw
+	default:
+		return CS2LaunchServerDefault
+	}
+}
+
 // AppSettings holds user-configurable desktop behavior preferences persisted in config/config.json.
 type AppSettings struct {
-	AutoStart           bool `json:"auto_start"`
-	MinimizeToTray      bool `json:"minimize_to_tray"`
-	SniffChanges        bool `json:"sniff_changes"`
-	AutoBackupOnCS2Exit bool `json:"auto_backup_on_cs2_exit"`
+	AutoStart            bool   `json:"auto_start"`
+	MinimizeToTray       bool   `json:"minimize_to_tray"`
+	SniffChanges         bool   `json:"sniff_changes"`
+	AutoBackupOnCS2Exit  bool   `json:"auto_backup_on_cs2_exit"`
+	LaunchCS2AfterSwitch bool   `json:"launch_cs2_after_switch"`
+	CS2LaunchServer      string `json:"cs2_launch_server"`
 }
 
 // DefaultSettings returns the out-of-the-box defaults for new installations.
 func DefaultSettings() AppSettings {
 	return AppSettings{
-		AutoStart:           false,
-		MinimizeToTray:      true,
-		SniffChanges:        true,
-		AutoBackupOnCS2Exit: true,
+		AutoStart:            false,
+		MinimizeToTray:       true,
+		SniffChanges:         true,
+		AutoBackupOnCS2Exit:  true,
+		LaunchCS2AfterSwitch: false,
+		CS2LaunchServer:      CS2LaunchServerDefault,
 	}
 }
 
@@ -85,6 +106,12 @@ func (s *Store) Load() AppSettings {
 			if v, ok := raw["auto_backup_on_cs2_exit"].(bool); ok {
 				cfg.AutoBackupOnCS2Exit = v
 			}
+			if v, ok := raw["launch_cs2_after_switch"].(bool); ok {
+				cfg.LaunchCS2AfterSwitch = v
+			}
+			if v, ok := raw["cs2_launch_server"].(string); ok {
+				cfg.CS2LaunchServer = NormalizeCS2LaunchServer(v)
+			}
 		}
 	}
 
@@ -136,6 +163,8 @@ func (s *Store) Save(cfg AppSettings) error {
 		raw["minimize_to_tray"] = cfg.MinimizeToTray
 		raw["sniff_changes"] = cfg.SniffChanges
 		raw["auto_backup_on_cs2_exit"] = cfg.AutoBackupOnCS2Exit
+		raw["launch_cs2_after_switch"] = cfg.LaunchCS2AfterSwitch
+		raw["cs2_launch_server"] = NormalizeCS2LaunchServer(cfg.CS2LaunchServer)
 		return nil
 	})
 }

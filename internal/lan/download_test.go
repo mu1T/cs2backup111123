@@ -97,6 +97,32 @@ func TestDownloadLocalBackup_CleansTempPackage(t *testing.T) {
 	}
 }
 
+func TestDownloadLocalBackup_HeadPreflight(t *testing.T) {
+	dir := testutil.TempDir(t)
+	if err := os.WriteFile(filepath.Join(dir, "a.cfg"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := NewServer()
+	srv.AddLocalBackup("77", "tester", dir)
+	handler := srv.requireAuth(srv.handleDownload)
+	id := makeItemID("local_77")
+
+	req := httptest.NewRequest(http.MethodHead, "/api/lan/download/"+id, nil)
+	rec := httptest.NewRecorder()
+	handler(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("期望 HEAD 返回 200，实际 %d", rec.Code)
+	}
+	if rec.Body.Len() != 0 {
+		t.Fatalf("HEAD 响应体应为空，实际 %d 字节", rec.Body.Len())
+	}
+	if !strings.Contains(rec.Header().Get("Content-Disposition"), "attachment;") {
+		t.Fatalf("HEAD 缺少 Content-Disposition attachment 头: %q", rec.Header().Get("Content-Disposition"))
+	}
+}
+
 /**
  * idleResetReader 只在真读到数据时重置计时器。
  *

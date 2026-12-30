@@ -3,6 +3,7 @@ package backup
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"cs2backup/internal/testutil"
@@ -370,6 +371,63 @@ func TestCreateConfigFile_CaseInsensitiveCollision(t *testing.T) {
 	after, _ := os.ReadFile(filepath.Join(userCfgDir, "Autoexec.cfg"))
 	if string(after) != original {
 		t.Errorf("原文件被改动了！got %q", string(after))
+	}
+}
+
+func TestCreatePracticeCFG_AndDeleteRenameProtection(t *testing.T) {
+	svc, userCfgDir, gameCfgDir := setupTestBackupService(t)
+
+	// 1. CreatePracticeCFG creates populated practice.cfg and refuses overwrite
+	name, err := svc.CreatePracticeCFG("game_cfg")
+	if err != nil {
+		t.Fatalf("CreatePracticeCFG failed: %v", err)
+	}
+	if name != "practice.cfg" {
+		t.Fatalf("expected practice.cfg, got %q", name)
+	}
+	content, err := os.ReadFile(filepath.Join(gameCfgDir, "practice.cfg"))
+	if err != nil || !strings.Contains(string(content), "sv_grenade_trajectory_prac_pipreview 1") {
+		t.Fatalf("practice.cfg content unexpected: err=%v", err)
+	}
+	if _, err := svc.CreatePracticeCFG("game_cfg"); err == nil {
+		t.Fatalf("expected error when practice.cfg already exists")
+	}
+
+	// 2. Rename custom CFG succeeds and preserves directory
+	newName, err := svc.RenameConfigFile("game_cfg", "practice.cfg", "my_prac")
+	if err != nil {
+		t.Fatalf("RenameConfigFile failed: %v", err)
+	}
+	if newName != "my_prac.cfg" {
+		t.Fatalf("expected my_prac.cfg, got %q", newName)
+	}
+	if _, err := os.Stat(filepath.Join(gameCfgDir, "my_prac.cfg")); err != nil {
+		t.Fatalf("renamed file missing: %v", err)
+	}
+
+	// 3. Delete custom CFG creates backup in deleted_cfg and removes file
+	backupPath, err := svc.DeleteConfigFile("game_cfg", "my_prac.cfg")
+	if err != nil {
+		t.Fatalf("DeleteConfigFile failed: %v", err)
+	}
+	if _, err := os.Stat(backupPath); err != nil {
+		t.Fatalf("deleted_cfg backup missing: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(gameCfgDir, "my_prac.cfg")); !os.IsNotExist(err) {
+		t.Fatalf("expected my_prac.cfg to be removed")
+	}
+
+	// 4. Official game CFG and user .vcfg/cs2_video.txt are strictly protected
+	_ = os.WriteFile(filepath.Join(gameCfgDir, "gamemode_competitive.cfg"), []byte("// official\n"), 0o644)
+	if _, err := svc.DeleteConfigFile("game_cfg", "gamemode_competitive.cfg"); err == nil {
+		t.Fatalf("official game CFG must not be deletable")
+	}
+	if _, err := svc.RenameConfigFile("game_cfg", "gamemode_competitive.cfg", "hacked.cfg"); err == nil {
+		t.Fatalf("official game CFG must not be renamable")
+	}
+	_ = os.WriteFile(filepath.Join(userCfgDir, "cs2_user_keys_0_slot0.vcfg"), []byte("{}"), 0o644)
+	if _, err := svc.DeleteConfigFile("123456", "cs2_user_keys_0_slot0.vcfg"); err == nil {
+		t.Fatalf("core .vcfg file must not be deletable")
 	}
 }
 

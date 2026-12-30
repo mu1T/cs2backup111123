@@ -40,6 +40,11 @@ import type {
   ManagedScriptMutation,
   ManagedScriptDeleteRequest,
   ManagedScriptWriteReport,
+  ManagedConvarsState,
+  ManagedConvarsMutation,
+  ManagedConvarsWriteReport,
+  DoctorFixReport,
+  UpdateCheckResult,
 } from '../types'
 // 生成的绑定层：每个函数就是 App.X 的薄封装。
 // 用它而不是直接写 App.X，是为了让调用签名由 Go 侧决定——
@@ -74,6 +79,7 @@ const keybindMutationArg = (req: ManagedKeybindMutation) => wire<WireVCFG.Manage
 /** 把前端的 ManagedScriptMutation / DeleteRequest（普通对象）喂给 Go 侧参数。 */
 const scriptMutationArg = (req: ManagedScriptMutation) => wire<WireVCFG.ManagedScriptMutation>(req)
 const scriptDeleteArg = (req: ManagedScriptDeleteRequest) => wire<WireVCFG.ManagedScriptDeleteRequest>(req)
+const convarsMutationArg = (req: ManagedConvarsMutation) => wire<WireVCFG.ManagedConvarsMutation>(req)
 
 /**
  * Lazily loads browser-preview mock state & fallback handlers on demand so
@@ -642,6 +648,18 @@ export const startCS2Game = async (): Promise<void> => {
 export const switchSteamAccount = async (accountName: string): Promise<void> => {
   if (window.go?.main?.App?.SwitchSteamAccount) {
     await App.SwitchSteamAccount(accountName)
+    return
+  }
+  ;(await loadWailsMock()).mockSwitchSteamAccount()
+}
+
+export const switchSteamAccountWithOptions = async (
+  accountName: string,
+  launchCS2: boolean,
+  serverMode: string,
+): Promise<void> => {
+  if (window.go?.main?.App?.SwitchSteamAccountWithOptions) {
+    await App.SwitchSteamAccountWithOptions(accountName, launchCS2, serverMode)
     return
   }
   ;(await loadWailsMock()).mockSwitchSteamAccount()
@@ -1443,6 +1461,103 @@ export const clearManagedScripts = async (
     return wire<ManagedScriptWriteReport>(await App.ClearManagedScripts(removeBoundKeybinds))
   }
   return (await loadWailsMock()).mockClearManagedScripts(removeBoundKeybinds)
+}
+
+export const getManagedConvars = async (accountID: string): Promise<ManagedConvarsState> => {
+  if (window.go?.main?.App?.GetManagedConvars) {
+    return wire<ManagedConvarsState>(await App.GetManagedConvars(accountID))
+  }
+  return (await loadWailsMock()).mockGetManagedConvars()
+}
+
+export const saveManagedConvars = async (
+  req: ManagedConvarsMutation,
+): Promise<ManagedConvarsWriteReport> => {
+  if (window.go?.main?.App?.SaveManagedConvars) {
+    return wire<ManagedConvarsWriteReport>(await App.SaveManagedConvars(convarsMutationArg(req)))
+  }
+  return (await loadWailsMock()).mockSaveManagedConvars(req)
+}
+
+export const clearManagedConvars = async (): Promise<ManagedConvarsWriteReport> => {
+  if (window.go?.main?.App?.ClearManagedConvars) {
+    return wire<ManagedConvarsWriteReport>(await App.ClearManagedConvars())
+  }
+  return (await loadWailsMock()).mockClearManagedConvars()
+}
+
+export const saveConfigCardFile = async (
+  defaultFilename: string,
+  format: 'png' | 'md' | 'txt',
+  content: string,
+): Promise<string> => {
+  if (window.go?.main?.App?.SaveConfigCardFile) {
+    return await App.SaveConfigCardFile(defaultFilename, format, content)
+  }
+  return (await loadWailsMock()).mockSaveConfigCardFile(defaultFilename, format, content)
+}
+
+export const applyConfigDoctorFix = async (
+  accountID: string,
+  fixKind: string,
+  target = '',
+): Promise<DoctorFixReport> => {
+  if (window.go?.main?.App?.ApplyConfigDoctorFix) {
+    return wire<DoctorFixReport>(await App.ApplyConfigDoctorFix(accountID, fixKind, target))
+  }
+  return (await loadWailsMock()).mockApplyConfigDoctorFix(fixKind, target)
+}
+
+export const createPracticeCFG = async (accountID: string): Promise<string> => {
+  if (window.go?.main?.App?.CreatePracticeCFG) {
+    return await App.CreatePracticeCFG(accountID)
+  }
+  return (await loadWailsMock()).mockCreatePracticeCFG(accountID)
+}
+
+export const deleteConfigFile = async (accountID: string, relPath: string): Promise<void> => {
+  const cleanRel = normalizeConfigRelPath(relPath)
+  if (window.go?.main?.App?.DeleteConfigFile) {
+    await App.DeleteConfigFile(accountID, cleanRel)
+    return
+  }
+  ;(await loadWailsMock()).mockDeleteConfigFile(accountID, cleanRel)
+}
+
+export const renameConfigFile = async (
+  accountID: string,
+  oldRelPath: string,
+  newName: string,
+): Promise<string> => {
+  const cleanRel = normalizeConfigRelPath(oldRelPath)
+  if (window.go?.main?.App?.RenameConfigFile) {
+    return await App.RenameConfigFile(accountID, cleanRel, newName)
+  }
+  return (await loadWailsMock()).mockRenameConfigFile(accountID, cleanRel, newName)
+}
+
+export const exportDiagnosticBundle = async (): Promise<string> => {
+  if (window.go?.main?.App?.ExportDiagnosticBundle) {
+    return await App.ExportDiagnosticBundle()
+  }
+  return (await loadWailsMock()).mockExportDiagnosticBundle()
+}
+
+export const checkForUpdates = async (): Promise<UpdateCheckResult> => {
+  if (window.go?.main?.App?.CheckForUpdates) {
+    return wire<UpdateCheckResult>(await App.CheckForUpdates())
+  }
+  return (await loadWailsMock()).mockCheckForUpdates()
+}
+
+export const openReleasePage = async (targetURL: string): Promise<void> => {
+  if (window.go?.main?.App?.OpenReleasePage) {
+    await App.OpenReleasePage(targetURL)
+    return
+  }
+  if (typeof window !== 'undefined' && targetURL.startsWith('https://github.com/mu1T/cs2backup111123/')) {
+    window.open(targetURL, '_blank', 'noopener,noreferrer')
+  }
 }
 
 /**
