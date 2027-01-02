@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { formatSize, formatDate } from './format'
+import { formatSize, formatDate, formatRelativeAge, getAgeDays, formatLocalDateTime } from './format'
 
 describe('formatSize', () => {
   it('把 0 与非法值显示为 0 B', () => {
@@ -39,5 +39,50 @@ describe('formatDate', () => {
     const result = formatDate(daysAgo(60), now)
     expect(result).not.toContain('天前')
     expect(result).toMatch(/\d{4}/)
+  })
+})
+
+describe('formatRelativeAge', () => {
+  const now = new Date('2026-11-05T12:00:00Z').getTime()
+  const ago = (ms: number) => new Date(now - ms).toISOString()
+
+  it('空值返回默认「从未备份」，非法字符串原样返回', () => {
+    expect(formatRelativeAge('', now)).toBe('从未备份')
+    expect(formatRelativeAge(undefined, now)).toBe('从未备份')
+    expect(formatRelativeAge('   ', now, '还没备份过')).toBe('还没备份过')
+    expect(formatRelativeAge('bad-date', now)).toBe('bad-date')
+  })
+
+  it('1 分钟以内与未来时间返回「刚刚」', () => {
+    expect(formatRelativeAge(ago(0), now)).toBe('刚刚')
+    expect(formatRelativeAge(ago(59_000), now)).toBe('刚刚')
+    expect(formatRelativeAge(new Date(now + 60_000).toISOString(), now)).toBe('刚刚')
+  })
+
+  it('分钟、小时、天、年分层格式化', () => {
+    expect(formatRelativeAge(ago(60_000), now)).toBe('1 分钟前')
+    expect(formatRelativeAge(ago(45 * 60_000), now)).toBe('45 分钟前')
+    expect(formatRelativeAge(ago(3 * 3_600_000), now)).toBe('3 小时前')
+    expect(formatRelativeAge(ago(2 * 86_400_000), now)).toBe('2 天前')
+    expect(formatRelativeAge(ago(400 * 86_400_000), now)).toBe('1 年前')
+  })
+})
+
+describe('getAgeDays & formatLocalDateTime', () => {
+  const now = new Date('2026-11-05T12:00:00Z').getTime()
+
+  it('计算距今天数并对空值/非法值返回 null', () => {
+    expect(getAgeDays('', now)).toBeNull()
+    expect(getAgeDays('invalid', now)).toBeNull()
+    expect(getAgeDays(new Date(now + 3600_000).toISOString(), now)).toBe(0)
+    expect(getAgeDays(new Date(now - 15 * 86_400_000).toISOString(), now)).toBe(15)
+  })
+
+  it('本地精确时间格式化包含年份与时分', () => {
+    expect(formatLocalDateTime('')).toBe('')
+    expect(formatLocalDateTime('not-a-date')).toBe('not-a-date')
+    const formatted = formatLocalDateTime('2026-11-05T12:34:56Z')
+    expect(formatted).toContain('2026')
+    expect(formatted).toMatch(/\d{2}:\d{2}/)
   })
 })

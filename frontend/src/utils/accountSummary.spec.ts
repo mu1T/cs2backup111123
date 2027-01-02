@@ -4,6 +4,11 @@ import {
   describeCrosshairToggle,
   formatViewmodelSummary,
   describeViewmodelSource,
+  normalizeAccountTags,
+  countTagChars,
+  describeBackupAge,
+  MAX_TAGS_PER_ACCOUNT,
+  MAX_TAG_LENGTH,
 } from './accountSummary'
 
 /**
@@ -101,5 +106,63 @@ describe('formatViewmodelSummary & describeViewmodelSource', () => {
         sources: { viewmodel_fov: 'default' },
       }),
     ).toEqual({ label: '游戏默认', fromAutoexec: false })
+  })
+})
+
+describe('normalizeAccountTags & countTagChars', () => {
+  it('去空白、忽略大小写去重并限制 6 个标签与 16 字上限', () => {
+    const result = normalizeAccountTags([
+      '  大号 ',
+      '',
+      '5E',
+      '5e',
+      '国服',
+      '国际服',
+      '完美',
+      '一二三四五六七八九十一二三四五六七八',
+      '第七个会被截掉',
+    ])
+    expect(result).toHaveLength(MAX_TAGS_PER_ACCOUNT)
+    expect(result[0]).toBe('大号')
+    expect(result[1]).toBe('5E')
+    expect(countTagChars(result[5])).toBe(MAX_TAG_LENGTH)
+    expect(result).not.toContain('第七个会被截掉')
+  })
+})
+
+describe('describeBackupAge', () => {
+  const now = new Date('2026-11-20T12:00:00Z').getTime()
+  const daysAgo = (n: number) => new Date(now - n * 86_400_000).toISOString()
+
+  it('14 天内的备份不标过期警告', () => {
+    const fresh = describeBackupAge(daysAgo(2), true, now)
+    expect(fresh.listText).toBe('上次备份 · 2 天前')
+    expect(fresh.headerText).toBe('上次备份 2 天前')
+    expect(fresh.stale).toBe(false)
+    expect(fresh.hasTimestamp).toBe(true)
+    expect(fresh.exactTimeTitle).toContain('2026')
+
+    const boundary = describeBackupAge(daysAgo(14), true, now)
+    expect(boundary.stale).toBe(false)
+  })
+
+  it('超过 14 天的备份标过期警告', () => {
+    const stale = describeBackupAge(daysAgo(15), true, now)
+    expect(stale.listText).toBe('上次备份 · 15 天前')
+    expect(stale.stale).toBe(true)
+  })
+
+  it('从未备份标警告且文案区分列表与详情顶栏', () => {
+    const never = describeBackupAge('', false, now)
+    expect(never.listText).toBe('还没备份过')
+    expect(never.headerText).toBe('从未备份')
+    expect(never.stale).toBe(true)
+    expect(never.hasTimestamp).toBe(false)
+  })
+
+  it('已有本地备份但缺时间戳时不误报从未备份', () => {
+    const legacy = describeBackupAge('', true, now)
+    expect(legacy.listText).toBe('本地已有备份')
+    expect(legacy.stale).toBe(false)
   })
 })

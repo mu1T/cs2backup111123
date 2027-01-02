@@ -266,3 +266,40 @@ describe('AccountConfigCard 头像兜底', () => {
     expect(wrapper.find('.profile-avatar-placeholder').exists()).toBe(false)
   })
 })
+
+describe('AccountConfigCard 顶栏备份时间与只读标签', () => {
+  it('展示上次备份相对时间与本地精确时间 title，并在超期或未备份时标黄提醒', () => {
+    const recentIso = new Date(Date.now() - 3 * 3_600_000).toISOString()
+    const recentCard = mountCard({
+      isBackedUp: true,
+      user: { ...USER, last_backup_at: recentIso },
+    })
+    const recentAge = recentCard.get('[data-testid="card-last-backup-age"]')
+    expect(recentAge.text()).toContain('上次备份 3 小时前')
+    expect(recentAge.classes()).not.toContain('is-stale')
+    expect(recentAge.attributes('title')).toMatch(/\d{4}/)
+
+    const staleIso = new Date(Date.now() - 20 * 86_400_000).toISOString()
+    const staleCard = mountCard({
+      isBackedUp: true,
+      user: { ...USER, last_backup_at: staleIso },
+    })
+    const staleAge = staleCard.get('[data-testid="card-last-backup-age"]')
+    expect(staleAge.text()).toContain('上次备份 20 天前')
+    expect(staleAge.classes()).toContain('is-stale')
+
+    const neverCard = mountCard({ isBackedUp: false, user: { ...USER, last_backup_at: '' } })
+    const neverAge = neverCard.get('[data-testid="card-last-backup-age"]')
+    expect(neverAge.text()).toContain('从未备份')
+    expect(neverAge.classes()).toContain('is-stale')
+  })
+
+  it('顶栏展示账号只读标签，无标签时隐藏标签容器', () => {
+    const tagged = mountCard({ user: { ...USER, tags: ['大号', '5E', '国服'] } })
+    const pills = tagged.findAll('[data-testid="card-tag-pill"]').map((el) => el.text())
+    expect(pills).toEqual(['大号', '5E', '国服'])
+
+    const untagged = mountCard({ user: { ...USER, tags: [] } })
+    expect(untagged.find('[data-testid="card-header-tags"]').exists()).toBe(false)
+  })
+})

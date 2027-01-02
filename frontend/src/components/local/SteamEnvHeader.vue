@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import SvgIcon from '../SvgIcon.vue'
+import DemoInspectorModal from '../DemoInspectorModal.vue'
 
 defineProps<{
   isSteamActive: boolean
@@ -16,6 +18,8 @@ const emit = defineEmits<{
   (e: 'open-steam-explorer'): void
   (e: 'open-backup-explorer'): void
 }>()
+
+const demoModalVisible = ref(false)
 </script>
 
 <template>
@@ -67,7 +71,24 @@ const emit = defineEmits<{
         <SvgIcon name="archive" size="12" class="env-line-icon" />
         <span class="env-line-text mono-font">{{ backupPath || '未配置备份仓库' }}</span>
       </button>
+      <button
+        type="button"
+        class="env-line env-line-action"
+        data-testid="btn-open-demo-inspector"
+        title="查看并清理 CS2 录像文件 (.dem)，释放磁盘空间"
+        @click="demoModalVisible = true"
+      >
+        <SvgIcon name="film" size="12" class="env-line-icon text-accent" />
+        <span class="env-line-text">录像清理</span>
+        <span class="env-line-hint">清理 .dem</span>
+        <SvgIcon name="chevron-right" size="11" class="env-line-chevron" />
+      </button>
     </div>
+
+    <DemoInspectorModal
+      :visible="demoModalVisible"
+      @close="demoModalVisible = false"
+    />
   </div>
 </template>
 
@@ -235,6 +256,25 @@ const emit = defineEmits<{
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.env-line-action {
+  color: var(--color-text-secondary);
+}
+
+.env-line-action:hover {
+  color: var(--color-text);
+}
+
+.env-line-hint {
+  font-size: 11px;
+  color: var(--color-text-muted);
+  flex-shrink: 0;
+}
+
+.env-line-chevron {
+  color: var(--color-text-muted);
+  flex-shrink: 0;
 }
 
 .mono-font {

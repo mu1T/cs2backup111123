@@ -1,5 +1,5 @@
 import { computed, ref, type Ref } from 'vue'
-import { getUsers, saveUserNote } from '../utils/wails'
+import { getUsers, saveUserNote, saveUserTags } from '../utils/wails'
 import { shouldMirrorBackendLog } from '../utils/logMirror'
 import type { UserCardInfo } from '../types'
 
@@ -34,6 +34,7 @@ export function useAccounts(opts: UseAccountsOptions) {
 
   const searchQuery = ref('')
   const filterMode = ref<AccountFilterMode>('all')
+  const selectedTag = ref('')
 
   const editingAccountId = ref<string | null>(null)
   const editingNoteText = ref('')
@@ -55,12 +56,30 @@ export function useAccounts(opts: UseAccountsOptions) {
 
   const rememberedCount = computed(() => users.value.filter((u) => u.remember_password).length)
 
+  const allTags = computed(() => {
+    const seen = new Set<string>()
+    const tags: string[] = []
+    for (const u of users.value) {
+      for (const tag of u.tags || []) {
+        const trimmed = tag.trim()
+        if (!trimmed || seen.has(trimmed)) continue
+        seen.add(trimmed)
+        tags.push(trimmed)
+      }
+    }
+    return tags
+  })
+
   const filteredUsers = computed(() => {
     let list = users.value
     if (filterMode.value === 'remembered') {
       list = list.filter((u) => u.remember_password)
     } else if (filterMode.value === 'backed_up') {
       list = list.filter((u) => opts.backedUpAccounts.value.includes(u.account_id))
+    }
+
+    if (selectedTag.value) {
+      list = list.filter((u) => (u.tags || []).includes(selectedTag.value))
     }
 
     const q = searchQuery.value.trim().toLowerCase()
@@ -70,7 +89,8 @@ export function useAccounts(opts: UseAccountsOptions) {
         u.username.toLowerCase().includes(q) ||
         u.account_id.toLowerCase().includes(q) ||
         u.steam64.toLowerCase().includes(q) ||
-        u.notes.toLowerCase().includes(q),
+        u.notes.toLowerCase().includes(q) ||
+        (u.tags || []).some((t) => t.toLowerCase().includes(q)),
     )
   })
 
@@ -136,6 +156,34 @@ export function useAccounts(opts: UseAccountsOptions) {
     filterMode.value = mode
   }
 
+  function setSelectedTag(tag: string) {
+    selectedTag.value = tag
+  }
+
+  async function saveTags(u: UserCardInfo, tags: string[]): Promise<string[] | null> {
+    try {
+      const saved = await saveUserTags(u.account_id, tags)
+      const normalized = Array.isArray(saved) ? saved : []
+      u.tags = normalized
+      const match = users.value.find((item) => item.account_id === u.account_id)
+      if (match && match !== u) {
+        match.tags = normalized
+      }
+      if (selectedTag.value && !allTags.value.includes(selectedTag.value)) {
+        selectedTag.value = ''
+      }
+      if (shouldMirrorBackendLog()) {
+        opts.logAction(
+          `已更新账号 ${u.account_id} 标签为: ${normalized.length > 0 ? normalized.join(', ') : '(空)'}`,
+        )
+      }
+      return normalized
+    } catch (err) {
+      opts.showMessage(`保存标签失败: ${(err as Error)?.message || err}`, true)
+      return null
+    }
+  }
+
   function startEditNote(u: UserCardInfo, event?: Event) {
     if (event) event.stopPropagation()
     editingAccountId.value = u.account_id
@@ -193,6 +241,8 @@ export function useAccounts(opts: UseAccountsOptions) {
     selectedAccountId,
     searchQuery,
     filterMode,
+    selectedTag,
+    allTags,
     editingAccountId,
     editingNoteText,
     copySuccessId,
@@ -206,6 +256,8 @@ export function useAccounts(opts: UseAccountsOptions) {
     refreshIdentities,
     select,
     setFilter,
+    setSelectedTag,
+    saveTags,
     startEditNote,
     saveNote,
     cancelEditNote,

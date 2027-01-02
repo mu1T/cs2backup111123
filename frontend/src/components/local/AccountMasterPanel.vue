@@ -1,11 +1,19 @@
 <script setup lang="ts">
+import { computed, ref, watch } from 'vue'
 import type { UserCardInfo } from '../../types'
 import type { AccountFilterMode } from '../../composables/useAccounts'
 import SvgIcon from '../SvgIcon.vue'
 import SteamEnvHeader from './SteamEnvHeader.vue'
 import defaultAvatar from '../../assets/default_avatar.jpg'
+import {
+  countTagChars,
+  describeBackupAge,
+  MAX_TAG_LENGTH,
+  MAX_TAGS_PER_ACCOUNT,
+  PRESET_ACCOUNT_TAGS,
+} from '../../utils/accountSummary'
 
-defineProps<{
+const props = defineProps<{
   isSteamActive: boolean
   steamCheckLoading: boolean
   steamActionLoading: boolean
@@ -44,6 +52,184 @@ const emit = defineEmits<{
   (e: 'save-note', user: UserCardInfo, event: Event): void
   (e: 'cancel-edit-note', event: Event): void
 }>()
+
+const selectedTag = ref('')
+const localTagsByAccount = ref<Record<string, string[]>>({})
+
+const editingTagsAccountId = ref<string | null>(null)
+const draftTags = ref<string[]>([])
+const customTagInput = ref('')
+const tagEditorError = ref('')
+const savingTags = ref(false)
+
+watch(
+  () => props.users,
+  () => {
+    localTagsByAccount.value = {}
+  },
+)
+
+const getTagsForUser = (u: UserCardInfo): string[] => {
+  if (Object.prototype.hasOwnProperty.call(localTagsByAccount.value, u.account_id)) {
+    return localTagsByAccount.value[u.account_id]
+  }
+  return u.tags || []
+}
+
+const availableTags = computed<string[]>(() => {
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const u of props.users) {
+    for (const tag of getTagsForUser(u)) {
+      const trimmed = tag.trim()
+      if (!trimmed || seen.has(trimmed)) continue
+      seen.add(trimmed)
+      result.push(trimmed)
+    }
+  }
+  return result
+})
+
+watch(availableTags, (tags) => {
+  if (selectedTag.value && !tags.includes(selectedTag.value)) {
+    selectedTag.value = ''
+  }
+})
+
+const displayedUsers = computed(() => {
+  const tag = selectedTag.value
+  if (!tag) return props.filteredUsers
+  return props.filteredUsers.filter((u) => getTagsForUser(u).includes(tag))
+})
+
+const noResultsText = computed(() => {
+  if (selectedTag.value) {
+    return `没有带「${selectedTag.value}」标签的匹配账号`
+  }
+  if (props.filterMode === 'remembered') return '当前没有记住密码的账号'
+  if (props.filterMode === 'backed_up') return '当前没有已备份的账号'
+  return `无匹配「${props.searchQuery}」的账号`
+})
+
+const toggleTagFilter = (tag: string) => {
+  selectedTag.value = selectedTag.value === tag ? '' : tag
+}
+
+const handleResetFilters = () => {
+  selectedTag.value = ''
+  emit('reset-filters')
+}
+
+const getBackupAge = (u: UserCardInfo) => {
+  const info = describeBackupAge(u.last_backup_at, props.backedUpAccounts.includes(u.account_id))
+  const snapshotSuffix =
+    info.hasTimestamp && u.snapshot_count && u.snapshot_count > 0
+      ? `（共 ${u.snapshot_count} 个快照）`
+      : ''
+  return {
+    ...info,
+    title: `${info.exactTimeTitle}${snapshotSuffix}`,
+  }
+}
+
+const hasTagCaseInsensitive = (list: string[], candidate: string) =>
+  list.some((item) => item.toLowerCase() === candidate.toLowerCase())
+
+const openTagEditor = (u: UserCardInfo) => {
+  if (savingTags.value) return
+  if (editingTagsAccountId.value === u.account_id) {
+    closeTagEditor()
+    return
+  }
+  editingTagsAccountId.value = u.account_id
+  draftTags.value = [...getTagsForUser(u)]
+  customTagInput.value = ''
+  tagEditorError.value = ''
+}
+
+const closeTagEditor = () => {
+  if (savingTags.value) return
+  editingTagsAccountId.value = null
+  draftTags.value = []
+  customTagInput.value = ''
+  tagEditorError.value = ''
+}
+
+const togglePresetTag = (preset: string) => {
+  if (savingTags.value) return
+  const existingIdx = draftTags.value.findIndex((t) => t.toLowerCase() === preset.toLowerCase())
+  if (existingIdx !== -1) {
+    draftTags.value = draftTags.value.filter((_, idx) => idx !== existingIdx)
+    tagEditorError.value = ''
+    return
+  }
+  if (draftTags.value.length >= MAX_TAGS_PER_ACCOUNT) {
+    tagEditorError.value = `最多只能添加 ${MAX_TAGS_PER_ACCOUNT} 个标签`
+    return
+  }
+  draftTags.value = [...draftTags.value, preset]
+  tagEditorError.value = ''
+}
+
+const removeDraftTag = (tag: string) => {
+  if (savingTags.value) return
+  draftTags.value = draftTags.value.filter((t) => t !== tag)
+  tagEditorError.value = ''
+}
+
+const addCustomTag = (): boolean => {
+  const trimmed = customTagInput.value.trim()
+  if (!trimmed) return true
+  if (countTagChars(trimmed) > MAX_TAG_LENGTH) {
+    tagEditorError.value = `单个标签最多 ${MAX_TAG_LENGTH} 个字`
+    return false
+  }
+  if (hasTagCaseInsensitive(draftTags.value, trimmed)) {
+    tagEditorError.value = '这个标签已经有了'
+    return false
+  }
+  if (draftTags.value.length >= MAX_TAGS_PER_ACCOUNT) {
+    tagEditorError.value = `最多只能添加 ${MAX_TAGS_PER_ACCOUNT} 个标签`
+    return false
+  }
+  draftTags.value = [...draftTags.value, trimmed]
+  customTagInput.value = ''
+  tagEditorError.value = ''
+  return true
+}
+
+const customInputCharCount = computed(() => countTagChars(customTagInput.value.trim()))
+
+const handleSaveTags = async (u: UserCardInfo) => {
+  if (savingTags.value) return
+  if (customTagInput.value.trim() && !addCustomTag()) {
+    return
+  }
+  savingTags.value = true
+  tagEditorError.value = ''
+  try {
+    const { saveUserTags } = await import('../../utils/wails')
+    const saved = await saveUserTags(u.account_id, [...draftTags.value])
+    const finalTags = Array.isArray(saved) ? saved : []
+    localTagsByAccount.value = {
+      ...localTagsByAccount.value,
+      [u.account_id]: finalTags,
+    }
+    // 同步更新响应式账号对象，右侧详情卡直接拿到最新标签
+    u.tags = finalTags
+    const matched = props.users.find((item) => item.account_id === u.account_id)
+    if (matched && matched !== u) {
+      matched.tags = finalTags
+    }
+    editingTagsAccountId.value = null
+    draftTags.value = []
+    customTagInput.value = ''
+  } catch (err: unknown) {
+    tagEditorError.value = `保存标签失败：${(err as Error)?.message || String(err)}`
+  } finally {
+    savingTags.value = false
+  }
+}
 </script>
 
 <template>
@@ -70,7 +256,7 @@ const emit = defineEmits<{
           :value="searchQuery"
           type="text"
           class="search-text-input"
-          placeholder="搜索玩家、SteamID、备注..."
+          placeholder="搜索玩家、SteamID、备注、标签..."
           @input="emit('update:searchQuery', ($event.target as HTMLInputElement).value)"
         />
         <button
@@ -116,6 +302,38 @@ const emit = defineEmits<{
           <SvgIcon name="refresh" size="12" :class="{ spinning: loading }" />
         </button>
       </div>
+
+      <!-- 标签筛选条：有标签在用时展示 -->
+      <div
+        v-if="availableTags.length > 0"
+        class="tag-filter-row"
+        role="group"
+        aria-label="按标签筛选"
+        data-testid="tag-filter-row"
+      >
+        <SvgIcon name="tag" size="11" class="tag-filter-icon" />
+        <button
+          type="button"
+          class="tag-filter-chip"
+          :class="{ active: selectedTag === '' }"
+          data-testid="tag-filter-all"
+          @click="selectedTag = ''"
+        >
+          全部
+        </button>
+        <button
+          v-for="tag in availableTags"
+          :key="tag"
+          type="button"
+          class="tag-filter-chip"
+          :class="{ active: selectedTag === tag }"
+          :data-testid="`tag-filter-${tag}`"
+          :title="`只看带「${tag}」标签的账号`"
+          @click="toggleTagFilter(tag)"
+        >
+          {{ tag }}
+        </button>
+      </div>
     </div>
 
     <!-- Section 3: Master Accounts List (Scrollable) -->
@@ -142,18 +360,18 @@ const emit = defineEmits<{
       </div>
 
       <!-- No Filter Results -->
-      <div v-else-if="filteredUsers.length === 0" class="master-no-results-card">
+      <div v-else-if="displayedUsers.length === 0" class="master-no-results-card">
         <SvgIcon name="search" size="20" class="no-res-icon" />
         <div class="no-res-text">
-          {{ filterMode === 'remembered' ? '当前没有记住密码的账号' : filterMode === 'backed_up' ? '当前没有已备份的账号' : `无匹配「${searchQuery}」的账号` }}
+          {{ noResultsText }}
         </div>
-        <button class="btn-clear-link" @click="emit('reset-filters')">重置筛选条件</button>
+        <button class="btn-clear-link" @click="handleResetFilters">重置筛选条件</button>
       </div>
 
       <!-- Accounts List -->
       <div v-else class="account-items-list">
         <div
-          v-for="u in filteredUsers"
+          v-for="u in displayedUsers"
           :key="u.account_id"
           class="account-card"
           :class="{
@@ -262,6 +480,146 @@ const emit = defineEmits<{
                   @click.stop="emit('start-edit-note', u, $event)"
                 >
                   <SvgIcon name="edit" size="10" />
+                </button>
+              </div>
+            </div>
+
+            <!-- 上次备份时间 + 账号标签 -->
+            <div class="account-meta-line">
+              <span
+                class="backup-age-badge"
+                :class="{ 'is-stale': getBackupAge(u).stale }"
+                :title="getBackupAge(u).title"
+                :data-testid="`backup-age-${u.account_id}`"
+              >
+                <SvgIcon :name="getBackupAge(u).stale ? 'alert-triangle' : 'clock'" size="10" />
+                <span>{{ getBackupAge(u).listText }}</span>
+              </span>
+
+              <div class="account-tags-group">
+                <span
+                  v-for="tag in getTagsForUser(u)"
+                  :key="tag"
+                  class="account-tag-chip"
+                  :title="tag"
+                  :data-testid="`account-tag-${u.account_id}`"
+                >
+                  {{ tag }}
+                </span>
+                <button
+                  type="button"
+                  class="btn-tag-edit"
+                  :class="{ 'has-tags': getTagsForUser(u).length > 0 }"
+                  :data-testid="`btn-edit-tags-${u.account_id}`"
+                  :title="getTagsForUser(u).length > 0 ? '编辑账号标签' : '给账号加标签'"
+                  @click.stop="openTagEditor(u)"
+                >
+                  <SvgIcon name="tag" size="10" />
+                  <span v-if="getTagsForUser(u).length === 0">标签</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- 行内标签编辑器 -->
+            <div
+              v-if="editingTagsAccountId === u.account_id"
+              class="tag-editor-popover"
+              :data-testid="`tag-editor-${u.account_id}`"
+              @click.stop
+            >
+              <div class="tag-editor-header">
+                <span class="tag-editor-title">编辑标签</span>
+                <span class="tag-editor-count mono-font">
+                  {{ draftTags.length }}/{{ MAX_TAGS_PER_ACCOUNT }}
+                </span>
+              </div>
+
+              <div v-if="draftTags.length > 0" class="tag-draft-list">
+                <span
+                  v-for="tag in draftTags"
+                  :key="tag"
+                  class="tag-draft-chip"
+                  data-testid="tag-draft-chip"
+                >
+                  <span class="tag-draft-text" :title="tag">{{ tag }}</span>
+                  <button
+                    type="button"
+                    class="tag-draft-remove"
+                    :disabled="savingTags"
+                    :title="`移除「${tag}」`"
+                    :aria-label="`移除 ${tag}`"
+                    @click="removeDraftTag(tag)"
+                  >
+                    <SvgIcon name="close" size="9" />
+                  </button>
+                </span>
+              </div>
+
+              <div class="tag-presets-row" role="group" aria-label="快捷预设标签">
+                <button
+                  v-for="preset in PRESET_ACCOUNT_TAGS"
+                  :key="preset"
+                  type="button"
+                  class="tag-preset-chip"
+                  :class="{ active: hasTagCaseInsensitive(draftTags, preset) }"
+                  :data-testid="`tag-preset-${preset}`"
+                  :disabled="
+                    savingTags ||
+                    (!hasTagCaseInsensitive(draftTags, preset) && draftTags.length >= MAX_TAGS_PER_ACCOUNT)
+                  "
+                  @click="togglePresetTag(preset)"
+                >
+                  {{ preset }}
+                </button>
+              </div>
+
+              <div class="tag-custom-row">
+                <input
+                  v-model="customTagInput"
+                  type="text"
+                  class="tag-custom-input"
+                  data-testid="tag-custom-input"
+                  placeholder="自定义标签（回车添加）"
+                  :disabled="savingTags"
+                  @keydown.enter.prevent="addCustomTag"
+                  @keydown.esc.stop="closeTagEditor"
+                />
+                <button
+                  type="button"
+                  class="btn-tag-add"
+                  data-testid="btn-tag-add"
+                  :disabled="savingTags || !customTagInput.trim()"
+                  @click="addCustomTag"
+                >
+                  添加
+                </button>
+              </div>
+
+              <div v-if="tagEditorError" class="tag-editor-error" data-testid="tag-editor-error">
+                {{ tagEditorError }}
+              </div>
+              <div v-else-if="customInputCharCount > MAX_TAG_LENGTH" class="tag-editor-warn">
+                已输入 {{ customInputCharCount }}/{{ MAX_TAG_LENGTH }} 字，超出上限
+              </div>
+
+              <div class="tag-editor-actions">
+                <button
+                  type="button"
+                  class="btn-tag-cancel"
+                  data-testid="btn-tag-cancel"
+                  :disabled="savingTags"
+                  @click="closeTagEditor"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  class="btn-tag-save"
+                  data-testid="btn-tag-save"
+                  :disabled="savingTags"
+                  @click="handleSaveTags(u)"
+                >
+                  {{ savingTags ? '保存中...' : '保存' }}
                 </button>
               </div>
             </div>
@@ -778,6 +1136,350 @@ const emit = defineEmits<{
 .btn-note-cancel:hover {
   color: #ef4444;
   border-color: #ef4444;
+}
+
+/* 标签筛选条 */
+.tag-filter-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-height: 54px;
+  overflow-y: auto;
+}
+
+.tag-filter-icon {
+  color: var(--color-text-muted);
+  flex-shrink: 0;
+  margin-right: 1px;
+}
+
+.tag-filter-chip {
+  height: 21px;
+  max-width: 112px;
+  padding: 0 7px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-control);
+  border: 1px solid var(--border-control);
+  color: var(--color-text-secondary);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: var(--transition-fast);
+}
+
+.tag-filter-chip:hover {
+  background: var(--bg-control-hover);
+  color: var(--color-text);
+}
+
+.tag-filter-chip.active {
+  background: var(--accent-subtle);
+  border-color: var(--accent);
+  color: var(--accent-light);
+}
+
+/* 账号卡：上次备份时间 + 标签展示 */
+.account-meta-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin-top: 2px;
+  min-width: 0;
+}
+
+.backup-age-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
+.backup-age-badge.is-stale {
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  color: var(--level-warning);
+  background: var(--status-warning-fill);
+  border: 1px solid var(--status-warning-stroke);
+}
+
+.account-tags-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.account-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  max-width: 96px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  font-size: 10.5px;
+  color: var(--accent-light);
+  background: var(--tone-info-weak);
+  border: 1px solid var(--tone-info-stroke);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.btn-tag-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  border: 1px dashed var(--stroke-2);
+  color: var(--color-text-muted);
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  cursor: pointer;
+  opacity: 0.72;
+  transition: var(--transition-fast);
+}
+
+.btn-tag-edit.has-tags {
+  border-style: solid;
+  border-color: transparent;
+  opacity: 0.5;
+}
+
+.account-card:hover .btn-tag-edit,
+.selected-account .btn-tag-edit {
+  opacity: 1;
+}
+
+.btn-tag-edit:hover {
+  background: var(--bg-control-hover);
+  border-color: var(--border-control-hover);
+  color: var(--color-text);
+}
+
+/* 行内标签编辑器 */
+.tag-editor-popover {
+  margin-top: 6px;
+  padding: 8px;
+  background: var(--bg-surface-alt);
+  border: 1px solid var(--stroke-2);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-shadow: var(--shadow-card);
+  cursor: default;
+}
+
+.tag-editor-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+}
+
+.tag-editor-title {
+  color: var(--color-text-secondary);
+  font-weight: 600;
+}
+
+.tag-editor-count {
+  color: var(--color-text-muted);
+}
+
+.tag-draft-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.tag-draft-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  height: 20px;
+  padding: 0 5px 0 7px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  color: var(--accent-light);
+  background: var(--accent-subtle);
+  border: 1px solid var(--tone-accent-mid);
+}
+
+.tag-draft-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 130px;
+}
+
+.tag-draft-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  padding: 0;
+}
+
+.tag-draft-remove:hover:not(:disabled) {
+  background: var(--surface-4);
+  color: var(--color-text);
+}
+
+.tag-presets-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.tag-preset-chip {
+  height: 21px;
+  padding: 0 7px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-control);
+  border: 1px solid var(--border-control);
+  color: var(--color-text-secondary);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  cursor: pointer;
+  transition: var(--transition-fast);
+}
+
+.tag-preset-chip:hover:not(:disabled) {
+  background: var(--bg-control-hover);
+  color: var(--color-text);
+}
+
+.tag-preset-chip.active {
+  background: var(--accent-subtle);
+  border-color: var(--accent);
+  color: var(--accent-light);
+}
+
+.tag-preset-chip:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.tag-custom-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tag-custom-input {
+  flex: 1;
+  min-width: 0;
+  height: 25px;
+  padding: 0 7px;
+  border-radius: var(--radius-control);
+  background: var(--bg-app);
+  border: 1px solid var(--border-control);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  outline: none;
+}
+
+.tag-custom-input:focus {
+  border-color: var(--accent);
+}
+
+.btn-tag-add {
+  height: 25px;
+  padding: 0 8px;
+  border-radius: var(--radius-control);
+  background: var(--bg-control);
+  border: 1px solid var(--border-control);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.btn-tag-add:hover:not(:disabled) {
+  background: var(--bg-control-hover);
+}
+
+.btn-tag-add:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.tag-editor-warn {
+  font-size: 11px;
+  color: var(--level-warning);
+}
+
+.tag-editor-error {
+  font-size: 11px;
+  color: var(--level-error);
+}
+
+.tag-editor-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.btn-tag-cancel,
+.btn-tag-save {
+  height: 24px;
+  padding: 0 10px;
+  border-radius: var(--radius-control);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: var(--transition-fast);
+}
+
+.btn-tag-cancel {
+  background: transparent;
+  border: 1px solid var(--border-control);
+  color: var(--color-text-secondary);
+}
+
+.btn-tag-cancel:hover:not(:disabled) {
+  background: var(--bg-control-hover);
+  color: var(--color-text);
+}
+
+.btn-tag-save {
+  background: var(--accent);
+  border: 1px solid var(--stroke-3);
+  color: var(--accent-text);
+  font-weight: 500;
+}
+
+.btn-tag-save:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.btn-tag-cancel:disabled,
+.btn-tag-save:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 /* Master State Placeholders */

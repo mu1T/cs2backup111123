@@ -5,6 +5,7 @@ import type { UserCardInfo } from '../types'
 const h = vi.hoisted(() => ({
   getUsers: vi.fn(),
   saveUserNote: vi.fn(),
+  saveUserTags: vi.fn(),
 }))
 
 vi.mock('../utils/wails', () => h)
@@ -191,6 +192,66 @@ describe('useAccounts', () => {
       api.setFilter('remembered')
       api.searchQuery.value = 'gamma'
       expect(api.filteredUsers.value.map((u) => u.account_id)).toEqual(['3'])
+    })
+
+    it('搜索与标签筛选支持匹配账号标签', async () => {
+      h.getUsers.mockResolvedValue([
+        user({ account_id: '1', username: 'alpha', tags: ['大号', '5E'] }),
+        user({ account_id: '2', username: 'beta', tags: ['小号', '5E'] }),
+        user({ account_id: '3', username: 'gamma', tags: ['国服'] }),
+      ])
+      const { api } = setup()
+      await api.load()
+
+      expect(api.allTags.value).toEqual(['大号', '5E', '小号', '国服'])
+
+      api.setSelectedTag('5E')
+      expect(api.filteredUsers.value.map((u) => u.account_id)).toEqual(['1', '2'])
+
+      api.searchQuery.value = 'beta'
+      expect(api.filteredUsers.value.map((u) => u.account_id)).toEqual(['2'])
+
+      api.setSelectedTag('')
+      api.searchQuery.value = '国服'
+      expect(api.filteredUsers.value.map((u) => u.account_id)).toEqual(['3'])
+    })
+  })
+
+  describe('标签保存', () => {
+    it('保存标签后就地更新为后端返回列表', async () => {
+      h.getUsers.mockResolvedValue([user({ account_id: '1', tags: ['大号'] })])
+      h.saveUserTags.mockResolvedValue(['大号', '5E'])
+      const { api, logAction } = setup()
+      await api.load()
+
+      const saved = await api.saveTags(api.users.value[0], ['大号', '5e', '5E'])
+      expect(h.saveUserTags).toHaveBeenCalledWith('1', ['大号', '5e', '5E'])
+      expect(saved).toEqual(['大号', '5E'])
+      expect(api.users.value[0].tags).toEqual(['大号', '5E'])
+      expect(logAction).toHaveBeenCalledWith('已更新账号 1 标签为: 大号, 5E')
+    })
+
+    it('移除正在筛选的最后一个标签时自动清空标签筛选', async () => {
+      h.getUsers.mockResolvedValue([user({ account_id: '1', tags: ['独有'] })])
+      h.saveUserTags.mockResolvedValue([])
+      const { api } = setup()
+      await api.load()
+
+      api.setSelectedTag('独有')
+      await api.saveTags(api.users.value[0], [])
+      expect(api.selectedTag.value).toBe('')
+    })
+
+    it('保存标签失败时提示错误并返回 null', async () => {
+      h.getUsers.mockResolvedValue([user({ account_id: '1', tags: ['大号'] })])
+      h.saveUserTags.mockRejectedValue(new Error('disk full'))
+      const { api, showMessage } = setup()
+      await api.load()
+
+      const res = await api.saveTags(api.users.value[0], ['小号'])
+      expect(res).toBeNull()
+      expect(showMessage).toHaveBeenCalledWith('保存标签失败: disk full', true)
+      expect(api.users.value[0].tags).toEqual(['大号'])
     })
   })
 

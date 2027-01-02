@@ -1,4 +1,5 @@
 import type { CrosshairState, ViewmodelConfig, ViewmodelLoadResult } from '../types'
+import { formatLocalDateTime, formatRelativeAge, getAgeDays } from './format'
 
 /**
  * 账号卡片上的三条摘要：画质、准星与持枪视角。
@@ -180,4 +181,98 @@ export function describeViewmodelSource(
     return { label: '来自本地配置', fromAutoexec: false }
   }
   return { label: '游戏默认', fromAutoexec: false }
+}
+
+/** 每个账号允许的最多标签数与单个标签最大字数（与后端 internal/steam 保持一致）。 */
+export const MAX_TAGS_PER_ACCOUNT = 6
+export const MAX_TAG_LENGTH = 16
+
+/** 账号标签快捷预设。 */
+export const PRESET_ACCOUNT_TAGS = ['大号', '小号', '国服', '国际服', '5E', '完美'] as const
+
+/** 超过该天数未备份视为过期提醒。 */
+export const BACKUP_STALE_DAYS = 14
+
+/** 按 Unicode 码点计数（与 Go 的 utf8.RuneCountInString 一致）。 */
+export function countTagChars(raw: string): number {
+  return [...raw].length
+}
+
+/**
+ * 规范化账号标签列表：去首尾空白、截断 16 字、忽略大小写去重、最多 6 个。
+ */
+export function normalizeAccountTags(rawTags: readonly string[] | null | undefined): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const raw of rawTags || []) {
+    const trimmed = String(raw || '').trim()
+    if (!trimmed) continue
+    const clipped = [...trimmed].slice(0, MAX_TAG_LENGTH).join('')
+    const key = clipped.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(clipped)
+    if (out.length >= MAX_TAGS_PER_ACCOUNT) break
+  }
+  return out
+}
+
+export interface BackupAgeSummary {
+  /** 账号列表卡片展示文案：例如「上次备份 · 2 天前」或「还没备份过」。 */
+  listText: string
+  /** 账号详情卡顶栏展示文案：例如「上次备份 2 天前」或「从未备份」。 */
+  headerText: string
+  /** 相对时间短文案：例如「刚刚」/「2 天前」/「从未备份」。 */
+  relativeText: string
+  /** 精确本地时间（供 title 属性悬停查看）。 */
+  exactTimeTitle: string
+  /** 是否需要黄色提醒（超过 14 天或从未备份）。 */
+  stale: boolean
+  /** 是否拿到了有效的备份时间戳。 */
+  hasTimestamp: boolean
+}
+
+/**
+ * 生成账号上次备份时间的展示信息与过期提醒状态。
+ */
+export function describeBackupAge(
+  lastBackupAt?: string | null,
+  isBackedUp = false,
+  now: number = Date.now(),
+): BackupAgeSummary {
+  const trimmed = (lastBackupAt || '').trim()
+  const ageDays = getAgeDays(trimmed, now)
+
+  if (trimmed && ageDays !== null) {
+    const relativeText = formatRelativeAge(trimmed, now)
+    const exactTimeTitle = formatLocalDateTime(trimmed)
+    return {
+      listText: `上次备份 · ${relativeText}`,
+      headerText: `上次备份 ${relativeText}`,
+      relativeText,
+      exactTimeTitle,
+      stale: ageDays > BACKUP_STALE_DAYS,
+      hasTimestamp: true,
+    }
+  }
+
+  if (isBackedUp) {
+    return {
+      listText: '本地已有备份',
+      headerText: '已有本地备份',
+      relativeText: '已有本地备份',
+      exactTimeTitle: '本地已有备份，时间未记录',
+      stale: false,
+      hasTimestamp: false,
+    }
+  }
+
+  return {
+    listText: '还没备份过',
+    headerText: '从未备份',
+    relativeText: '从未备份',
+    exactTimeTitle: '还没备份过这个账号的配置',
+    stale: true,
+    hasTimestamp: false,
+  }
 }

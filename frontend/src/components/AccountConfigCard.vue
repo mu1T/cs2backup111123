@@ -9,7 +9,7 @@ import { computed } from 'vue'
 import SvgIcon from './SvgIcon.vue'
 import defaultAvatar from '../assets/default_avatar.jpg'
 import type { UserCardInfo } from '../types'
-import { emptyAccountSummary, type AccountSummary } from '../utils/accountSummary'
+import { describeBackupAge, emptyAccountSummary, type AccountSummary } from '../utils/accountSummary'
 
 const props = withDefaults(
   defineProps<{
@@ -91,19 +91,52 @@ const defaultPreset = computed(() => {
   const name = props.summary.video.defaultPresetName
   return name ? { name } : null
 })
+
+const backupAge = computed(() => describeBackupAge(props.user.last_backup_at, props.isBackedUp))
+
+const userTags = computed(() =>
+  (props.user.tags || []).map((t) => t.trim()).filter(Boolean),
+)
 </script>
 
 <template>
   <div class="winui-card card-account-config">
     <div class="card-header">
       <div class="card-header-left">
-        <h3 class="card-title">
-          <SvgIcon name="user" size="16" class="text-accent" />
-          <span>当前账号配置</span>
-        </h3>
+        <div class="card-title-row">
+          <h3 class="card-title">
+            <SvgIcon name="user" size="16" class="text-accent" />
+            <span>当前账号配置</span>
+          </h3>
+          <div
+            v-if="userTags.length > 0"
+            class="card-header-tags"
+            data-testid="card-header-tags"
+          >
+            <span
+              v-for="tag in userTags"
+              :key="tag"
+              class="card-tag-pill"
+              :title="tag"
+              data-testid="card-tag-pill"
+            >
+              <SvgIcon name="tag" size="10" />
+              <span>{{ tag }}</span>
+            </span>
+          </div>
+        </div>
         <p class="card-desc">管理选中账号的准星、按键、视频及启动项配置</p>
       </div>
-      <div class="card-header-right">
+      <div class="card-header-right card-header-status-group">
+        <span
+          class="card-backup-age"
+          :class="{ 'is-stale': backupAge.stale }"
+          :title="backupAge.exactTimeTitle"
+          data-testid="card-last-backup-age"
+        >
+          <SvgIcon :name="backupAge.stale ? 'alert-triangle' : 'clock'" size="11" />
+          <span>{{ backupAge.headerText }}</span>
+        </span>
         <span v-if="isBackedUp" class="badge-status-pill badge-backed" title="本地已有该账号备份">
           <SvgIcon name="check" size="11" />
           <span>已备份</span>
@@ -476,6 +509,61 @@ const defaultPreset = computed(() => {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+}
+.card-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+.card-header-tags {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.card-tag-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+  max-width: 112px;
+  padding: 0 7px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  color: var(--accent-light);
+  background: var(--tone-info-weak);
+  border: 1px solid var(--tone-info-stroke);
+}
+.card-tag-pill span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.card-header-status-group {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.card-backup-age {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: var(--radius-pill);
+  font-size: 11.5px;
+  color: var(--color-text-secondary);
+  background: var(--bg-control);
+  border: 1px solid var(--border-control);
+  white-space: nowrap;
+}
+.card-backup-age.is-stale {
+  color: var(--level-warning);
+  background: var(--status-warning-fill);
+  border-color: var(--status-warning-stroke);
 }
 .account-profile-row {
   display: flex;
