@@ -22,6 +22,7 @@ func TestExportedDeleteFunctionsGuardSymlinks(t *testing.T) {
 		filepath.Join(internalRoot, "app"),
 		filepath.Join(internalRoot, "vcfg"),
 		filepath.Join(internalRoot, "video"),
+		filepath.Join(internalRoot, "profiles"),
 	}
 
 	fset := token.NewFileSet()
@@ -93,7 +94,7 @@ func TestExportedDeleteFunctionsGuardSymlinks(t *testing.T) {
 	if checked == 0 {
 		t.Fatal("expected at least one exported Delete*/Fix* function calling os.Remove/RemoveAll to be verified")
 	}
-	for _, mustCover := range []string{"backup", "vcfg", "video"} {
+	for _, mustCover := range []string{"backup", "vcfg", "video", "profiles"} {
 		if checkedByDir[mustCover] == 0 {
 			t.Errorf("expected at least one checked Delete*/Fix* function in internal/%s, got 0", mustCover)
 		}
