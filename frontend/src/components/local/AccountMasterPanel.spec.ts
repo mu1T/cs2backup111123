@@ -170,10 +170,11 @@ describe('AccountMasterPanel 备份时间与标签管理', () => {
     expect(wailsMocks.saveUserTags).toHaveBeenCalledWith('1001', ['大号', '5E', '练枪'])
     expect(wrapper.find('[data-testid="tag-editor-1001"]').exists()).toBe(false)
 
-    // 展示与筛选条同步更新为后端返回列表，并同步更新账号对象
+    // 展示与筛选条同步更新为后端返回列表，通过 tags-saved 通知父组件而不直接变更 props
     const chips = wrapper.findAll('[data-testid="account-tag-1001"]').map((el) => el.text())
     expect(chips).toEqual(['大号', '5E', '练枪'])
-    expect(user.tags).toEqual(['大号', '5E', '练枪'])
+    expect(wrapper.emitted('tags-saved')).toEqual([['1001', ['大号', '5E', '练枪']]])
+    expect(user.tags).toEqual(['大号'])
     expect(wrapper.find('[data-testid="tag-filter-练枪"]').exists()).toBe(true)
 
     wrapper.unmount()

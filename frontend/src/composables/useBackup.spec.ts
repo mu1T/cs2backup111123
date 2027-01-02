@@ -34,6 +34,7 @@ function setup(extra?: Partial<UseBackupOptions>) {
   const confirm = vi.fn()
   const reloadSnapshots = vi.fn(async () => undefined)
   const reloadAccountDetail = vi.fn(async () => undefined)
+  const reloadUsers = vi.fn(async () => undefined)
   const markSteamStopped = vi.fn()
   const api = useBackup({
     showMessage,
@@ -43,10 +44,11 @@ function setup(extra?: Partial<UseBackupOptions>) {
     confirm,
     reloadSnapshots,
     reloadAccountDetail,
+    reloadUsers,
     markSteamStopped,
     ...extra,
   })
-  return { api, showMessage, showNotice, logAction, setBusy, confirm, reloadSnapshots, reloadAccountDetail, markSteamStopped }
+  return { api, showMessage, showNotice, logAction, setBusy, confirm, reloadSnapshots, reloadAccountDetail, reloadUsers, markSteamStopped }
 }
 
 describe('useBackup', () => {
@@ -121,17 +123,18 @@ describe('useBackup', () => {
   })
 
   describe('备份', () => {
-    it('成功后重读备份清单与快照，并提示', async () => {
+    it('成功后重读备份清单、快照与账号列表，并提示', async () => {
       h.backupUser.mockResolvedValue(undefined)
       h.getBackedUpAccounts.mockResolvedValue(['123'])
       h.getRemoteBackups.mockResolvedValue([])
-      const { api, showMessage, reloadSnapshots, setBusy } = setup()
+      const { api, showMessage, reloadSnapshots, reloadUsers, setBusy } = setup()
 
       await api.backup('123')
 
       expect(h.backupUser).toHaveBeenCalledWith('123')
       expect(api.backedUpAccounts.value).toEqual(['123'])
       expect(reloadSnapshots).toHaveBeenCalledWith('123')
+      expect(reloadUsers).toHaveBeenCalledTimes(1)
       expect(showMessage).toHaveBeenCalledWith('账号 [123] 备份完成！')
       expect(setBusy).toHaveBeenLastCalledWith(false)
     })
@@ -542,17 +545,18 @@ describe('useBackup 存量收敛', () => {
     expect(opts.isDanger).toBe(true)
   })
 
-  it('确认后才真删，并重读备份清单', async () => {
+  it('确认后才真删，并重读备份清单与账号列表', async () => {
     h.previewBackupPrune.mockResolvedValue(['v1', 'v2'])
     h.applyBackupPrune.mockResolvedValue(['v1', 'v2'])
     h.getBackedUpAccounts.mockResolvedValue([])
     h.getRemoteBackups.mockResolvedValue([])
-    const { api, confirm, showMessage } = setup()
+    const { api, confirm, showMessage, reloadUsers } = setup()
 
     await api.offerPrune('123', 10)
     await confirm.mock.calls[0][0].onConfirm()
 
     expect(h.applyBackupPrune).toHaveBeenCalledWith('123')
+    expect(reloadUsers).toHaveBeenCalledTimes(1)
     expect(showMessage).toHaveBeenCalledWith('已清理 2 个旧版本')
   })
 

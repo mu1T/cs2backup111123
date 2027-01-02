@@ -234,6 +234,7 @@ const {
   startEditNote,
   saveNote,
   cancelEditNote,
+  handleTagsSaved,
   handleCopyAccountId,
   handleCopySteam64,
   accountSummary,
@@ -296,6 +297,7 @@ const {
         @start-edit-note="startEditNote"
         @save-note="saveNote"
         @cancel-edit-note="cancelEditNote"
+        @tags-saved="handleTagsSaved"
       />
 
       <LocalBackupDetailPanel

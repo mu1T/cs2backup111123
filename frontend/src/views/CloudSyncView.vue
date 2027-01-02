@@ -227,26 +227,7 @@ onMounted(() => {
 }
 
 @media (max-width: 920px) {
-  .load-error-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 8px 12px;
-  border-radius: var(--radius-control);
-  background: var(--status-error-fill);
-  border: 1px solid var(--status-error-stroke);
-  color: var(--level-error);
-  font-size: 12.5px;
-  flex-shrink: 0;
-}
-
-.load-error-bar span {
-  flex: 1;
-  min-width: 0;
-}
-
-.cloud-grid {
+  .cloud-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }

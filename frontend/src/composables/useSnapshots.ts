@@ -32,6 +32,8 @@ export interface UseSnapshotsOptions {
   reloadBackedUpAccounts: () => Promise<void>
   /** 还原后要重查撤销状态并重读该账号的画质 / 启动项摘要。 */
   reloadAccountDetail: (accountID: string) => Promise<void>
+  /** 快照新建 / 还原 / 删除后静默刷新账号列表，及时更新卡片上的上次备份时间与快照数。 */
+  reloadUsers?: () => Promise<void>
   /** 关闭 Steam 后同步更新进程状态标记。 */
   markSteamStopped?: () => void
 }
@@ -106,6 +108,7 @@ export function useSnapshots(opts: UseSnapshotsOptions) {
       note.value = ''
       await load(accountID)
       await opts.reloadBackedUpAccounts()
+      await opts.reloadUsers?.()
       opts.showMessage(`已为账号 [${accountID}] 创建快照 [${snap.id}]`)
       if (shouldMirrorBackendLog()) {
         opts.logAction(`快照 [${snap.id}] 已创建`)
@@ -183,6 +186,7 @@ export function useSnapshots(opts: UseSnapshotsOptions) {
           await load(accountID)
           await opts.reloadBackedUpAccounts()
           await opts.reloadAccountDetail(accountID)
+          await opts.reloadUsers?.()
         } catch (err) {
           if (isCS2RunningError(err)) {
             opts.showMessage(CS2_RUNNING_STEAM_SHUTDOWN_BLOCK_MSG, true)
@@ -217,6 +221,8 @@ export function useSnapshots(opts: UseSnapshotsOptions) {
             compareBaseId.value = ''
           }
           await load(accountID)
+          await opts.reloadBackedUpAccounts()
+          await opts.reloadUsers?.()
           opts.showMessage(`快照 [${snap.id}] 已成功删除`)
           if (shouldMirrorBackendLog()) {
             opts.logAction(`账号 [${accountID}] 的快照 [${snap.id}] 已删除`)

@@ -310,7 +310,11 @@ watch(
 )
 
 useHibernationGuard(
-  computed(() => props.visible && (saving.value || cleanupConfirming.value || cleanupRunning.value))
+  computed(
+    () =>
+      props.visible &&
+      (saving.value || exportingDiag.value || cleanupConfirming.value || cleanupRunning.value)
+  )
 )
 
 const handleBrowseSteam = async () => {

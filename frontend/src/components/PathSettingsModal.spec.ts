@@ -632,4 +632,28 @@ describe('PathSettingsModal 留底文件清理', () => {
     expect(h.previewBackupCleanup).toHaveBeenCalledTimes(2)
     wrapper.unmount()
   })
+
+  it('导出脱敏诊断包进行中持有休眠保护锁，结束后自动释放', async () => {
+    let resolveExport!: (path: string) => void
+    h.exportDiagnosticBundle.mockImplementationOnce(
+      () =>
+        new Promise<string>((resolve) => {
+          resolveExport = resolve
+        })
+    )
+
+    const wrapper = mountModal({ initialTab: 'general' })
+    await flushPromises()
+    expect(isHibernationBlocked.value).toBe(false)
+
+    await wrapper.get('[data-testid="btn-export-diagnostics"]').trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(isHibernationBlocked.value).toBe(true)
+
+    resolveExport('C:/Exports/diag.zip')
+    await flushPromises()
+    expect(isHibernationBlocked.value).toBe(false)
+    expect(wrapper.text()).toContain('C:/Exports/diag.zip')
+    wrapper.unmount()
+  })
 })

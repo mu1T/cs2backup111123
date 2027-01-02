@@ -6,12 +6,14 @@ import type {
   ViewmodelWriteReport,
 } from '../../types'
 import {
+  getUsers,
   subscribeToUserUpdates,
   onWailsEvent,
   openPathInExplorer,
   getBackupRetention,
   listGameCFGVersions,
 } from '../../utils/wails'
+import { shouldMirrorBackendLog } from '../../utils/logMirror'
 import { describeCrosshairToggle, type AccountSummary } from '../../utils/accountSummary'
 import { useToast } from '../../composables/useToast'
 import { useConfirm } from '../../composables/useConfirm'
@@ -395,6 +397,7 @@ export function useLocalBackupWorkbench(opts: UseLocalBackupWorkbenchOptions) {
       await loadViewmodelSummary(aid)
       await loadConfigOverview(aid)
     },
+    reloadUsers: () => refreshUsersSilent(),
     markSteamStopped: () => {
       isSteamActive.value = false
     },
@@ -451,7 +454,10 @@ export function useLocalBackupWorkbench(opts: UseLocalBackupWorkbenchOptions) {
   } = useLocalBackupPortable({
     showMessage,
     logAction: opts.logAction,
-    reloadBackedUpAccounts: loadBackedUpAccounts,
+    reloadBackedUpAccounts: async () => {
+      await loadBackedUpAccounts()
+      await refreshUsersSilent()
+    },
   })
 
   // Wave 2 Track B2: 多场景方案 / 一键克隆到小号 / 网吧无痕临时模式
@@ -498,6 +504,7 @@ export function useLocalBackupWorkbench(opts: UseLocalBackupWorkbenchOptions) {
     selectedAccountId: () => selectedAccountId.value,
     reloadAfterMutation: async () => {
       await loadBackedUpAccounts()
+      await refreshUsersSilent()
       await loadGameCFGVersions()
       await loadCfgFiles()
       const aid = selectedAccountId.value
@@ -531,6 +538,7 @@ export function useLocalBackupWorkbench(opts: UseLocalBackupWorkbenchOptions) {
       await loadViewmodelSummary(aid)
       await loadConfigOverview(aid)
     },
+    reloadUsers: () => refreshUsersSilent(),
     markSteamStopped: () => {
       isSteamActive.value = false
     },
@@ -717,14 +725,67 @@ export function useLocalBackupWorkbench(opts: UseLocalBackupWorkbenchOptions) {
   // 后台补到昵称 / 头像后只刷新卡片上的身份信息：
   // 不动选中态、不重载快照与画质摘要，避免界面整体抖一下。
   let identityTimer: number | undefined
+  let userRefreshSeq = 0
   let unsubscribeUserUpdates: (() => void) | null = null
   let unsubscribeBackupCompleted: (() => void) | null = null
   let unsubscribeBackupUpdated: (() => void) | null = null
   let unsubscribeProfilesUpdated: (() => void) | null = null
   let unsubscribeNetcafeUpdated: (() => void) | null = null
 
+  /**
+   * 静默刷新账号列表的备份元数据（last_backup_at / snapshot_count 等）：
+   * 不切换 loading 状态、不重复重载画质/准星/配置总览，也不改动当前选中账号。
+   */
+  const refreshUsersSilent = async () => {
+    const seq = ++userRefreshSeq
+    try {
+      const fresh = await getUsers()
+      if (seq !== userRefreshSeq || !Array.isArray(fresh)) return
+      if (users.value.length === 0) {
+        users.value = fresh
+        return
+      }
+      const byId = new Map(fresh.map((u) => [u.account_id, u]))
+      const existingIds = new Set(users.value.map((u) => u.account_id))
+      const merged = users.value.map((u) => {
+        const f = byId.get(u.account_id)
+        return f
+          ? {
+              ...u,
+              last_backup_at: f.last_backup_at ?? '',
+              snapshot_count: f.snapshot_count ?? 0,
+              username: f.username || u.username,
+              avatar_url: f.avatar_url || u.avatar_url,
+            }
+          : u
+      })
+      for (const f of fresh) {
+        if (!existingIds.has(f.account_id)) {
+          merged.push(f)
+        }
+      }
+      users.value = merged
+    } catch {
+      // 静默刷新失败时保持现有账号列表，不打断主流程
+    }
+  }
+
+  /** 以不可变方式同步更新账号标签，避免子组件直接变更 props。 */
+  const handleTagsSaved = (accountId: string, tags: string[]) => {
+    const normalized = Array.isArray(tags) ? [...tags] : []
+    users.value = users.value.map((u) =>
+      u.account_id === accountId ? { ...u, tags: normalized } : u
+    )
+    if (shouldMirrorBackendLog()) {
+      opts.logAction(
+        `已更新账号 ${accountId} 标签为: ${normalized.length > 0 ? normalized.join(', ') : '(空)'}`
+      )
+    }
+  }
+
   const syncExternalBackupChange = async (accountID?: string) => {
     await loadBackedUpAccounts()
+    await refreshUsersSilent()
     await loadGameCFGVersions()
     const activeId = selectedAccountId.value
     if (activeId && activeId !== 'game_cfg' && (!accountID || accountID === activeId)) {
@@ -1023,6 +1084,7 @@ export function useLocalBackupWorkbench(opts: UseLocalBackupWorkbenchOptions) {
     startEditNote,
     saveNote,
     cancelEditNote,
+    handleTagsSaved,
     handleCopyAccountId,
     handleCopySteam64,
     accountSummary,

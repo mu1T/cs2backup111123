@@ -46,6 +46,8 @@ export interface UseBackupOptions {
   reloadSnapshots: (accountID: string) => Promise<void>
   /** 还原 / 回滚之后要重读该账号的画质与启动项摘要。 */
   reloadAccountDetail: (accountID: string) => Promise<void>
+  /** 备份 / 还原 / 清理后静默刷新账号列表，及时更新卡片上的上次备份时间与快照数。 */
+  reloadUsers?: () => Promise<void>
   /** 可选：读取当前账号快照列表，供省略 categories 还原快照时检查是否包含启动项（ADR-0017）。 */
   getSnapshots?: () => SnapshotInfo[]
   /** 关闭 Steam 后同步更新进程状态标记。 */
@@ -168,6 +170,7 @@ export function useBackup(opts: UseBackupOptions) {
       await backupUser(accountID)
       await loadBackedUpAccounts()
       await opts.reloadSnapshots(accountID)
+      await opts.reloadUsers?.()
       opts.showMessage(`账号 [${accountID}] 备份完成！`)
       if (shouldMirrorBackendLog()) {
         opts.logAction(`账号 [${accountID}] 配置已备份`)
@@ -364,6 +367,7 @@ export function useBackup(opts: UseBackupOptions) {
       await loadBackedUpAccounts()
       await checkRollbackStatus(accountID)
       await opts.reloadAccountDetail(accountID)
+      await opts.reloadUsers?.()
     } catch (err) {
       if (isCS2RunningError(err)) {
         opts.showMessage(CS2_RUNNING_STEAM_SHUTDOWN_BLOCK_MSG, true)
@@ -408,6 +412,7 @@ export function useBackup(opts: UseBackupOptions) {
         try {
           const dropped = await applyBackupPrune(accountID)
           await loadBackedUpAccounts()
+          await opts.reloadUsers?.()
           opts.showMessage(`已清理 ${dropped.length} 个旧版本`)
           if (shouldMirrorBackendLog()) {
             opts.logAction(`账号 [${accountID}] 历史版本已收敛，清理: ${dropped.join(', ') || '(无)'}`)

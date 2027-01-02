@@ -30,6 +30,7 @@ function setup() {
   const confirm = vi.fn()
   const reloadBackedUpAccounts = vi.fn(async () => undefined)
   const reloadAccountDetail = vi.fn(async () => undefined)
+  const reloadUsers = vi.fn(async () => undefined)
   const markSteamStopped = vi.fn()
   const api = useSnapshots({
     showMessage,
@@ -39,9 +40,10 @@ function setup() {
     confirm,
     reloadBackedUpAccounts,
     reloadAccountDetail,
+    reloadUsers,
     markSteamStopped,
   })
-  return { api, showMessage, showNotice, logAction, setBusy, confirm, reloadBackedUpAccounts, reloadAccountDetail, markSteamStopped }
+  return { api, showMessage, showNotice, logAction, setBusy, confirm, reloadBackedUpAccounts, reloadAccountDetail, reloadUsers, markSteamStopped }
 }
 
 describe('useSnapshots', () => {
@@ -99,10 +101,10 @@ describe('useSnapshots', () => {
   })
 
   describe('新建', () => {
-    it('用 trim 过的备注创建，成功后清空备注并重读列表与备份状态', async () => {
+    it('用 trim 过的备注创建，成功后清空备注并重读列表、备份状态与账号列表', async () => {
       h.createSnapshot.mockResolvedValue(SNAP)
       h.getSnapshots.mockResolvedValue([SNAP])
-      const { api, showMessage, reloadBackedUpAccounts, setBusy } = setup()
+      const { api, showMessage, reloadBackedUpAccounts, reloadUsers, setBusy } = setup()
       api.note.value = '  开黑前  '
 
       await api.create('123')
@@ -110,6 +112,7 @@ describe('useSnapshots', () => {
       expect(h.createSnapshot).toHaveBeenCalledWith('123', '开黑前')
       expect(api.note.value).toBe('')
       expect(reloadBackedUpAccounts).toHaveBeenCalledTimes(1)
+      expect(reloadUsers).toHaveBeenCalledTimes(1)
       expect(showMessage).toHaveBeenCalledWith('已为账号 [123] 创建快照 [snap_1]')
       expect(setBusy).toHaveBeenLastCalledWith(false)
     })
@@ -153,11 +156,11 @@ describe('useSnapshots', () => {
       expect(h.restoreVersion).not.toHaveBeenCalled()
     })
 
-    it('确认后才还原，并刷新快照列表、备份元数据与账号摘要', async () => {
+    it('确认后才还原，并刷新快照列表、备份元数据、账号摘要与账号列表', async () => {
       const preRestoreSnap = { ...SNAP, id: 'snap_pre', note: '还原前自动留底' } as SnapshotInfo
       h.restoreVersion.mockResolvedValue(undefined)
       h.getSnapshots.mockResolvedValue([preRestoreSnap, SNAP])
-      const { api, confirm, reloadBackedUpAccounts, reloadAccountDetail, showMessage } = setup()
+      const { api, confirm, reloadBackedUpAccounts, reloadAccountDetail, reloadUsers, showMessage } = setup()
 
       api.restore('123', SNAP)
       await confirm.mock.calls[0][0].onConfirm()
@@ -167,6 +170,7 @@ describe('useSnapshots', () => {
       expect(api.list.value).toEqual([preRestoreSnap, SNAP])
       expect(reloadBackedUpAccounts).toHaveBeenCalledTimes(1)
       expect(reloadAccountDetail).toHaveBeenCalledWith('123')
+      expect(reloadUsers).toHaveBeenCalledTimes(1)
       expect(showMessage).toHaveBeenCalledWith('快照 [snap_1] 已安全恢复至本地账号 [123]！')
     })
 
@@ -301,10 +305,10 @@ describe('useSnapshots', () => {
   })
 
   describe('删除', () => {
-    it('先确认，确认后才删并重读列表', async () => {
+    it('先确认，确认后才删并重读列表、备份状态与账号列表', async () => {
       h.deleteSnapshot.mockResolvedValue(undefined)
       h.getSnapshots.mockResolvedValue([])
-      const { api, confirm, showMessage } = setup()
+      const { api, confirm, reloadBackedUpAccounts, reloadUsers, showMessage } = setup()
 
       api.remove('123', SNAP)
       expect(h.deleteSnapshot).not.toHaveBeenCalled()
@@ -313,6 +317,8 @@ describe('useSnapshots', () => {
 
       expect(h.deleteSnapshot).toHaveBeenCalledWith('123', 'snap_1')
       expect(h.getSnapshots).toHaveBeenCalledWith('123')
+      expect(reloadBackedUpAccounts).toHaveBeenCalledTimes(1)
+      expect(reloadUsers).toHaveBeenCalledTimes(1)
       expect(showMessage).toHaveBeenCalledWith('快照 [snap_1] 已成功删除')
     })
 

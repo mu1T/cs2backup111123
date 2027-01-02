@@ -5,6 +5,7 @@ import type { AccountFilterMode } from '../../composables/useAccounts'
 import SvgIcon from '../SvgIcon.vue'
 import SteamEnvHeader from './SteamEnvHeader.vue'
 import defaultAvatar from '../../assets/default_avatar.jpg'
+import { saveUserTags } from '../../utils/wails'
 import {
   countTagChars,
   describeBackupAge,
@@ -51,6 +52,7 @@ const emit = defineEmits<{
   (e: 'start-edit-note', user: UserCardInfo, event: Event): void
   (e: 'save-note', user: UserCardInfo, event: Event): void
   (e: 'cancel-edit-note', event: Event): void
+  (e: 'tags-saved', accountId: string, tags: string[]): void
 }>()
 
 const selectedTag = ref('')
@@ -208,19 +210,13 @@ const handleSaveTags = async (u: UserCardInfo) => {
   savingTags.value = true
   tagEditorError.value = ''
   try {
-    const { saveUserTags } = await import('../../utils/wails')
     const saved = await saveUserTags(u.account_id, [...draftTags.value])
     const finalTags = Array.isArray(saved) ? saved : []
     localTagsByAccount.value = {
       ...localTagsByAccount.value,
       [u.account_id]: finalTags,
     }
-    // 同步更新响应式账号对象，右侧详情卡直接拿到最新标签
-    u.tags = finalTags
-    const matched = props.users.find((item) => item.account_id === u.account_id)
-    if (matched && matched !== u) {
-      matched.tags = finalTags
-    }
+    emit('tags-saved', u.account_id, finalTags)
     editingTagsAccountId.value = null
     draftTags.value = []
     customTagInput.value = ''

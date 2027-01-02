@@ -7,6 +7,9 @@ import { formatLocalDateTime, formatSize } from '../utils/format'
 import { useEscapeHandler } from '../utils/modalStack'
 import { useFocusTrap } from '../utils/a11y'
 import { useHibernationGuard } from '../utils/hibernation'
+import { useConfirm } from '../composables/useConfirm'
+import { confirmIfCS2Running } from '../utils/cs2Guard'
+import { deleteDemoFiles, openDemoFolder, scanDemoFiles } from '../utils/wails'
 
 type DemoSortField = 'size' | 'date'
 type DemoSortDir = 'desc' | 'asc'
@@ -30,7 +33,13 @@ const lastDeleteResult = ref<DemoDeleteResult | null>(null)
 const sortField = ref<DemoSortField>('size')
 const sortDir = ref<DemoSortDir>('desc')
 const selectedPaths = ref<string[]>([])
-const confirmVisible = ref(false)
+const {
+  confirmState,
+  showConfirm,
+  onConfirmModalConfirm,
+  onConfirmModalSecondary,
+  onConfirmModalCancel,
+} = useConfirm()
 
 let scanSeq = 0
 
@@ -39,7 +48,9 @@ useFocusTrap(
   dialogRef,
 )
 
-useHibernationGuard(computed(() => props.visible && (scanning.value || deleting.value)))
+useHibernationGuard(
+  computed(() => props.visible && (scanning.value || deleting.value || confirmState.value.visible)),
+)
 
 const itemTotalBytes = (item: DemoFileInfo): number =>
   (item.size_bytes || 0) + (item.has_info_sidecar ? item.info_size_bytes || 0 : 0)
@@ -157,7 +168,6 @@ const loadDemos = async (options: { preserveResult?: boolean } = {}) => {
     lastDeleteResult.value = null
   }
   try {
-    const { scanDemoFiles } = await import('../utils/wails')
     const res = await scanDemoFiles()
     if (seq !== scanSeq || !props.visible) return
     report.value = res
@@ -227,7 +237,6 @@ const handleOpenFolder = async () => {
   openingFolder.value = true
   errorMsg.value = ''
   try {
-    const { openDemoFolder } = await import('../utils/wails')
     await openDemoFolder()
   } catch (err: unknown) {
     errorMsg.value = `打开录像文件夹失败：${(err as Error)?.message || String(err)}`
@@ -238,18 +247,36 @@ const handleOpenFolder = async () => {
 
 const requestDelete = () => {
   if (selectedCount.value === 0 || scanning.value || deleting.value) return
-  confirmVisible.value = true
+  showConfirm({
+    title: '确认删除选中的录像',
+    message: confirmMessage.value,
+    detail: '配对的 .dem.info 文件也会一起删除。删除操作不会进入回收站，请确认不需要这些录像。',
+    icon: 'danger',
+    confirmText: '确认删除',
+    cancelText: '取消',
+    isDanger: true,
+    onConfirm: () => {
+      void executeDelete()
+    },
+  })
 }
 
 const executeDelete = async () => {
-  confirmVisible.value = false
   const targets = [...selectedPaths.value]
   if (targets.length === 0 || deleting.value) return
+
+  const ok = await confirmIfCS2Running({
+    confirm: showConfirm,
+    actionLabel: '删除录像文件',
+    detail:
+      'CS2 正在运行，删除录像目录中的 .dem 文件可能因文件占用而失败或影响正在回放的录像。建议先退出 CS2 后再删除。',
+    isDanger: true,
+  })
+  if (!ok) return
 
   deleting.value = true
   errorMsg.value = ''
   try {
-    const { deleteDemoFiles } = await import('../utils/wails')
     const res = await deleteDemoFiles(targets)
     lastDeleteResult.value = res
     selectedPaths.value = []
@@ -263,7 +290,9 @@ const executeDelete = async () => {
 
 const handleClose = () => {
   if (deleting.value) return
-  confirmVisible.value = false
+  if (confirmState.value.visible) {
+    onConfirmModalCancel()
+  }
   emit('close')
 }
 
@@ -276,7 +305,9 @@ watch(
   () => props.visible,
   (isOpen) => {
     if (isOpen) {
-      confirmVisible.value = false
+      if (confirmState.value.visible) {
+        onConfirmModalCancel()
+      }
       selectedPaths.value = []
       lastDeleteResult.value = null
       errorMsg.value = ''
@@ -285,7 +316,9 @@ watch(
       void loadDemos()
     } else {
       scanSeq++
-      confirmVisible.value = false
+      if (confirmState.value.visible) {
+        onConfirmModalCancel()
+      }
       scanning.value = false
     }
   },
@@ -660,16 +693,19 @@ watch(
   </Teleport>
 
   <ConfirmModal
-    :visible="confirmVisible"
-    title="确认删除选中的录像"
-    :message="confirmMessage"
-    detail="配对的 .dem.info 文件也会一起删除。删除操作不会进入回收站，请确认不需要这些录像。"
-    icon="danger"
-    confirm-text="确认删除"
-    cancel-text="取消"
-    :is-danger="true"
-    @confirm="executeDelete"
-    @cancel="confirmVisible = false"
+    :visible="confirmState.visible"
+    :title="confirmState.title"
+    :message="confirmState.message"
+    :detail="confirmState.detail"
+    :icon="confirmState.icon"
+    :confirm-text="confirmState.confirmText"
+    :secondary-text="confirmState.secondaryText"
+    :cancel-text="confirmState.cancelText"
+    :is-danger="confirmState.isDanger"
+    :show-cancel="confirmState.showCancel"
+    @confirm="onConfirmModalConfirm"
+    @secondary="onConfirmModalSecondary"
+    @cancel="onConfirmModalCancel"
   />
 </template>
 

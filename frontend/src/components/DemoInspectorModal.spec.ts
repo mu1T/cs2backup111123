@@ -9,6 +9,7 @@ const wailsMocks = vi.hoisted(() => ({
   scanDemoFiles: vi.fn<() => Promise<DemoScanReport>>(),
   deleteDemoFiles: vi.fn<(relPaths: string[]) => Promise<DemoDeleteResult>>(),
   openDemoFolder: vi.fn<() => Promise<void>>(),
+  isCS2Running: vi.fn<() => Promise<boolean>>(),
 }))
 
 vi.mock('../utils/wails', () => wailsMocks)
@@ -66,6 +67,8 @@ describe('DemoInspectorModal', () => {
     wailsMocks.scanDemoFiles.mockReset()
     wailsMocks.deleteDemoFiles.mockReset()
     wailsMocks.openDemoFolder.mockReset()
+    wailsMocks.isCS2Running.mockReset()
+    wailsMocks.isCS2Running.mockResolvedValue(false)
   })
 
   afterEach(() => {
@@ -377,6 +380,67 @@ describe('DemoInspectorModal', () => {
     resolveScan(makeReport([]))
     await flushPromises()
     expect(isHibernationBlocked.value).toBe(false)
+
+    wrapper.unmount()
+  })
+
+  it('CS2 正在运行时删除录像弹出二次警告确认：取消则中止删除，确认则继续执行', async () => {
+    const items = [
+      demo({
+        name: 'live_match.dem',
+        rel_path: 'replays/live_match.dem',
+        size_bytes: 250 * 1024 * 1024,
+        age_days: 40,
+      }),
+    ]
+    wailsMocks.scanDemoFiles
+      .mockResolvedValueOnce(makeReport(items))
+      .mockResolvedValueOnce(makeReport([]))
+    wailsMocks.isCS2Running.mockResolvedValue(true)
+    wailsMocks.deleteDemoFiles.mockResolvedValue({
+      deleted_count: 1,
+      sidecars_deleted: 0,
+      freed_bytes: 250 * 1024 * 1024,
+      skipped_symlinks: 0,
+      deleted_rel_paths: ['replays/live_match.dem'],
+      skipped_rel_paths: [],
+      failed_rel_paths: [],
+    })
+
+    const wrapper = mount(DemoInspectorModal, { props: { visible: true } })
+    await flushPromises()
+
+    // 勾选录像并点击删除 → 第一层删除确认框
+    queryBody('[data-testid="quick-select-all"]')?.click()
+    await wrapper.vm.$nextTick()
+    queryBody('[data-testid="btn-delete-selected-demos"]')?.click()
+    await wrapper.vm.$nextTick()
+    expect(queryBody('.confirm-modal-box')?.textContent).toContain('确认删除选中的录像')
+
+    // 确认删除后触发 CS2 运行守卫二次警告框
+    queryBody('.confirm-modal-box .btn-danger')?.click()
+    await flushPromises()
+    expect(wailsMocks.isCS2Running).toHaveBeenCalledTimes(1)
+    expect(wailsMocks.deleteDemoFiles).not.toHaveBeenCalled()
+    expect(queryBody('.confirm-modal-box')?.textContent).toContain('检测到 CS2 正在运行')
+
+    // 点击取消 → 中止删除，保留勾选
+    queryBody('.confirm-modal-box .btn-cancel')?.click()
+    await flushPromises()
+    expect(wailsMocks.deleteDemoFiles).not.toHaveBeenCalled()
+    expect(queryBody('.confirm-modal-box')).toBeNull()
+
+    // 再次发起删除并确认两层弹窗 → 执行删除并重新扫描
+    queryBody('[data-testid="btn-delete-selected-demos"]')?.click()
+    await wrapper.vm.$nextTick()
+    queryBody('.confirm-modal-box .btn-danger')?.click()
+    await flushPromises()
+    expect(queryBody('.confirm-modal-box')?.textContent).toContain('检测到 CS2 正在运行')
+
+    queryBody('.confirm-modal-box .btn-danger')?.click()
+    await flushPromises()
+    expect(wailsMocks.deleteDemoFiles).toHaveBeenCalledWith(['replays/live_match.dem'])
+    expect(wailsMocks.scanDemoFiles).toHaveBeenCalledTimes(2)
 
     wrapper.unmount()
   })
