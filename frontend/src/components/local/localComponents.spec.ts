@@ -299,27 +299,39 @@ describe('LocalBackupView extracted components', () => {
     wrapper.unmount()
   })
 
-  it('LocalCommandBar disables user-scoped buttons without selected user and emits portable ZIP + command actions', async () => {
+  it('LocalCommandBar disables user-scoped buttons without selected user and emits portable ZIP + profile + command actions', async () => {
     const wrapper = mount(LocalCommandBar, {
-      props: { hasSelectedUser: false, snapshotCount: 3 },
+      props: { hasSelectedUser: false, snapshotCount: 3, netcafeActive: false },
     })
 
     const buttons = wrapper.findAll('.command-bar-btn')
-    expect(buttons).toHaveLength(4)
+    expect(buttons).toHaveLength(7)
     expect(buttons[0].attributes('disabled')).toBeDefined()
     expect(buttons[1].attributes('disabled')).toBeDefined()
-    expect(buttons[2].attributes('disabled')).toBeUndefined()
-    expect(buttons[3].attributes('disabled')).toBeUndefined()
+    expect(wrapper.get('[data-testid="cmd-scene-profiles"]').attributes('disabled')).toBeUndefined()
+    expect(wrapper.get('[data-testid="cmd-smurf-clone"]').attributes('disabled')).toBeUndefined()
+    expect(wrapper.get('[data-testid="cmd-netcafe-mode"]').attributes('disabled')).toBeUndefined()
+    expect(wrapper.get('[data-testid="cmd-export-portable"]').attributes('disabled')).toBeUndefined()
+    expect(wrapper.get('[data-testid="cmd-import-portable"]').attributes('disabled')).toBeUndefined()
     expect(wrapper.find('.command-badge').text()).toBe('3')
+    expect(wrapper.get('[data-testid="cmd-netcafe-mode"]').classes()).not.toContain('is-netcafe-active')
 
-    await wrapper.setProps({ hasSelectedUser: true })
+    await wrapper.setProps({ hasSelectedUser: true, netcafeActive: true })
+    expect(wrapper.get('[data-testid="cmd-netcafe-mode"]').classes()).toContain('is-netcafe-active')
+
     await buttons[0].trigger('click')
     await buttons[1].trigger('click')
+    await wrapper.get('[data-testid="cmd-scene-profiles"]').trigger('click')
+    await wrapper.get('[data-testid="cmd-smurf-clone"]').trigger('click')
+    await wrapper.get('[data-testid="cmd-netcafe-mode"]').trigger('click')
     await wrapper.get('[data-testid="cmd-export-portable"]').trigger('click')
     await wrapper.get('[data-testid="cmd-import-portable"]').trigger('click')
 
     expect(wrapper.emitted('open-text-editor')).toHaveLength(1)
     expect(wrapper.emitted('open-snapshots')).toHaveLength(1)
+    expect(wrapper.emitted('open-scene-profiles')).toHaveLength(1)
+    expect(wrapper.emitted('open-smurf-clone')).toHaveLength(1)
+    expect(wrapper.emitted('open-netcafe-mode')).toHaveLength(1)
     expect(wrapper.emitted('export-portable')).toHaveLength(1)
     expect(wrapper.emitted('import-portable')).toHaveLength(1)
     wrapper.unmount()

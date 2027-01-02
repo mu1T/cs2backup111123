@@ -16,6 +16,9 @@ import SnapshotsModal from '../components/local/SnapshotsModal.vue'
 import LaunchOptionsModal from '../components/local/LaunchOptionsModal.vue'
 import SwitchAccountModal from '../components/local/SwitchAccountModal.vue'
 import PortableExportModal from '../components/local/PortableExportModal.vue'
+import SceneProfilesModal from '../components/profiles/SceneProfilesModal.vue'
+import SmurfCloneModal from '../components/profiles/SmurfCloneModal.vue'
+import NetcafeSessionModal from '../components/profiles/NetcafeSessionModal.vue'
 import { useLocalBackupWorkbench } from '../components/local/useLocalBackupWorkbench'
 
 const props = defineProps<{
@@ -158,6 +161,40 @@ const {
   closePortableExportModal,
   handleSubmitPortableExport,
   handleImportPortable,
+  sceneModalVisible,
+  scenePresets,
+  sceneProfiles,
+  scenesLoading,
+  profilesBusy,
+  sceneError,
+  sceneSaveSeq,
+  sceneLastApplyResult,
+  loadSceneProfiles,
+  openSceneModal,
+  closeSceneModal,
+  clearSceneResult,
+  handleSaveSceneProfile,
+  handleApplySceneProfile,
+  handleDeleteSceneProfile,
+  smurfModalVisible,
+  smurfBusy,
+  smurfError,
+  smurfLastCloneResult,
+  openSmurfModal,
+  closeSmurfModal,
+  handleResetSmurfResult,
+  handleExecuteSmurfClone,
+  netcafeModalVisible,
+  netcafeStatus,
+  netcafeBusy,
+  netcafeError,
+  netcafeLastExitResult,
+  openNetcafeModal,
+  closeNetcafeModal,
+  handleDismissNetcafeSummary,
+  handlePickNetcafeZip,
+  handleEnterNetcafe,
+  handleRequestExitNetcafe,
   snapshots,
   snapshotsLoading,
   newSnapshotNote,
@@ -279,8 +316,19 @@ const {
         :quick-cfg-files="quickCfgFiles"
         :cfg-scanning="cfgScanning"
         :can-rollback-game-cfg="canRollbackGameCFG"
+        :users="users"
+        :netcafe-status="netcafeStatus"
+        :netcafe-exit-result="netcafeLastExitResult"
+        :netcafe-busy="netcafeBusy"
+        :netcafe-error="netcafeError"
         @open-text-editor="(filename, scope) => openTextEditor(filename, scope)"
         @open-snapshots="openSnapshotsModal"
+        @open-scene-profiles="openSceneModal"
+        @open-smurf-clone="openSmurfModal"
+        @open-netcafe-mode="openNetcafeModal"
+        @exit-netcafe="() => handleRequestExitNetcafe()"
+        @exit-netcafe-skip-lo="() => handleRequestExitNetcafe({ skipLaunchOptions: true })"
+        @dismiss-netcafe-summary="handleDismissNetcafeSummary"
         @export-portable="openPortableExportModal"
         @import-portable="handleImportPortable"
         @switch-account="handleSwitchAccount"
@@ -453,6 +501,56 @@ const {
       :exporting="portableBusy"
       @submit="handleSubmitPortableExport"
       @close="closePortableExportModal"
+    />
+
+    <!-- Wave 2 B2: Scene Profiles Modal -->
+    <SceneProfilesModal
+      :visible="sceneModalVisible"
+      :profiles="sceneProfiles"
+      :presets="scenePresets"
+      :users="users"
+      :selected-account-id="selectedAccountId"
+      :loading="scenesLoading"
+      :busy="profilesBusy"
+      :error-msg="sceneError"
+      :save-seq="sceneSaveSeq"
+      :last-apply-result="sceneLastApplyResult"
+      @close="closeSceneModal"
+      @refresh="loadSceneProfiles"
+      @save="handleSaveSceneProfile"
+      @apply="handleApplySceneProfile"
+      @delete="handleDeleteSceneProfile"
+      @clear-result="clearSceneResult"
+    />
+
+    <!-- Wave 2 B2: Smurf Clone Wizard Modal -->
+    <SmurfCloneModal
+      :visible="smurfModalVisible"
+      :users="users"
+      :backed-up-accounts="backedUpAccounts"
+      :selected-account-id="selectedAccountId"
+      :busy="smurfBusy"
+      :error-msg="smurfError"
+      :result="smurfLastCloneResult"
+      @close="closeSmurfModal"
+      @execute="handleExecuteSmurfClone"
+      @reset-result="handleResetSmurfResult"
+    />
+
+    <!-- Wave 2 B2: Netcafe Temp Session Modal -->
+    <NetcafeSessionModal
+      :visible="netcafeModalVisible"
+      :status="netcafeStatus"
+      :users="users"
+      :backed-up-accounts="backedUpAccounts"
+      :remote-backups="remoteBackups"
+      :selected-account-id="selectedAccountId"
+      :busy="netcafeBusy"
+      :error-msg="netcafeError"
+      :pick-zip="handlePickNetcafeZip"
+      @close="closeNetcafeModal"
+      @enter="handleEnterNetcafe"
+      @exit="handleRequestExitNetcafe"
     />
 
     <!-- Restore Source Modal -->

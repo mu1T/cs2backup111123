@@ -27,6 +27,7 @@ import { useBackup, type RestoreSourcePayload } from '../../composables/useBacku
 import { useSnapshots } from '../../composables/useSnapshots'
 import { useAccounts } from '../../composables/useAccounts'
 import { useModals } from '../../composables/useModals'
+import { useSceneProfiles } from '../../composables/useSceneProfiles'
 import { useHibernationGuard } from '../../utils/hibernation'
 import { useLocalBackupPortable } from './useLocalBackupPortable'
 
@@ -162,6 +163,7 @@ export function useLocalBackupWorkbench(opts: UseLocalBackupWorkbenchOptions) {
       await loadBackedUpAccounts()
       await loadCfgFiles()
       await loadCrosshairSummary(selectedAccountId.value)
+      await loadNetcafeStatus()
       if (selectedAccountId.value && selectedAccountId.value !== 'game_cfg') {
         await loadViewmodelSummary(selectedAccountId.value)
         await loadConfigOverview(selectedAccountId.value)
@@ -452,6 +454,65 @@ export function useLocalBackupWorkbench(opts: UseLocalBackupWorkbenchOptions) {
     reloadBackedUpAccounts: loadBackedUpAccounts,
   })
 
+  // Wave 2 Track B2: 多场景方案 / 一键克隆到小号 / 网吧无痕临时模式
+  const {
+    sceneModalVisible,
+    scenePresets,
+    sceneProfiles,
+    scenesLoading,
+    profilesBusy,
+    sceneError,
+    sceneSaveSeq,
+    lastApplyResult: sceneLastApplyResult,
+    loadSceneProfiles,
+    openSceneModal,
+    closeSceneModal,
+    clearSceneResult,
+    saveScene: handleSaveSceneProfile,
+    applyScene: handleApplySceneProfile,
+    deleteScene: handleDeleteSceneProfile,
+    smurfModalVisible,
+    smurfBusy,
+    smurfError,
+    lastCloneResult: smurfLastCloneResult,
+    openSmurfModal,
+    closeSmurfModal,
+    resetCloneResult: handleResetSmurfResult,
+    executeSmurfClone: handleExecuteSmurfClone,
+    netcafeModalVisible,
+    netcafeStatus,
+    netcafeBusy,
+    netcafeError,
+    lastExitResult: netcafeLastExitResult,
+    loadNetcafeStatus,
+    openNetcafeModal,
+    closeNetcafeModal,
+    dismissExitSummary: handleDismissNetcafeSummary,
+    pickPortableZip: handlePickNetcafeZip,
+    enterNetcafe: handleEnterNetcafe,
+    requestExitNetcafe: handleRequestExitNetcafe,
+  } = useSceneProfiles({
+    showMessage,
+    logAction: opts.logAction,
+    confirm: (optsConfirm) => showConfirm(optsConfirm),
+    selectedAccountId: () => selectedAccountId.value,
+    reloadAfterMutation: async () => {
+      await loadBackedUpAccounts()
+      await loadGameCFGVersions()
+      await loadCfgFiles()
+      const aid = selectedAccountId.value
+      if (aid && aid !== 'game_cfg') {
+        await loadSnapshots(aid)
+        await checkRollbackStatus()
+        await loadAccountVideoSummary(aid)
+        await loadLaunchOptions(aid)
+        await loadCrosshairSummary(aid)
+        await loadViewmodelSummary(aid)
+        await loadConfigOverview(aid)
+      }
+    },
+  })
+
   // 配置快照：列表、新建、还原、删除、差异比对。
   const snaps = useSnapshots({
     showMessage,
@@ -659,6 +720,8 @@ export function useLocalBackupWorkbench(opts: UseLocalBackupWorkbenchOptions) {
   let unsubscribeUserUpdates: (() => void) | null = null
   let unsubscribeBackupCompleted: (() => void) | null = null
   let unsubscribeBackupUpdated: (() => void) | null = null
+  let unsubscribeProfilesUpdated: (() => void) | null = null
+  let unsubscribeNetcafeUpdated: (() => void) | null = null
 
   const syncExternalBackupChange = async (accountID?: string) => {
     await loadBackedUpAccounts()
@@ -720,12 +783,19 @@ export function useLocalBackupWorkbench(opts: UseLocalBackupWorkbenchOptions) {
     unsubscribeBackupUpdated = onWailsEvent('backup:updated', (accountID?: string) => {
       void syncExternalBackupChange(typeof accountID === 'string' ? accountID : undefined)
     })
+    unsubscribeProfilesUpdated = onWailsEvent('profiles:updated', () => {
+      void loadSceneProfiles()
+    })
+    unsubscribeNetcafeUpdated = onWailsEvent('netcafe:updated', () => {
+      void loadNetcafeStatus()
+    })
     await loadSteamPath()
     await loadBackupPath()
     await loadBackedUpAccounts()
     await loadUsers()
     await loadGameCFGVersions()
     await checkRollbackStatus()
+    await loadNetcafeStatus()
     // 上限是这一版才加的：存量可能远超，先问一次再收敛。
     try {
       await offerPrune(selectedAccountId.value, await getBackupRetention())
@@ -742,6 +812,8 @@ export function useLocalBackupWorkbench(opts: UseLocalBackupWorkbenchOptions) {
     unsubscribeUserUpdates?.()
     unsubscribeBackupCompleted?.()
     unsubscribeBackupUpdated?.()
+    unsubscribeProfilesUpdated?.()
+    unsubscribeNetcafeUpdated?.()
     if (identityTimer) window.clearTimeout(identityTimer)
   })
 
@@ -875,6 +947,41 @@ export function useLocalBackupWorkbench(opts: UseLocalBackupWorkbenchOptions) {
     closePortableExportModal,
     handleSubmitPortableExport,
     handleImportPortable,
+    // Scene Profiles / Smurf Clone / Netcafe Temp Mode
+    sceneModalVisible,
+    scenePresets,
+    sceneProfiles,
+    scenesLoading,
+    profilesBusy,
+    sceneError,
+    sceneSaveSeq,
+    sceneLastApplyResult,
+    loadSceneProfiles,
+    openSceneModal,
+    closeSceneModal,
+    clearSceneResult,
+    handleSaveSceneProfile,
+    handleApplySceneProfile,
+    handleDeleteSceneProfile,
+    smurfModalVisible,
+    smurfBusy,
+    smurfError,
+    smurfLastCloneResult,
+    openSmurfModal,
+    closeSmurfModal,
+    handleResetSmurfResult,
+    handleExecuteSmurfClone,
+    netcafeModalVisible,
+    netcafeStatus,
+    netcafeBusy,
+    netcafeError,
+    netcafeLastExitResult,
+    openNetcafeModal,
+    closeNetcafeModal,
+    handleDismissNetcafeSummary,
+    handlePickNetcafeZip,
+    handleEnterNetcafe,
+    handleRequestExitNetcafe,
     // Snapshots / Diff
     snapshots,
     snapshotsLoading,

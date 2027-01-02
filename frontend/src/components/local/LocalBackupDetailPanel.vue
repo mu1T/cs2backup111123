@@ -3,32 +3,58 @@ import SvgIcon from '../SvgIcon.vue'
 import AccountConfigCard from '../AccountConfigCard.vue'
 import GameCfgCard from '../GameCfgCard.vue'
 import LocalCommandBar from './LocalCommandBar.vue'
-import type { GameCFGFile, UserCardInfo } from '../../types'
+import NetcafeSessionBanner from '../profiles/NetcafeSessionBanner.vue'
+import type {
+  ExitNetcafeResult,
+  GameCFGFile,
+  NetcafeSessionStatus,
+  UserCardInfo,
+} from '../../types'
 import type { AccountSummary } from '../../utils/accountSummary'
 
-defineProps<{
-  selectedUser: UserCardInfo | null
-  isBackedUp: boolean
-  launchOptions: string
-  copySuccessId: string | null
-  copySuccessSteam64: boolean
-  copyOptionsSuccess: boolean
-  actionLoading: boolean
-  canRollbackUser: boolean
-  accountSummary: AccountSummary
-  snapshotCount: number
-  portableBusy: boolean
-  cs2CfgPath: string
-  cfgFiles: GameCFGFile[]
-  cfgSelected: string[]
-  quickCfgFiles: GameCFGFile[]
-  cfgScanning: boolean
-  canRollbackGameCfg: boolean
-}>()
+withDefaults(
+  defineProps<{
+    selectedUser: UserCardInfo | null
+    isBackedUp: boolean
+    launchOptions: string
+    copySuccessId: string | null
+    copySuccessSteam64: boolean
+    copyOptionsSuccess: boolean
+    actionLoading: boolean
+    canRollbackUser: boolean
+    accountSummary: AccountSummary
+    snapshotCount: number
+    portableBusy: boolean
+    cs2CfgPath: string
+    cfgFiles: GameCFGFile[]
+    cfgSelected: string[]
+    quickCfgFiles: GameCFGFile[]
+    cfgScanning: boolean
+    canRollbackGameCfg: boolean
+    users?: UserCardInfo[]
+    netcafeStatus?: NetcafeSessionStatus | null
+    netcafeExitResult?: ExitNetcafeResult | null
+    netcafeBusy?: boolean
+    netcafeError?: string
+  }>(),
+  {
+    users: () => [],
+    netcafeStatus: null,
+    netcafeExitResult: null,
+    netcafeBusy: false,
+    netcafeError: '',
+  }
+)
 
 const emit = defineEmits<{
   (e: 'open-text-editor', filename?: string, scope?: 'user' | 'game'): void
   (e: 'open-snapshots'): void
+  (e: 'open-scene-profiles'): void
+  (e: 'open-smurf-clone'): void
+  (e: 'open-netcafe-mode'): void
+  (e: 'exit-netcafe'): void
+  (e: 'exit-netcafe-skip-lo'): void
+  (e: 'dismiss-netcafe-summary'): void
   (e: 'export-portable'): void
   (e: 'import-portable'): void
   (e: 'switch-account', user: UserCardInfo): void
@@ -62,12 +88,28 @@ const emit = defineEmits<{
 <template>
   <!-- Detail Panel (Right, flex: 1) -->
   <section class="workbench-detail">
+    <NetcafeSessionBanner
+      :status="netcafeStatus"
+      :exit-result="netcafeExitResult"
+      :users="users"
+      :busy="netcafeBusy"
+      :error-msg="netcafeError"
+      @exit="emit('exit-netcafe')"
+      @exit-skip-launch-options="emit('exit-netcafe-skip-lo')"
+      @open-detail="emit('open-netcafe-mode')"
+      @dismiss-summary="emit('dismiss-netcafe-summary')"
+    />
+
     <LocalCommandBar
       :has-selected-user="Boolean(selectedUser)"
       :snapshot-count="snapshotCount"
       :portable-busy="portableBusy"
+      :netcafe-active="Boolean(netcafeStatus?.active)"
       @open-text-editor="() => emit('open-text-editor', undefined, 'user')"
       @open-snapshots="emit('open-snapshots')"
+      @open-scene-profiles="emit('open-scene-profiles')"
+      @open-smurf-clone="emit('open-smurf-clone')"
+      @open-netcafe-mode="emit('open-netcafe-mode')"
       @export-portable="emit('export-portable')"
       @import-portable="emit('import-portable')"
     />
