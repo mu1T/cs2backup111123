@@ -36,15 +36,54 @@ type ConfigData struct {
 	Extra     map[string]interface{} `json:"-"`
 }
 
-// CacheManager manages config/user_cache.json, config/user_notes.json, and delegates
-// config/config.json access to a shared ConfigStore.
+// Account tag constraints persisted in config/user_tags.json.
+const (
+	MaxTagsPerAccount = 6
+	MaxTagRunes       = 16
+)
+
+// NormalizeTags trims whitespace, truncates each tag to MaxTagRunes runes,
+// deduplicates case-insensitively (preserving first-seen casing), and caps
+// the list at MaxTagsPerAccount entries. Always returns a non-nil slice.
+func NormalizeTags(tags []string) []string {
+	out := make([]string, 0, len(tags))
+	seen := make(map[string]struct{}, len(tags))
+	for _, raw := range tags {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		runes := []rune(trimmed)
+		if len(runes) > MaxTagRunes {
+			trimmed = strings.TrimSpace(string(runes[:MaxTagRunes]))
+			if trimmed == "" {
+				continue
+			}
+		}
+		key := strings.ToLower(trimmed)
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, trimmed)
+		if len(out) >= MaxTagsPerAccount {
+			break
+		}
+	}
+	return out
+}
+
+// CacheManager manages config/user_cache.json, config/user_notes.json,
+// config/user_tags.json, and delegates config/config.json access to a shared ConfigStore.
 type CacheManager struct {
 	mu            sync.RWMutex
 	configDir     string
 	userCache     map[string]CachedUser
 	userNotes     map[string]string
+	userTags      map[string][]string
 	userCachePath string
 	userNotesPath string
+	userTagsPath  string
 	cfgStore      *store.ConfigStore
 }
 
@@ -73,13 +112,16 @@ func NewCacheManagerWithStore(configDir string, cfgStore *store.ConfigStore) (*C
 		configDir:     configDir,
 		userCache:     make(map[string]CachedUser),
 		userNotes:     make(map[string]string),
+		userTags:      make(map[string][]string),
 		userCachePath: filepath.Join(configDir, "user_cache.json"),
 		userNotesPath: filepath.Join(configDir, "user_notes.json"),
+		userTagsPath:  filepath.Join(configDir, "user_tags.json"),
 		cfgStore:      cfgStore,
 	}
 
 	_ = cm.loadUserCache()
 	_ = cm.loadUserNotes()
+	_ = cm.loadUserTags()
 
 	return cm, nil
 }
@@ -154,6 +196,42 @@ func (cm *CacheManager) saveUserNotesLocked() error {
 		return err
 	}
 	_, werr := atomicfile.Write(cm.userNotesPath, data, atomicfile.Options{Mode: 0o644})
+	return werr
+}
+
+func (cm *CacheManager) loadUserTags() error {
+	cm.mu.Lock()
+	defer cm.mu.Unlock()
+
+	data, err := os.ReadFile(cm.userTagsPath)
+	if err != nil {
+		return err
+	}
+
+	var m map[string][]string
+	if err := json.Unmarshal(data, &m); err != nil {
+		return err
+	}
+	cleaned := make(map[string][]string, len(m))
+	for id, rawTags := range m {
+		if strings.TrimSpace(id) == "" {
+			continue
+		}
+		norm := NormalizeTags(rawTags)
+		if len(norm) > 0 {
+			cleaned[id] = norm
+		}
+	}
+	cm.userTags = cleaned
+	return nil
+}
+
+func (cm *CacheManager) saveUserTagsLocked() error {
+	data, err := json.MarshalIndent(cm.userTags, "", "  ")
+	if err != nil {
+		return err
+	}
+	_, werr := atomicfile.Write(cm.userTagsPath, data, atomicfile.Options{Mode: 0o644})
 	return werr
 }
 
@@ -246,6 +324,46 @@ func (cm *CacheManager) SetNote(accountID, note string) error {
 	}
 
 	return cm.saveUserNotesLocked()
+}
+
+// GetTags retrieves the custom tags for an Account ID. Always returns a non-nil copy.
+func (cm *CacheManager) GetTags(accountID string) []string {
+	cm.mu.RLock()
+	defer cm.mu.RUnlock()
+
+	src := cm.userTags[accountID]
+	if len(src) == 0 {
+		return []string{}
+	}
+	out := make([]string, len(src))
+	copy(out, src)
+	return out
+}
+
+// SetTags normalizes and persists custom tags for an Account ID in config/user_tags.json
+// without touching config/user_notes.json. Returns the normalized tags persisted.
+func (cm *CacheManager) SetTags(accountID string, tags []string) ([]string, error) {
+	if strings.TrimSpace(accountID) == "" {
+		return nil, fmt.Errorf("accountID is empty")
+	}
+
+	normalized := NormalizeTags(tags)
+
+	cm.mu.Lock()
+	defer cm.mu.Unlock()
+
+	if len(normalized) == 0 {
+		delete(cm.userTags, accountID)
+	} else {
+		stored := make([]string, len(normalized))
+		copy(stored, normalized)
+		cm.userTags[accountID] = stored
+	}
+
+	if err := cm.saveUserTagsLocked(); err != nil {
+		return nil, err
+	}
+	return normalized, nil
 }
 
 // GetSavedSteamPath reads steam_path from config/config.json.

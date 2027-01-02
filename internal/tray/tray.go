@@ -1,18 +1,112 @@
 package tray
 
-import "encoding/binary"
+import (
+	"encoding/binary"
+	"strings"
+)
+
+const (
+	mfString    = 0x00000000
+	mfGrayed    = 0x00000001
+	mfChecked   = 0x00000008
+	mfPopup     = 0x00000010
+	mfSeparator = 0x00000800
+
+	dynamicMenuIDStart uintptr = 2001
+)
+
+// MenuItem describes a single entry in the native system tray context menu.
+type MenuItem struct {
+	Label     string
+	Disabled  bool
+	Checked   bool
+	Separator bool
+	SubMenu   []MenuItem
+	OnClick   func()
+}
 
 // Options configures the native system tray icon and its callbacks.
 type Options struct {
-	Tooltip   string
-	IconBytes []byte
-	OnShow    func()
-	OnQuit    func()
+	Tooltip      string
+	IconBytes    []byte
+	OnShow       func()
+	OnQuit       func()
+	MenuProvider func() []MenuItem
 }
 
 // Controller manages an active system tray icon lifecycle.
 type Controller interface {
 	Stop()
+}
+
+func defaultMenuItems(opts Options) []MenuItem {
+	return []MenuItem{
+		{Label: "显示主窗口", OnClick: opts.OnShow},
+		{Separator: true},
+		{Label: "退出程序", OnClick: opts.OnQuit},
+	}
+}
+
+// resolveMenuItems returns dynamic items from opts.MenuProvider when configured
+// and non-empty, falling back to the legacy show/quit menu for backward compatibility.
+func resolveMenuItems(opts Options) []MenuItem {
+	if opts.MenuProvider != nil {
+		if items := opts.MenuProvider(); len(items) > 0 {
+			return items
+		}
+	}
+	return defaultMenuItems(opts)
+}
+
+func menuItemFlags(item MenuItem) uintptr {
+	if item.Separator {
+		return mfSeparator
+	}
+	var flags uintptr = mfString
+	if len(item.SubMenu) > 0 {
+		flags |= mfPopup
+	}
+	if item.Disabled {
+		flags |= mfGrayed
+	}
+	if item.Checked {
+		flags |= mfChecked
+	}
+	return flags
+}
+
+// escapeWin32MenuLabel doubles '&' characters so Win32 AppendMenuW displays them
+// literally instead of turning the next character into a mnemonic underline.
+func escapeWin32MenuLabel(label string) string {
+	return strings.ReplaceAll(label, "&", "&&")
+}
+
+type menuDispatchTable struct {
+	nextID    uintptr
+	callbacks map[uintptr]func()
+}
+
+func newMenuDispatchTable() *menuDispatchTable {
+	return &menuDispatchTable{
+		nextID:    dynamicMenuIDStart,
+		callbacks: make(map[uintptr]func()),
+	}
+}
+
+func (d *menuDispatchTable) register(item MenuItem) uintptr {
+	id := d.nextID
+	d.nextID++
+	if !item.Disabled && item.OnClick != nil {
+		d.callbacks[id] = item.OnClick
+	}
+	return id
+}
+
+func (d *menuDispatchTable) lookup(cmd uintptr) func() {
+	if d == nil || cmd == 0 {
+		return nil
+	}
+	return d.callbacks[cmd]
 }
 
 // extractBestICOEntry parses a standard Windows .ico container and returns the

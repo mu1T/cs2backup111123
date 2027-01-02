@@ -59,9 +59,6 @@ const (
 	nifIcon    = 0x00000002
 	nifTip     = 0x00000004
 
-	mfString    = 0x00000000
-	mfSeparator = 0x00000800
-
 	tpmRightButton = 0x0002
 	tpmNoNotify    = 0x0080
 	tpmReturnCmd   = 0x0100
@@ -69,9 +66,6 @@ const (
 	smCxSmIcon     = 49
 	smCySmIcon     = 50
 	idiApplication = 32512
-
-	menuIDShow = 1001
-	menuIDQuit = 1002
 )
 
 type guid struct {
@@ -324,19 +318,54 @@ func (t *windowsTray) removeIcon() {
 	procShellNotifyIconW.Call(nimDelete, uintptr(unsafe.Pointer(&nid)))
 }
 
+func populatePopupMenu(hMenu uintptr, items []MenuItem, dispatch *menuDispatchTable, parentDisabled bool) {
+	for _, item := range items {
+		if item.Separator {
+			procAppendMenuW.Call(hMenu, mfSeparator, 0, 0)
+			continue
+		}
+
+		effective := item
+		if parentDisabled {
+			effective.Disabled = true
+		}
+
+		labelPtr, err := windows.UTF16PtrFromString(escapeWin32MenuLabel(effective.Label))
+		if err != nil {
+			continue
+		}
+
+		flags := menuItemFlags(effective)
+		if len(effective.SubMenu) > 0 {
+			hSub, _, _ := procCreatePopupMenu.Call()
+			if hSub == 0 {
+				continue
+			}
+			populatePopupMenu(hSub, effective.SubMenu, dispatch, effective.Disabled)
+			r, _, _ := procAppendMenuW.Call(hMenu, flags, hSub, uintptr(unsafe.Pointer(labelPtr)))
+			if r == 0 {
+				// Failed to attach submenu to parent; destroy immediately to avoid HMENU leak.
+				procDestroyMenu.Call(hSub)
+			}
+			continue
+		}
+
+		cmdID := dispatch.register(effective)
+		procAppendMenuW.Call(hMenu, flags, cmdID, uintptr(unsafe.Pointer(labelPtr)))
+	}
+}
+
 func (t *windowsTray) showContextMenu() {
 	hMenu, _, _ := procCreatePopupMenu.Call()
 	if hMenu == 0 {
 		return
 	}
+	// DestroyMenu recursively destroys all attached popup submenus.
 	defer procDestroyMenu.Call(hMenu)
 
-	showText, _ := windows.UTF16PtrFromString("显示主窗口")
-	quitText, _ := windows.UTF16PtrFromString("退出程序")
-
-	procAppendMenuW.Call(hMenu, mfString, menuIDShow, uintptr(unsafe.Pointer(showText)))
-	procAppendMenuW.Call(hMenu, mfSeparator, 0, 0)
-	procAppendMenuW.Call(hMenu, mfString, menuIDQuit, uintptr(unsafe.Pointer(quitText)))
+	items := resolveMenuItems(t.opts)
+	dispatch := newMenuDispatchTable()
+	populatePopupMenu(hMenu, items, dispatch, false)
 
 	var pt point
 	procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
@@ -352,16 +381,24 @@ func (t *windowsTray) showContextMenu() {
 	)
 	procPostMessageW.Call(t.hwnd, wmNull, 0, 0)
 
-	switch cmd {
-	case menuIDShow:
-		if t.opts.OnShow != nil {
-			go t.opts.OnShow()
-		}
-	case menuIDQuit:
-		if t.opts.OnQuit != nil {
-			go t.opts.OnQuit()
-		}
+	if fn := dispatch.lookup(cmd); fn != nil {
+		go fn()
 	}
+}
+
+// buildPopupMenuForTest builds a real Win32 HMENU tree (including nested submenus)
+// and immediately destroys it, verifying recursive popup construction and cleanup
+// without displaying any UI.
+func buildPopupMenuForTest(items []MenuItem) (*menuDispatchTable, error) {
+	hMenu, _, err := procCreatePopupMenu.Call()
+	if hMenu == 0 {
+		return nil, fmt.Errorf("CreatePopupMenu failed: %w", err)
+	}
+	defer procDestroyMenu.Call(hMenu)
+
+	dispatch := newMenuDispatchTable()
+	populatePopupMenu(hMenu, items, dispatch, false)
+	return dispatch, nil
 }
 
 // Stop removes the tray icon and cleanly shuts down its Win32 message loop.

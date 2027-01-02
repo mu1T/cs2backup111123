@@ -16,6 +16,7 @@ import (
 func (s *AppService) GetUsers() ([]steam.UserCardInfo, error) {
 	s.mu.RLock()
 	svc := s.steamService
+	bkSvc := s.backupService
 	s.mu.RUnlock()
 	if svc == nil {
 		return nil, fmt.Errorf("steam service not initialized")
@@ -24,6 +25,17 @@ func (s *AppService) GetUsers() ([]steam.UserCardInfo, error) {
 	if err != nil {
 		s.LogWarning(fmt.Sprintf("读取 Steam 用户失败: %v", err))
 		return nil, err
+	}
+
+	for i := range users {
+		if users[i].Tags == nil {
+			users[i].Tags = []string{}
+		}
+		if bkSvc != nil {
+			lastAt, count := bkSvc.GetAccountBackupSummary(users[i].AccountID)
+			users[i].LastBackupAt = lastAt
+			users[i].SnapshotCount = count
+		}
 	}
 
 	// 远程备份只是备份仓库里的一个存档，不是本机 Steam 账号：
@@ -114,6 +126,7 @@ func (s *AppService) buildRemoteUserCard(backupPath, accountID string) steam.Use
 		AccountID: accountID,
 		Username:  displayName,
 		Notes:     notes,
+		Tags:      []string{},
 		IsRecent:  false,
 	}
 }
@@ -132,6 +145,23 @@ func (s *AppService) SaveUserNote(accountID string, note string) error {
 	}
 	s.LogSuccess(fmt.Sprintf("已保存用户备注 [AccountID %s]: %s", accountID, note))
 	return nil
+}
+
+// SaveUserTags normalizes and persists custom tags for an account ID in config/user_tags.json.
+func (s *AppService) SaveUserTags(accountID string, tags []string) ([]string, error) {
+	s.mu.RLock()
+	svc := s.steamService
+	s.mu.RUnlock()
+	if svc == nil {
+		return nil, fmt.Errorf("steam service not initialized")
+	}
+	saved, err := svc.SaveUserTags(accountID, tags)
+	if err != nil {
+		s.LogError(fmt.Sprintf("保存账号标签失败 [AccountID %s]: %v", accountID, err))
+		return nil, err
+	}
+	s.LogSuccess(fmt.Sprintf("已保存账号标签 [AccountID %s]: %s", accountID, strings.Join(saved, ", ")))
+	return saved, nil
 }
 
 // ResolveUserName returns the username for an account ID.

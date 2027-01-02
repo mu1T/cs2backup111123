@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -16,14 +17,31 @@ import (
 
 // UserCardInfo encapsulates complete user information required for frontend cards.
 type UserCardInfo struct {
-	AccountID        string `json:"account_id"`
-	SteamID64        string `json:"steam64"`
-	Username         string `json:"username"`
-	AccountName      string `json:"account_name"`
-	RememberPassword bool   `json:"remember_password"`
-	IsRecent         bool   `json:"is_recent"`
-	AvatarURL        string `json:"avatar_url"`
-	Notes            string `json:"notes"`
+	AccountID        string   `json:"account_id"`
+	SteamID64        string   `json:"steam64"`
+	Username         string   `json:"username"`
+	AccountName      string   `json:"account_name"`
+	RememberPassword bool     `json:"remember_password"`
+	IsRecent         bool     `json:"is_recent"`
+	AvatarURL        string   `json:"avatar_url"`
+	Notes            string   `json:"notes"`
+	Tags             []string `json:"tags"`
+	LastBackupAt     string   `json:"last_backup_at"`
+	SnapshotCount    int      `json:"snapshot_count"`
+}
+
+// QuickSwitchAccount holds lightweight remembered-account metadata for fast
+// system tray menu rendering without loading avatar assets or spawning network fetches.
+type QuickSwitchAccount struct {
+	AccountID        string
+	SteamID64        string
+	AccountName      string
+	PersonaName      string
+	DisplayName      string
+	RememberPassword bool
+	MostRecent       bool
+	IsActive         bool
+	Timestamp        int64
 }
 
 // Service coordinates Steam detection, account scanning, VDF parsing, and cache management.
@@ -215,6 +233,7 @@ func (s *Service) GetUsers() ([]UserCardInfo, error) {
 		}
 
 		notes := s.cacheMgr.GetNote(aidStr)
+		tags := s.cacheMgr.GetTags(aidStr)
 
 		avatarURI, found := s.avatarMgr.GetLocalAvatarDataURI(s64)
 		// 头像和昵称原本是绑在一起抓的：只要头像命中缓存就不再请求。
@@ -232,6 +251,7 @@ func (s *Service) GetUsers() ([]UserCardInfo, error) {
 			IsRecent:         isRecent,
 			AvatarURL:        avatarURI,
 			Notes:            notes,
+			Tags:             tags,
 		}
 
 		if isRecent && activeCard == nil {
@@ -260,6 +280,135 @@ func (s *Service) GetUsers() ([]UserCardInfo, error) {
 // SaveUserNote persists custom user notes for an account ID.
 func (s *Service) SaveUserNote(accountID string, note string) error {
 	return s.cacheMgr.SetNote(accountID, note)
+}
+
+// SaveUserTags normalizes and persists custom tags for an account ID in config/user_tags.json.
+func (s *Service) SaveUserTags(accountID string, tags []string) ([]string, error) {
+	return s.cacheMgr.SetTags(accountID, tags)
+}
+
+// GetUserTags returns the persisted tags for an account ID (always non-nil).
+func (s *Service) GetUserTags(accountID string) []string {
+	return s.cacheMgr.GetTags(accountID)
+}
+
+func (s *Service) loadLoginUsersLocal(steamPath string) map[uint32]*LoginUserInfo {
+	if steamPath == "" {
+		return nil
+	}
+	vdfCandidates := []string{
+		filepath.Join(steamPath, "config", "loginusers.vdf"),
+		filepath.Join(steamPath, "userdata", "0", "config", "loginusers.vdf"),
+	}
+	for _, vdfPath := range vdfCandidates {
+		if _, err := os.Stat(vdfPath); err == nil {
+			if users, err := ParseLoginUsersFile(vdfPath); err == nil {
+				return users
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Service) resolveLocalDisplayName(steamPath, aidStr string, lu *LoginUserInfo) string {
+	entry, hasEntry := s.cacheMgr.GetUsernameEntry(aidStr)
+	if hasEntry && entry.Source == UsernameSourceXML && entry.Username != "" {
+		return entry.Username
+	}
+	if lu != nil && strings.TrimSpace(lu.PersonaName) != "" {
+		return strings.TrimSpace(lu.PersonaName)
+	}
+	if steamPath != "" {
+		if local := strings.TrimSpace(ReadLocalPersonaName(steamPath, aidStr)); local != "" {
+			return local
+		}
+	}
+	if hasEntry && entry.Username != "" {
+		return entry.Username
+	}
+	if lu != nil && strings.TrimSpace(lu.AccountName) != "" {
+		return strings.TrimSpace(lu.AccountName)
+	}
+	return aidStr
+}
+
+// GetCachedDisplayName returns the best locally known display name for an account ID
+// without issuing any network requests.
+func (s *Service) GetCachedDisplayName(accountID string) string {
+	aidStr := strings.TrimSpace(accountID)
+	if aidStr == "" {
+		return ""
+	}
+	steamPath := s.GetSteamPath()
+	var lu *LoginUserInfo
+	if parsed, err := strconv.ParseUint(aidStr, 10, 32); err == nil {
+		if users := s.loadLoginUsersLocal(steamPath); users != nil {
+			lu = users[uint32(parsed)]
+		}
+	}
+	return s.resolveLocalDisplayName(steamPath, aidStr, lu)
+}
+
+// GetQuickSwitchCandidates returns remembered-password accounts ordered by active first,
+// then most recent login timestamp descending, capped at limit (if limit > 0).
+// Purely local and fast — safe to invoke on system tray right-click.
+func (s *Service) GetQuickSwitchCandidates(limit int) []QuickSwitchAccount {
+	steamPath := s.GetSteamPath()
+	if steamPath == "" {
+		return []QuickSwitchAccount{}
+	}
+
+	loginUsers := s.loadLoginUsersLocal(steamPath)
+	if len(loginUsers) == 0 {
+		return []QuickSwitchAccount{}
+	}
+
+	activeID := s.GetActiveAccountID()
+	candidates := make([]QuickSwitchAccount, 0, len(loginUsers))
+
+	for aid, lu := range loginUsers {
+		if lu == nil || !lu.RememberPassword {
+			continue
+		}
+		aidStr := strconv.FormatUint(uint64(aid), 10)
+		isActive := false
+		if activeID != "" {
+			isActive = aidStr == activeID
+		} else {
+			isActive = lu.MostRecent
+		}
+		candidates = append(candidates, QuickSwitchAccount{
+			AccountID:        aidStr,
+			SteamID64:        strconv.FormatUint(lu.SteamID64, 10),
+			AccountName:      strings.TrimSpace(lu.AccountName),
+			PersonaName:      strings.TrimSpace(lu.PersonaName),
+			DisplayName:      s.resolveLocalDisplayName(steamPath, aidStr, lu),
+			RememberPassword: true,
+			MostRecent:       lu.MostRecent,
+			IsActive:         isActive,
+			Timestamp:        lu.Timestamp,
+		})
+	}
+
+	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].IsActive != candidates[j].IsActive {
+			return candidates[i].IsActive
+		}
+		if candidates[i].MostRecent != candidates[j].MostRecent {
+			return candidates[i].MostRecent
+		}
+		if candidates[i].Timestamp != candidates[j].Timestamp {
+			return candidates[i].Timestamp > candidates[j].Timestamp
+		}
+		ai, _ := strconv.ParseUint(candidates[i].AccountID, 10, 32)
+		aj, _ := strconv.ParseUint(candidates[j].AccountID, 10, 32)
+		return ai < aj
+	})
+
+	if limit > 0 && len(candidates) > limit {
+		candidates = candidates[:limit]
+	}
+	return candidates
 }
 
 // ResolveUserName resolves the human-readable username for an account ID from cache, VDF, or community.
