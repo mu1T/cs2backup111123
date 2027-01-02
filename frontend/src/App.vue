@@ -32,9 +32,18 @@ import {
 } from './utils/wails'
 
 // 运行宿主：Wails 桌面端呈现完整工作台；局域网浏览器访问时呈现轻量共享中心（ADR-0004）
-// 开发态（vite dev）默认仍预览桌面工作台，可用 ?mode=share 强制预览共享中心
+// 开发态（vite dev）默认仍预览桌面工作台；本地环回地址（vite preview / 冒烟测试）
+// 支持 ?mode=desktop 预览桌面工作台，?mode=share 强制预览共享中心
 const query = new URLSearchParams(window.location.search)
-const isDesktop = query.get('mode') !== 'share' && (isWailsAvailable() || import.meta.env.DEV)
+const isLoopbackHost =
+  window.location.hostname === '127.0.0.1' ||
+  window.location.hostname === 'localhost' ||
+  window.location.hostname === '[::1]'
+const isDesktop =
+  query.get('mode') !== 'share' &&
+  (isWailsAvailable() ||
+    import.meta.env.DEV ||
+    (isLoopbackHost && query.get('mode') === 'desktop'))
 
 const activeTab = ref<ActiveTab>('local')
 const logs = ref<LogEntry[]>([])
