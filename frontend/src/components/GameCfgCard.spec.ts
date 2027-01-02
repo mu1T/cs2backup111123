@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { mount } from '@vue/test-utils'
 import GameCfgCard from './GameCfgCard.vue'
+import CfgImportModal from './CfgImportModal.vue'
 import type { GameCFGFile } from '../types'
 
 const file = (name: string, source: GameCFGFile['source']): GameCFGFile => ({
@@ -17,6 +18,7 @@ const FILES = [file('autoexec.cfg', 'player'), file('f5eautoexec.cfg', 'fivee')]
 const mountCard = (props: Record<string, unknown> = {}) =>
   mount(GameCfgCard, {
     props: { cs2CfgPath: '', files: [], selected: [], quickFiles: [], ...props },
+    global: { stubs: { Teleport: true } },
   })
 
 describe('GameCfgCard 路径缺失', () => {
@@ -62,15 +64,53 @@ describe('GameCfgCard 正常态', () => {
 
   it('动作按钮抛出对应事件', async () => {
     const wrapper = mountCard(ready)
-    const [backupAll, backupCustom, restore, openDir] = wrapper.findAll('.btn-winui-standard')
-    await backupAll.trigger('click')
-    await backupCustom.trigger('click')
-    await restore.trigger('click')
-    await openDir.trigger('click')
+    const buttons = wrapper.findAll('.btn-winui-standard')
+    const byText = (label: string) => {
+      const found = buttons.find((b) => b.text().includes(label))
+      expect(found, `missing button ${label}`).toBeDefined()
+      return found!
+    }
+    await byText('备份全部').trigger('click')
+    await byText('仅备份自定义').trigger('click')
+    await byText('还原').trigger('click')
+    await byText('打开目录').trigger('click')
     expect(wrapper.emitted('backup-all')).toHaveLength(1)
     expect(wrapper.emitted('backup-custom')).toHaveLength(1)
     expect(wrapper.emitted('restore')).toHaveLength(1)
     expect(wrapper.emitted('open-dir')).toHaveLength(1)
+  })
+
+  it('点「导入 CFG / 片段」打开托管的导入弹窗，导入完成后触发 refresh 刷新列表', async () => {
+    const wrapper = mountCard(ready)
+    const modal = wrapper.findComponent(CfgImportModal)
+    expect(modal.exists()).toBe(true)
+    expect(modal.props('visible')).toBe(false)
+
+    await wrapper.find('[data-testid="game-cfg-import-btn"]').trigger('click')
+    expect(modal.props('visible')).toBe(true)
+
+    modal.vm.$emit('imported', {
+      autoexec_path: 'C:\\Steam\\game\\csgo\\cfg\\autoexec.cfg',
+      created: false,
+      applied_count: 2,
+      skipped_count: 0,
+      stripped_count: 0,
+      applied_categories: ['viewmodel'],
+      applied_items: [],
+      cs2_running: false,
+      changes: [],
+      warnings: [],
+    })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.emitted('refresh')).toHaveLength(1)
+    // 保持弹窗打开让用户看到写入结果与提示
+    expect(modal.props('visible')).toBe(true)
+
+    modal.vm.$emit('close')
+    await wrapper.vm.$nextTick()
+    expect(modal.props('visible')).toBe(false)
+
+    wrapper.unmount()
   })
 
   it('快速编辑 chips 按文件名抛出 edit-file', async () => {

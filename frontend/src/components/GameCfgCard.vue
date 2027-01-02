@@ -1,12 +1,14 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 /**
  * 游戏通用配置卡片（game/csgo/cfg）。
  *
- * 只负责展示与事件上抛：文件清单、勾选集合、加载态、扫描动作全部由父级视图持有，
- * 这里不碰绑定层，也不自己扫描目录。
+ * 展示与操作由父级视图持有；外部 CFG / 片段安全导入弹窗托管在卡片内部，
+ * 导入成功后通过 refresh 事件通知父级刷新文件列表。
  */
 import SvgIcon from './SvgIcon.vue'
 import CfgFilePicker from './CfgFilePicker.vue'
+import CfgImportModal from './CfgImportModal.vue'
 import type { GameCFGFile } from '../types'
 
 withDefaults(
@@ -26,7 +28,7 @@ withDefaults(
   }
 )
 
-defineEmits<{
+const emit = defineEmits<{
   (e: 'backup-all'): void
   (e: 'backup-custom'): void
   (e: 'restore'): void
@@ -41,6 +43,12 @@ defineEmits<{
   (e: 'refresh'): void
   (e: 'backup-checked'): void
 }>()
+
+const importModalOpen = ref(false)
+
+const handleCfgImported = () => {
+  emit('refresh')
+}
 </script>
 
 <template>
@@ -87,6 +95,16 @@ defineEmits<{
       >
         <SvgIcon name="restore" size="14" />
         <span>还原</span>
+      </button>
+      <button
+        class="btn-winui-standard"
+        :disabled="actionLoading || !cs2CfgPath"
+        title="粘贴控制台片段或选择外部 .cfg，按分类安全勾选写入 autoexec.cfg"
+        data-testid="game-cfg-import-btn"
+        @click="importModalOpen = true"
+      >
+        <SvgIcon name="file-up" size="14" />
+        <span>导入 CFG / 片段</span>
       </button>
       <button
         v-if="canRollback"
@@ -148,6 +166,12 @@ defineEmits<{
       @select-player="$emit('select-player')"
       @refresh="$emit('refresh')"
       @backup="$emit('backup-checked')"
+    />
+
+    <CfgImportModal
+      :visible="importModalOpen"
+      @close="importModalOpen = false"
+      @imported="handleCfgImported"
     />
   </div>
 </template>
