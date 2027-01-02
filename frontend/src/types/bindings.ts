@@ -51,6 +51,10 @@ import type {
   ManagedConvarsWriteReport,
   DoctorFixReport,
   UpdateCheckResult,
+  BackupResiduePreview,
+  BackupCleanupResult,
+  SnapshotIntegrityReport,
+  SwitchLaunchConflict,
 } from './index'
 
 export interface AppBindings {
@@ -197,6 +201,10 @@ export interface AppBindings {
   RestoreVersionSelective: (accountID: string, snapshotID: string, categories: string[]) => Promise<RestoreResult>
   PreviewBackupPrune: (accountID: string) => Promise<string[]>
   ApplyBackupPrune: (accountID: string) => Promise<string[]>
+  PreviewBackupCleanup: (minAgeDays: number) => Promise<BackupResiduePreview>
+  CleanBackupResidue: (minAgeDays: number) => Promise<BackupCleanupResult>
+  VerifySnapshotIntegrity: (accountID: string, snapshotID: string) => Promise<SnapshotIntegrityReport>
+  CheckSwitchLaunchConflict: (accountID: string, serverMode: string) => Promise<SwitchLaunchConflict>
   ListGameCFGVersions: () => Promise<string[]>
   RestoreGameCFGVersion: (versionID: string) => Promise<number>
 }

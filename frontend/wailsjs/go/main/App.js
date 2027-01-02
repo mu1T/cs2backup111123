@@ -38,6 +38,14 @@ export function CheckForUpdates() {
   return window['go']['main']['App']['CheckForUpdates']();
 }
 
+export function CheckSwitchLaunchConflict(arg1, arg2) {
+  return window['go']['main']['App']['CheckSwitchLaunchConflict'](arg1, arg2);
+}
+
+export function CleanBackupResidue(arg1) {
+  return window['go']['main']['App']['CleanBackupResidue'](arg1);
+}
+
 export function ClearLogs() {
   return window['go']['main']['App']['ClearLogs']();
 }
@@ -350,6 +358,10 @@ export function OpenReleasePage(arg1) {
   return window['go']['main']['App']['OpenReleasePage'](arg1);
 }
 
+export function PreviewBackupCleanup(arg1) {
+  return window['go']['main']['App']['PreviewBackupCleanup'](arg1);
+}
+
 export function PreviewBackupPrune(arg1) {
   return window['go']['main']['App']['PreviewBackupPrune'](arg1);
 }
@@ -584,4 +596,8 @@ export function ToggleSnapshotPin(arg1, arg2) {
 
 export function UpdateSnapshotNote(arg1, arg2, arg3) {
   return window['go']['main']['App']['UpdateSnapshotNote'](arg1, arg2, arg3);
+}
+
+export function VerifySnapshotIntegrity(arg1, arg2) {
+  return window['go']['main']['App']['VerifySnapshotIntegrity'](arg1, arg2);
 }

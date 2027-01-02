@@ -55,6 +55,26 @@ export namespace app {
 
 export namespace backup {
 	
+	export class BackupCleanupResult {
+	    deleted_files: number;
+	    freed_bytes: number;
+	    skipped_files: number;
+	    deleted_paths: string[];
+	    failed_paths: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new BackupCleanupResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.deleted_files = source["deleted_files"];
+	        this.freed_bytes = source["freed_bytes"];
+	        this.skipped_files = source["skipped_files"];
+	        this.deleted_paths = source["deleted_paths"];
+	        this.failed_paths = source["failed_paths"];
+	    }
+	}
 	export class BackupLaunchOptionsMeta {
 	    account_id: string;
 	    launch_options: string;
@@ -70,6 +90,90 @@ export namespace backup {
 	        this.launch_options = source["launch_options"];
 	        this.launch_options_captured = source["launch_options_captured"];
 	    }
+	}
+	export class BackupResidueGroup {
+	    category: string;
+	    label: string;
+	    file_count: number;
+	    total_bytes: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new BackupResidueGroup(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.category = source["category"];
+	        this.label = source["label"];
+	        this.file_count = source["file_count"];
+	        this.total_bytes = source["total_bytes"];
+	    }
+	}
+	export class BackupResidueItem {
+	    path: string;
+	    name: string;
+	    category: string;
+	    size: number;
+	    modified_at: string;
+	    age_days: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new BackupResidueItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	        this.name = source["name"];
+	        this.category = source["category"];
+	        this.size = source["size"];
+	        this.modified_at = source["modified_at"];
+	        this.age_days = source["age_days"];
+	    }
+	}
+	export class BackupResiduePreview {
+	    total_files: number;
+	    total_bytes: number;
+	    oldest_at: string;
+	    newest_at: string;
+	    min_age_days: number;
+	    skipped_count: number;
+	    groups: BackupResidueGroup[];
+	    items: BackupResidueItem[];
+	
+	    static createFrom(source: any = {}) {
+	        return new BackupResiduePreview(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.total_files = source["total_files"];
+	        this.total_bytes = source["total_bytes"];
+	        this.oldest_at = source["oldest_at"];
+	        this.newest_at = source["newest_at"];
+	        this.min_age_days = source["min_age_days"];
+	        this.skipped_count = source["skipped_count"];
+	        this.groups = this.convertValues(source["groups"], BackupResidueGroup);
+	        this.items = this.convertValues(source["items"], BackupResidueItem);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class DiffLine {
 	    type: string;
@@ -262,6 +366,74 @@ export namespace backup {
 	        this.launch_options = source["launch_options"];
 	        this.launch_options_captured = source["launch_options_captured"];
 	    }
+	}
+	export class SnapshotIntegrityFile {
+	    rel_path: string;
+	    status: string;
+	    expected_prefix?: string;
+	    actual_prefix?: string;
+	    size?: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new SnapshotIntegrityFile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.rel_path = source["rel_path"];
+	        this.status = source["status"];
+	        this.expected_prefix = source["expected_prefix"];
+	        this.actual_prefix = source["actual_prefix"];
+	        this.size = source["size"];
+	    }
+	}
+	export class SnapshotIntegrityReport {
+	    account_id: string;
+	    snapshot_id: string;
+	    healthy: boolean;
+	    total_checked: number;
+	    ok_count: number;
+	    missing_count: number;
+	    tampered_count: number;
+	    extra_count: number;
+	    skipped_count: number;
+	    files: SnapshotIntegrityFile[];
+	
+	    static createFrom(source: any = {}) {
+	        return new SnapshotIntegrityReport(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.account_id = source["account_id"];
+	        this.snapshot_id = source["snapshot_id"];
+	        this.healthy = source["healthy"];
+	        this.total_checked = source["total_checked"];
+	        this.ok_count = source["ok_count"];
+	        this.missing_count = source["missing_count"];
+	        this.tampered_count = source["tampered_count"];
+	        this.extra_count = source["extra_count"];
+	        this.skipped_count = source["skipped_count"];
+	        this.files = this.convertValues(source["files"], SnapshotIntegrityFile);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class UserRollbackInfo {
 	    has_rollback: boolean;
@@ -981,6 +1153,30 @@ export namespace steam {
 	        this.has_sync_record = source["has_sync_record"];
 	        this.summary = source["summary"];
 	        this.guidance = source["guidance"];
+	    }
+	}
+	export class SwitchLaunchConflict {
+	    account_id: string;
+	    requested_mode: string;
+	    existing_flag: string;
+	    existing_mode: string;
+	    has_conflict: boolean;
+	    launch_options: string;
+	    message: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SwitchLaunchConflict(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.account_id = source["account_id"];
+	        this.requested_mode = source["requested_mode"];
+	        this.existing_flag = source["existing_flag"];
+	        this.existing_mode = source["existing_mode"];
+	        this.has_conflict = source["has_conflict"];
+	        this.launch_options = source["launch_options"];
+	        this.message = source["message"];
 	    }
 	}
 	export class UserCardInfo {

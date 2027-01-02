@@ -3,6 +3,7 @@
 import {vcfg} from '../models';
 import {app} from '../models';
 import {version} from '../models';
+import {steam} from '../models';
 import {backup} from '../models';
 import {lan} from '../models';
 import {crosshair} from '../models';
@@ -10,7 +11,6 @@ import {logger} from '../models';
 import {viewmodel} from '../models';
 import {settings} from '../models';
 import {video} from '../models';
-import {steam} from '../models';
 import {fs} from '../models';
 
 export function AddManualDevice(arg1:string,arg2:number):Promise<void>;
@@ -30,6 +30,10 @@ export function BackupUser(arg1:string):Promise<void>;
 export function CheckActiveAccountChanges():Promise<app.ActiveAccountChanges>;
 
 export function CheckForUpdates():Promise<version.UpdateCheckResult>;
+
+export function CheckSwitchLaunchConflict(arg1:string,arg2:string):Promise<steam.SwitchLaunchConflict>;
+
+export function CleanBackupResidue(arg1:number):Promise<backup.BackupCleanupResult>;
 
 export function ClearLogs():Promise<void>;
 
@@ -187,6 +191,8 @@ export function OpenPathInExplorer(arg1:string):Promise<void>;
 
 export function OpenReleasePage(arg1:string):Promise<void>;
 
+export function PreviewBackupCleanup(arg1:number):Promise<backup.BackupResiduePreview>;
+
 export function PreviewBackupPrune(arg1:string):Promise<Array<string>>;
 
 export function ReadConfigFile(arg1:string,arg2:string):Promise<string>;
@@ -304,3 +310,5 @@ export function ToggleLANPin(arg1:boolean):Promise<void>;
 export function ToggleSnapshotPin(arg1:string,arg2:string):Promise<backup.SnapshotInfo>;
 
 export function UpdateSnapshotNote(arg1:string,arg2:string,arg3:string):Promise<backup.SnapshotInfo>;
+
+export function VerifySnapshotIntegrity(arg1:string,arg2:string):Promise<backup.SnapshotIntegrityReport>;

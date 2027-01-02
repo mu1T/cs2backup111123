@@ -86,6 +86,13 @@ import type {
   ManagedConvarsWriteReport,
   DoctorFixReport,
   UpdateCheckResult,
+  BackupResidueItem,
+  BackupResidueGroup,
+  BackupResiduePreview,
+  BackupCleanupResult,
+  SnapshotIntegrityFile,
+  SnapshotIntegrityReport,
+  SwitchLaunchConflict,
 } from './index'
 
 /** 只取数据字段，把方法剔掉。 */
@@ -166,6 +173,13 @@ assertCovers<Covers<ManagedConvarsMutation, vcfg.ManagedConvarsMutation>>()
 assertCovers<Covers<ManagedConvarsWriteReport, vcfg.ManagedConvarsWriteReport>>()
 assertCovers<Covers<DoctorFixReport, vcfg.DoctorFixReport>>()
 assertCovers<Covers<UpdateCheckResult, version.UpdateCheckResult>>()
+assertCovers<Covers<BackupResidueItem, backup.BackupResidueItem>>()
+assertCovers<Covers<BackupResidueGroup, backup.BackupResidueGroup>>()
+assertCovers<Covers<BackupResiduePreview, backup.BackupResiduePreview>>()
+assertCovers<Covers<BackupCleanupResult, backup.BackupCleanupResult>>()
+assertCovers<Covers<SnapshotIntegrityFile, backup.SnapshotIntegrityFile>>()
+assertCovers<Covers<SnapshotIntegrityReport, backup.SnapshotIntegrityReport>>()
+assertCovers<Covers<SwitchLaunchConflict, steam.SwitchLaunchConflict>>()
 
 // 引用一下，避免被判为未使用。
 void assertCovers

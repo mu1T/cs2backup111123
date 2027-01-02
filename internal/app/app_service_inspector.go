@@ -13,6 +13,7 @@ import (
 	"cs2backup/internal/logger"
 	"cs2backup/internal/steam"
 	"cs2backup/internal/vcfg"
+	"cs2backup/internal/video"
 )
 
 // GetAccountConfigProfile resolves the read-only four-layer effective Config Profile
@@ -79,11 +80,103 @@ func (s *AppService) DiagnoseAccountConfig(accountID string) (*vcfg.DoctorReport
 	if accountID != "game_cfg" {
 		cloudStatus = steam.DetectSteamCloudStatus(strings.TrimSpace(s.GetSteamPath()), accountID)
 	}
-	return vcfg.DiagnoseProfile(profile, vcfg.DoctorOptions{
+	report := vcfg.DiagnoseProfile(profile, vcfg.DoctorOptions{
 		GameCFGDir: cfgDir,
 		CS2Running: cs2Running,
 		SteamCloud: cloudStatus,
-	}), nil
+	})
+
+	// Environment check: display-mode compatibility (cs2_video.txt vs real monitor modes)
+	if accountID != "game_cfg" {
+		compat, _ := video.CheckAccountVideoCompatibility(strings.TrimSpace(s.GetSteamPath()), accountID)
+		appendDisplayCompatDoctorCheck(report, compat)
+	}
+
+	// Environment check: Windows mouse settings (Enhance Pointer Precision & 6/11 sensitivity)
+	mouseSettings, mouseErr := currentMouseSettings()
+	mouseCheck, mouseFinding := buildMouseSettingsDoctorCheck(mouseSettings, mouseErr)
+	report.Checks = append(report.Checks, mouseCheck)
+	if mouseFinding != nil {
+		report.Findings = append(report.Findings, *mouseFinding)
+	}
+
+	recomputeDoctorSummary(report)
+	return report, nil
+}
+
+func appendDisplayCompatDoctorCheck(report *vcfg.DoctorReport, compat *video.DisplayModeCompatibility) {
+	if report == nil || compat == nil {
+		return
+	}
+	item := vcfg.DoctorCheckItem{
+		ID:           "display_mode_compat",
+		Category:     vcfg.DoctorCategoryEnvironment,
+		Name:         "显示模式兼容性",
+		ActionKind:   vcfg.DoctorActionNone,
+		ActionTarget: "",
+		Evidence:     []string{},
+	}
+	if compat.ConfiguredWidth > 0 && compat.ConfiguredHeight > 0 {
+		modeStr := fmt.Sprintf("%dx%d", compat.ConfiguredWidth, compat.ConfiguredHeight)
+		if compat.ConfiguredRefresh > 0 {
+			modeStr = fmt.Sprintf("%s @ %dHz", modeStr, compat.ConfiguredRefresh)
+		}
+		item.Evidence = append(item.Evidence, modeStr)
+	}
+
+	switch compat.Status {
+	case video.DisplayCompatWarning:
+		item.Status = vcfg.DoctorSeverityWarning
+		item.Summary = compat.Summary
+		if compat.MaxSupportedRefresh > 0 {
+			item.Evidence = append(item.Evidence, fmt.Sprintf("最高 %dHz", compat.MaxSupportedRefresh))
+		}
+		report.Checks = append(report.Checks, item)
+		report.Findings = append(report.Findings, vcfg.DoctorFinding{
+			ID:           "display_mode_compat",
+			Severity:     vcfg.DoctorSeverityWarning,
+			Category:     vcfg.DoctorCategoryEnvironment,
+			Title:        "视频分辨率或刷新率可能不受显示器支持",
+			Detail:       compat.Detail,
+			Evidence:     item.Evidence,
+			ActionKind:   vcfg.DoctorActionNone,
+			ActionTarget: "",
+		})
+	case video.DisplayCompatOK:
+		item.Status = vcfg.DoctorStatusPass
+		item.Summary = compat.Summary
+		report.Checks = append(report.Checks, item)
+	default:
+		item.Status = vcfg.DoctorStatusInfo
+		item.Summary = compat.Summary
+		report.Checks = append(report.Checks, item)
+	}
+}
+
+func recomputeDoctorSummary(report *vcfg.DoctorReport) {
+	if report == nil {
+		return
+	}
+	warnings := 0
+	suggestions := 0
+	for _, f := range report.Findings {
+		switch f.Severity {
+		case vcfg.DoctorSeverityWarning:
+			warnings++
+		case vcfg.DoctorSeveritySuggestion:
+			suggestions++
+		}
+	}
+	passed := 0
+	for _, c := range report.Checks {
+		if c.Status == vcfg.DoctorStatusPass {
+			passed++
+		}
+	}
+	report.WarningCount = warnings
+	report.SuggestionCount = suggestions
+	report.PassedCount = passed
+	report.Healthy = warnings == 0 && suggestions == 0
 }
 
 // CompareAccountProfiles computes a strictly read-only cross-account Semantic Diff

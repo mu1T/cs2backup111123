@@ -753,6 +753,11 @@ func (a *App) GetTextDiff(textA, textB string) (*backup.DiffResult, error) {
 	return a.appService.GetTextDiff(textA, textB)
 }
 
+// VerifySnapshotIntegrity re-hashes every file inside a snapshot against its manifest file_hashes
+func (a *App) VerifySnapshotIntegrity(accountID, snapshotID string) (*backup.SnapshotIntegrityReport, error) {
+	return a.appService.VerifySnapshotIntegrity(accountID, snapshotID)
+}
+
 // Process Supervisor and Launch Options bindings
 
 // IsSteamRunning checks whether steam.exe or steamwebhelper.exe is running
@@ -795,6 +800,11 @@ func (a *App) SwitchSteamAccountWithOptions(accountName string, launchCS2 bool, 
 // GetLaunchOptions retrieves CS2 launch options for an account
 func (a *App) GetLaunchOptions(accountID string) (string, error) {
 	return a.appService.GetLaunchOptions(accountID)
+}
+
+// CheckSwitchLaunchConflict checks (read-only) whether the account's LaunchOptions conflicts with serverMode
+func (a *App) CheckSwitchLaunchConflict(accountID, serverMode string) (*steam.SwitchLaunchConflict, error) {
+	return a.appService.CheckSwitchLaunchConflict(accountID, serverMode)
 }
 
 // SetLaunchOptions updates CS2 launch options for an account
@@ -1117,6 +1127,16 @@ func (a *App) PreviewBackupPrune(accountID string) ([]string, error) {
 // ApplyBackupPrune 按当前上限收敛历史版本。
 func (a *App) ApplyBackupPrune(accountID string) ([]string, error) {
 	return a.appService.ApplyBackupPrune(accountID)
+}
+
+// PreviewBackupCleanup 预览可清理的 .bak.* 与 deleted_cfg/ 残留备份文件，不删除任何文件。
+func (a *App) PreviewBackupCleanup(minAgeDays int) (*backup.BackupResiduePreview, error) {
+	return a.appService.PreviewBackupCleanup(minAgeDays)
+}
+
+// CleanBackupResidue 安全清理已验证的 .bak.* 与 deleted_cfg/ 残留备份文件。
+func (a *App) CleanBackupResidue(minAgeDays int) (*backup.BackupCleanupResult, error) {
+	return a.appService.CleanBackupResidue(minAgeDays)
 }
 
 // GetBackupRetention 返回每个账号保留的历史版本数。

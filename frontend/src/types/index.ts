@@ -923,3 +923,73 @@ export interface UpdateCheckResult {
   published_at: string
   notes_summary: string
 }
+
+export type BackupResidueCategory = 'deleted_cfg' | 'game_cfg_bak' | 'localconfig_bak'
+
+export interface BackupResidueItem {
+  path: string
+  name: string
+  category: BackupResidueCategory | string
+  size: number
+  modified_at: string
+  age_days: number
+}
+
+export interface BackupResidueGroup {
+  category: BackupResidueCategory | string
+  label: string
+  file_count: number
+  total_bytes: number
+}
+
+export interface BackupResiduePreview {
+  total_files: number
+  total_bytes: number
+  oldest_at: string
+  newest_at: string
+  min_age_days: number
+  skipped_count: number
+  groups: BackupResidueGroup[]
+  items: BackupResidueItem[]
+}
+
+export interface BackupCleanupResult {
+  deleted_files: number
+  freed_bytes: number
+  skipped_files: number
+  deleted_paths: string[]
+  failed_paths: string[]
+}
+
+export type SnapshotIntegrityStatus = 'ok' | 'missing' | 'tampered' | 'extra'
+
+export interface SnapshotIntegrityFile {
+  rel_path: string
+  status: SnapshotIntegrityStatus | string
+  expected_prefix?: string
+  actual_prefix?: string
+  size?: number
+}
+
+export interface SnapshotIntegrityReport {
+  account_id: string
+  snapshot_id: string
+  healthy: boolean
+  total_checked: number
+  ok_count: number
+  missing_count: number
+  tampered_count: number
+  extra_count: number
+  skipped_count: number
+  files: SnapshotIntegrityFile[]
+}
+
+export interface SwitchLaunchConflict {
+  account_id: string
+  requested_mode: string
+  existing_flag: string
+  existing_mode: string
+  has_conflict: boolean
+  launch_options: string
+  message: string
+}

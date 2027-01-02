@@ -150,6 +150,19 @@ func (s *AppService) GetLaunchOptions(accountID string) (string, error) {
 	return svc.GetLaunchOptions(accountID)
 }
 
+// CheckSwitchLaunchConflict checks (read-only) whether the target account's LaunchOptions
+// already contains an opposite -perfectworld / -worldwide flag relative to serverMode.
+func (s *AppService) CheckSwitchLaunchConflict(accountID, serverMode string) (*steam.SwitchLaunchConflict, error) {
+	s.mu.RLock()
+	svc := s.steamService
+	s.mu.RUnlock()
+	if svc == nil {
+		return nil, fmt.Errorf("steam service not initialized")
+	}
+
+	return svc.CheckSwitchLaunchConflict(accountID, serverMode)
+}
+
 // SetLaunchOptions updates CS2 launch options for the specified account ID.
 func (s *AppService) SetLaunchOptions(accountID, options string) error {
 	s.mu.RLock()

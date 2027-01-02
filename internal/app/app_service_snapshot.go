@@ -180,3 +180,29 @@ func (s *AppService) CompareSnapshots(accountID, baseSnapshotID, targetSnapshotI
 func (s *AppService) GetTextDiff(textA, textB string) (*backup.DiffResult, error) {
 	return backup.GetTextDiff(textA, textB)
 }
+
+// VerifySnapshotIntegrity re-hashes every file inside a snapshot against its manifest file_hashes.
+func (s *AppService) VerifySnapshotIntegrity(accountID, snapshotID string) (*backup.SnapshotIntegrityReport, error) {
+	s.mu.RLock()
+	svc := s.backupService
+	s.mu.RUnlock()
+	if svc == nil {
+		return nil, fmt.Errorf("backup service not initialized")
+	}
+
+	s.LogInfo(fmt.Sprintf("正在校验账号 [%s] 快照 [%s] 的 SHA-256 完整性...", accountID, snapshotID))
+	report, err := svc.VerifySnapshotIntegrity(accountID, snapshotID)
+	if err != nil {
+		s.LogError(fmt.Sprintf("校验快照完整性失败 [AccountID %s, ID %s]: %v", accountID, snapshotID, err))
+		return nil, err
+	}
+	if report.Healthy {
+		s.LogSuccess(fmt.Sprintf("快照校验通过 [AccountID %s, ID %s]：共 %d 个文件全部完整", accountID, snapshotID, report.OKCount))
+	} else {
+		s.LogWarning(fmt.Sprintf(
+			"快照校验发现异常 [AccountID %s, ID %s]：完整 %d / 缺失 %d / 损坏 %d / 多余 %d",
+			accountID, snapshotID, report.OKCount, report.MissingCount, report.TamperedCount, report.ExtraCount,
+		))
+	}
+	return report, nil
+}

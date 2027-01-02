@@ -40,6 +40,11 @@ func TestAppService_DiagnoseAccountConfig_IncludesReadOnlySteamCloudCheck(t *tes
 	})
 	defer restoreCS2()
 
+	restoreMouse := SetMouseSettingsProviderForTesting(func() (*MouseSettings, error) {
+		return evaluateMouseSettings("0", "0", "0", "10"), nil
+	})
+	defer restoreMouse()
+
 	if err := os.WriteFile(filepath.Join(cs2CfgDir, "autoexec.cfg"), []byte("sensitivity 1.5\n"), 0o644); err != nil {
 		t.Fatalf("write autoexec: %v", err)
 	}

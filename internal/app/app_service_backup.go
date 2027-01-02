@@ -250,6 +250,45 @@ func (s *AppService) ApplyBackupPrune(accountID string) ([]string, error) {
 	return dropped, nil
 }
 
+// PreviewBackupCleanup 预览可清理的 .bak.* 与 deleted_cfg/ 残留备份文件，不删除任何文件。
+func (s *AppService) PreviewBackupCleanup(minAgeDays int) (*backup.BackupResiduePreview, error) {
+	s.mu.RLock()
+	svc := s.backupService
+	s.mu.RUnlock()
+	if svc == nil {
+		return &backup.BackupResiduePreview{
+			Groups: []backup.BackupResidueGroup{},
+			Items:  []backup.BackupResidueItem{},
+		}, nil
+	}
+	return svc.PreviewBackupCleanup(minAgeDays)
+}
+
+// CleanBackupResidue 安全清理已验证的 .bak.* 与 deleted_cfg/ 残留备份文件（跳过符号链接与非备份文件）。
+func (s *AppService) CleanBackupResidue(minAgeDays int) (*backup.BackupCleanupResult, error) {
+	s.mu.RLock()
+	svc := s.backupService
+	s.mu.RUnlock()
+	if svc == nil {
+		return nil, fmt.Errorf("backup service not initialized")
+	}
+
+	res, err := svc.CleanBackupResidue(minAgeDays)
+	if err != nil {
+		s.LogError(fmt.Sprintf("清理残留备份文件失败: %v", err))
+		return nil, err
+	}
+	if res.DeletedFiles > 0 {
+		s.LogSuccess(fmt.Sprintf("已清理 %d 个残留备份文件，释放 %d 字节", res.DeletedFiles, res.FreedBytes))
+	} else {
+		s.LogInfo("没有需要清理的残留备份文件")
+	}
+	if len(res.FailedPaths) > 0 {
+		s.LogWarning(fmt.Sprintf("有 %d 个残留备份文件清理失败", len(res.FailedPaths)))
+	}
+	return res, nil
+}
+
 // GetBackupRetention 返回每个账号保留的历史版本数。0 表示不清理。
 func (s *AppService) GetBackupRetention() int {
 	s.mu.RLock()
