@@ -19,6 +19,7 @@ import (
 	"cs2backup/internal/atomicfile"
 	"cs2backup/internal/logger"
 	"cs2backup/internal/version"
+	"cs2backup/internal/webdav"
 )
 
 // URLOpenerFunc opens an external HTTPS URL in the OS default browser.
@@ -39,33 +40,96 @@ var (
 	reSteam64ID            = regexp.MustCompile(`\b(7656119)\d{10}\b`)
 	rePinDigits            = regexp.MustCompile(`(?i)(PIN[^\d\r\n]{0,16})\b\d{4,8}\b`)
 	reBearerToken          = regexp.MustCompile(`(?i)(Bearer\s+|token=)[A-Za-z0-9._-]{8,}`)
+	reBasicAuth            = regexp.MustCompile(`(?i)(Basic\s+)[A-Za-z0-9+/=_-]{4,}`)
+	reURLUserinfo          = regexp.MustCompile(`(?i)(https?://)([^/\s"'\\]+)@`)
+	reDPAPICipher          = regexp.MustCompile(`(?i)dpapi:[A-Za-z0-9+/=_-]+`)
+	reSensitiveJSONField   = regexp.MustCompile(`(?i)("(?:encrypted_password|endpoint_url|password)"\s*:\s*")((?:\\.|[^"\\])+)(")`)
 	reAutoLoginUserKV      = regexp.MustCompile(`(?i)(AutoLoginUser["']?\s*[:：=]\s*["']?)([^"'\s\r\n,}]+(?:\s*->\s*[^"'\s\r\n,}]+)?)`)
 	reSwitchAccountLog     = regexp.MustCompile(`(切换 Steam (?:登录)?账号(?:至|失败) \[)([^\]]+)(\])`)
 	reSteamLogTarget       = regexp.MustCompile(`(\[steam\] \()([^)\r\n]+)(\))`)
+	reWebDAVLogTarget      = regexp.MustCompile(`(?i)(\[webdav\] \()([^)\r\n]+)(\))`)
+	reWebDAVURL            = regexp.MustCompile(`(?i)https?://[^\s"'<>)\],}]+`)
+	reWebDAVKV             = regexp.MustCompile(`(?i)((?:endpoint_url|encrypted_password|password|username|user|用户名|密码|地址)["']?\s*[:：=]\s*["']?)([^"'\s\r\n,;)）\]]+(?:\s*->\s*[^"'\s\r\n,;)）\]]+)?)`)
 	reLoginUsersMostRecent = regexp.MustCompile(`(loginusers\.vdf\[)([^\]]+)(\]\.MostRecent)`)
 )
 
+func redactWebDAVText(raw string) string {
+	out := reWebDAVURL.ReplaceAllString(raw, "REDACTED_WEBDAV_URL")
+	out = reWebDAVKV.ReplaceAllString(out, "${1}REDACTED_WEBDAV")
+	return out
+}
+
+func redactWebDAVLogLines(raw string) string {
+	if !strings.Contains(strings.ToLower(raw), "[webdav]") {
+		return raw
+	}
+	lines := strings.Split(raw, "\n")
+	inWebDAVBlock := false
+	for i, line := range lines {
+		trimmed := strings.TrimLeft(line, " \t")
+		lower := strings.ToLower(line)
+		if strings.Contains(lower, "[webdav]") {
+			inWebDAVBlock = true
+			lines[i] = redactWebDAVText(line)
+			continue
+		}
+		if inWebDAVBlock {
+			if strings.HasPrefix(line, "    - ") || strings.HasPrefix(line, "    ...") {
+				lines[i] = redactWebDAVText(line)
+				continue
+			}
+			if strings.HasPrefix(trimmed, "[") || trimmed == "" {
+				inWebDAVBlock = false
+			}
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
 // RedactSensitiveText strips OS usernames in paths, Steam64 IDs, LAN PINs, Steam login names,
-// and auth tokens so exported diagnostic bundles can be safely shared in bug reports.
+// WebDAV credentials/URLs/DPAPI ciphertexts, and auth tokens so exported diagnostic bundles
+// can be safely shared in bug reports.
 func RedactSensitiveText(raw string) string {
 	out := reWinUserPath.ReplaceAllString(raw, "${1}REDACTED_USER")
 	out = reUnixUserPath.ReplaceAllString(out, "${1}REDACTED_USER")
 	out = reSteam64ID.ReplaceAllString(out, "${1}**********")
 	out = rePinDigits.ReplaceAllString(out, "${1}******")
 	out = reBearerToken.ReplaceAllString(out, "${1}REDACTED_TOKEN")
+	out = reBasicAuth.ReplaceAllString(out, "${1}REDACTED_AUTH")
+	out = reURLUserinfo.ReplaceAllString(out, "${1}REDACTED_CREDENTIALS@")
+	out = reDPAPICipher.ReplaceAllString(out, "dpapi:REDACTED_SECRET")
+	out = reSensitiveJSONField.ReplaceAllString(out, "${1}REDACTED_SECRET${3}")
 	out = reAutoLoginUserKV.ReplaceAllString(out, "${1}REDACTED_ACCOUNT")
 	out = reSwitchAccountLog.ReplaceAllString(out, "${1}REDACTED_ACCOUNT${3}")
 	out = reSteamLogTarget.ReplaceAllString(out, "${1}REDACTED_ACCOUNT${3}")
+	out = reWebDAVLogTarget.ReplaceAllString(out, "${1}REDACTED_WEBDAV${3}")
 	out = reLoginUsersMostRecent.ReplaceAllString(out, "${1}REDACTED_ACCOUNT${3}")
+	out = redactWebDAVLogLines(out)
 	return out
+}
+
+func isSensitiveWebDAVKey(key string) bool {
+	lk := strings.ToLower(strings.TrimSpace(key))
+	for _, tok := range []string{"password", "encrypted_password", "endpoint", "url", "username", "user", "auth", "token", "webdav"} {
+		if strings.Contains(lk, tok) {
+			return true
+		}
+	}
+	return false
 }
 
 func sanitizeLogEntriesForDiagnostics(entries []logger.LogEntry) []logger.LogEntry {
 	out := make([]logger.LogEntry, len(entries))
 	for i, e := range entries {
+		isWebDAV := strings.EqualFold(e.Category, "webdav")
 		e.Message = RedactSensitiveText(e.Message)
+		if isWebDAV {
+			e.Message = redactWebDAVText(e.Message)
+		}
 		if strings.EqualFold(e.Category, "steam") && strings.TrimSpace(e.Target) != "" {
 			e.Target = "REDACTED_ACCOUNT"
+		} else if isWebDAV && strings.TrimSpace(e.Target) != "" {
+			e.Target = "REDACTED_WEBDAV"
 		} else {
 			e.Target = RedactSensitiveText(e.Target)
 		}
@@ -73,6 +137,7 @@ func sanitizeLogEntriesForDiagnostics(entries []logger.LogEntry) []logger.LogEnt
 			changes := make([]logger.LogChange, len(e.Changes))
 			for j, c := range e.Changes {
 				isAutoLogin := strings.Contains(strings.ToLower(c.Key), "autologinuser")
+				isWebDAVSensitive := isWebDAV && isSensitiveWebDAVKey(c.Key)
 				c.Key = RedactSensitiveText(c.Key)
 				if isAutoLogin {
 					if strings.TrimSpace(c.OldValue) != "" {
@@ -81,11 +146,25 @@ func sanitizeLogEntriesForDiagnostics(entries []logger.LogEntry) []logger.LogEnt
 					if strings.TrimSpace(c.NewValue) != "" {
 						c.NewValue = "REDACTED_ACCOUNT"
 					}
+				} else if isWebDAVSensitive {
+					if strings.TrimSpace(c.OldValue) != "" {
+						c.OldValue = "REDACTED_WEBDAV"
+					}
+					if strings.TrimSpace(c.NewValue) != "" {
+						c.NewValue = "REDACTED_WEBDAV"
+					}
 				} else {
 					c.OldValue = RedactSensitiveText(c.OldValue)
 					c.NewValue = RedactSensitiveText(c.NewValue)
+					if isWebDAV {
+						c.OldValue = redactWebDAVText(c.OldValue)
+						c.NewValue = redactWebDAVText(c.NewValue)
+					}
 				}
 				c.Note = RedactSensitiveText(c.Note)
+				if isWebDAV {
+					c.Note = redactWebDAVText(c.Note)
+				}
 				changes[j] = c
 			}
 			e.Changes = changes
@@ -211,6 +290,7 @@ func (s *AppService) ExportDiagnosticBundle() (string, error) {
 			"rate_limit":   lanCfg.RateLimit,
 			"bind_address": lanCfg.BindAddress,
 		}
+		sanitizedSettings["webdav_settings"] = webdav.DiagnosticSummary(cfgStore)
 	}
 	if err := addJSON("settings_sanitized.json", sanitizedSettings); err != nil {
 		return "", fmt.Errorf("写入脱敏设置失败: %w", err)

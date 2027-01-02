@@ -13,6 +13,7 @@ import (
 
 	"cs2backup/internal/logger"
 	"cs2backup/internal/testutil"
+	"cs2backup/internal/webdav"
 )
 
 func TestRedactSensitiveText(t *testing.T) {
@@ -242,5 +243,163 @@ func TestDiagnosticRedactionContract(t *testing.T) {
 	}
 	if jsonCount < 4 {
 		t.Fatalf("expected at least 4 JSON files validated in diagnostic bundle, got %d", jsonCount)
+	}
+}
+
+func TestRedactSensitiveTextWebDAVPatterns(t *testing.T) {
+	raw := `{"auth":"Basic dXNlcjpwYXNzMTIz","url":"https://dav_user_88:dav_pass_99@dav.jianguoyun.com/dav","endpoint_url":"https://private-nas.example.com:5006/dav","encrypted_password":"dpapi:AQAAANCMnd8BFdERjHoAwE/Cl+sBAAAA==","password":"PlainWebDAVPassword!","raw_blob":"dpapi:ZZZZ1234+/=="}`
+	got := RedactSensitiveText(raw)
+	for _, leak := range []string{
+		"dXNlcjpwYXNzMTIz",
+		"dav_user_88",
+		"dav_pass_99",
+		"private-nas.example.com",
+		"AQAAANCMnd8BFdERjHoAwE/Cl+sBAAAA==",
+		"PlainWebDAVPassword!",
+		"ZZZZ1234+/==",
+	} {
+		if strings.Contains(got, leak) {
+			t.Errorf("WebDAV secret %q leaked in RedactSensitiveText: %s", leak, got)
+		}
+	}
+	var parsed map[string]string
+	if err := json.Unmarshal([]byte(got), &parsed); err != nil {
+		t.Fatalf("redacted WebDAV JSON is invalid: %v\nredacted=%s", err, got)
+	}
+}
+
+func TestDiagnosticBundleRedactsWebDAVSecrets(t *testing.T) {
+	restoreProtector := webdav.SetSecretProtectorForTesting(appTestSecretProtector{})
+	defer restoreProtector()
+
+	tmp := testutil.TempDir(t)
+	svc := NewAppServiceWithConfigDir(filepath.Join(tmp, "appconfig"))
+
+	if _, err := svc.SaveWebDAVConfig(webdav.SaveConfigRequest{
+		Enabled:     true,
+		EndpointURL: "https://dav.jianguoyun.com/dav/secret-vault",
+		RemotePath:  "/cs2-private-path",
+		Username:    "nutstore_secret_user@example.com",
+		Password:    "UltraSecretAppPass2026!",
+	}); err != nil {
+		t.Fatalf("SaveWebDAVConfig: %v", err)
+	}
+
+	// Simulate synthetic WebDAV logs with credentials, URLs, Basic auth, DPAPI blobs, and structured changes.
+	svc.EmitStructuredLog(
+		logger.LevelError,
+		"webdav",
+		"https://dav.jianguoyun.com/dav/secret-vault",
+		"WebDAV failed Authorization: Basic bmV2ZXJMZWFrOnNlY3JldA== url=https://inline_user:inline_pass@nas.secret.local:5006/dav blob=dpapi:SecretDpapiBlob12345== username=nutstore_secret_user@example.com",
+		[]logger.LogChange{
+			{
+				Kind:     "kv",
+				Action:   "set",
+				Key:      "webdav.endpoint_url",
+				OldValue: "https://old-nas.secret.local/dav",
+				NewValue: "https://dav.jianguoyun.com/dav/secret-vault",
+			},
+			{
+				Kind:     "kv",
+				Action:   "set",
+				Key:      "webdav.username",
+				OldValue: "old_dav_user",
+				NewValue: "nutstore_secret_user@example.com",
+			},
+			{
+				Kind:     "kv",
+				Action:   "set",
+				Key:      "webdav.encrypted_password",
+				OldValue: "dpapi:OldBlob111==",
+				NewValue: "dpapi:NewBlob222==",
+			},
+		},
+	)
+	svc.LogInfo(`raw json leak check {"endpoint_url":"https://another.secret.nas/dav","encrypted_password":"dpapi:JsonBlob333==","password":"JsonPlainPassword444"}`)
+
+	outZip := filepath.Join(tmp, "diag_webdav.zip")
+	svc.SetSaveFilePicker(func(title, defaultFilename, filterDisplay, filterPattern string) (string, error) {
+		return outZip, nil
+	})
+	saved, err := svc.ExportDiagnosticBundle()
+	if err != nil {
+		t.Fatalf("ExportDiagnosticBundle: %v", err)
+	}
+
+	zr, err := zip.OpenReader(saved)
+	if err != nil {
+		t.Fatalf("open diagnostic zip: %v", err)
+	}
+	defer zr.Close()
+
+	forbidden := []string{
+		"dav.jianguoyun.com",
+		"secret-vault",
+		"cs2-private-path",
+		"nutstore_secret_user@example.com",
+		"UltraSecretAppPass2026!",
+		"bmV2ZXJMZWFrOnNlY3JldA==",
+		"inline_user",
+		"inline_pass",
+		"nas.secret.local",
+		"old-nas.secret.local",
+		"another.secret.nas",
+		"old_dav_user",
+		"SecretDpapiBlob12345==",
+		"OldBlob111==",
+		"NewBlob222==",
+		"JsonBlob333==",
+		"JsonPlainPassword444",
+		"APP_ENC:",
+	}
+
+	var settingsRaw []byte
+	for _, f := range zr.File {
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatalf("open %s: %v", f.Name, err)
+		}
+		raw, err := io.ReadAll(rc)
+		_ = rc.Close()
+		if err != nil {
+			t.Fatalf("read %s: %v", f.Name, err)
+		}
+		content := string(raw)
+
+		if strings.HasSuffix(f.Name, ".json") && !json.Valid(raw) {
+			t.Errorf("exported %s is invalid JSON after redaction:\n%s", f.Name, content)
+		}
+		if f.Name == "settings_sanitized.json" {
+			settingsRaw = raw
+		}
+		for _, secret := range forbidden {
+			if strings.Contains(content, secret) {
+				t.Errorf("WebDAV secret %q leaked in %s:\n%s", secret, f.Name, content)
+			}
+		}
+	}
+
+	if len(settingsRaw) == 0 {
+		t.Fatalf("missing settings_sanitized.json in diagnostic bundle")
+	}
+	var settingsDoc map[string]interface{}
+	if err := json.Unmarshal(settingsRaw, &settingsDoc); err != nil {
+		t.Fatalf("unmarshal settings_sanitized.json: %v", err)
+	}
+	wdObj, ok := settingsDoc["webdav_settings"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("expected webdav_settings object in settings_sanitized.json, got %#v", settingsDoc["webdav_settings"])
+	}
+	if len(wdObj) != 3 {
+		t.Fatalf("webdav_settings must contain ONLY enabled, configured, last_sync_at; got %#v", wdObj)
+	}
+	if enabled, ok := wdObj["enabled"].(bool); !ok || !enabled {
+		t.Fatalf("expected webdav_settings.enabled=true, got %#v", wdObj["enabled"])
+	}
+	if configured, ok := wdObj["configured"].(bool); !ok || !configured {
+		t.Fatalf("expected webdav_settings.configured=true, got %#v", wdObj["configured"])
+	}
+	if _, ok := wdObj["last_sync_at"].(string); !ok {
+		t.Fatalf("expected webdav_settings.last_sync_at string, got %#v", wdObj["last_sync_at"])
 	}
 }
