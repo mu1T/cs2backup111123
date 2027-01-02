@@ -1,7 +1,26 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { resetEscapeStackForTesting } from '../../utils/modalStack'
-import type { SnapshotInfo, UserCardInfo } from '../../types'
+import type { SnapshotInfo, SwitchLaunchConflict, UserCardInfo } from '../../types'
+
+const wailsMocks = vi.hoisted(() => ({
+  checkSwitchLaunchConflict: vi.fn(async (accountID: string, serverMode: string): Promise<SwitchLaunchConflict> => ({
+    account_id: accountID,
+    requested_mode: serverMode,
+    existing_flag: '',
+    existing_mode: '',
+    has_conflict: false,
+    launch_options: '',
+    message: '',
+  })),
+  verifySnapshotIntegrity: vi.fn(),
+}))
+
+vi.mock('../../utils/wails', () => ({
+  checkSwitchLaunchConflict: wailsMocks.checkSwitchLaunchConflict,
+  verifySnapshotIntegrity: wailsMocks.verifySnapshotIntegrity,
+}))
+
 import LocalToastStack from './LocalToastStack.vue'
 import AccountMasterPanel from './AccountMasterPanel.vue'
 import LocalCommandBar from './LocalCommandBar.vue'
@@ -50,6 +69,19 @@ function pressEscape() {
 describe('LocalBackupView extracted components', () => {
   beforeEach(() => {
     resetEscapeStackForTesting()
+    wailsMocks.checkSwitchLaunchConflict.mockReset()
+    wailsMocks.checkSwitchLaunchConflict.mockImplementation(
+      async (accountID: string, serverMode: string): Promise<SwitchLaunchConflict> => ({
+        account_id: accountID,
+        requested_mode: serverMode,
+        existing_flag: '',
+        existing_mode: '',
+        has_conflict: false,
+        launch_options: '',
+        message: '',
+      })
+    )
+    wailsMocks.verifySnapshotIntegrity.mockReset()
   })
 
   it('LocalToastStack renders messages and emits dismiss events', async () => {
@@ -319,6 +351,153 @@ describe('LocalBackupView extracted components', () => {
     expect(wrapper.emitted('confirm')?.[1]).toEqual([
       { launchCS2: false, serverMode: '' },
     ])
+
+    wrapper.unmount()
+  })
+
+  it('SwitchAccountModal warns non-blockingly on launch server conflict and clears on toggle or default mode', async () => {
+    wailsMocks.checkSwitchLaunchConflict.mockResolvedValueOnce({
+      account_id: '123456',
+      requested_mode: 'perfectworld',
+      existing_flag: '-worldwide',
+      existing_mode: 'worldwide',
+      has_conflict: true,
+      launch_options: '-worldwide -freq 240',
+      message: 'conflict',
+    })
+
+    const wrapper = mount(SwitchAccountModal, {
+      props: {
+        visible: true,
+        targetUser: sampleUser,
+        loading: false,
+        defaultLaunchCS2: true,
+        defaultLaunchServer: 'perfectworld',
+      },
+    })
+    await flushPromises()
+
+    expect(wailsMocks.checkSwitchLaunchConflict).toHaveBeenCalledWith('123456', 'perfectworld')
+    const banner = wrapper.get('[data-testid="switch-launch-conflict-banner"]')
+    expect(banner.text()).toContain('localconfig.vdf')
+    expect(banner.text()).toContain('-worldwide')
+    expect(banner.text()).toContain('-perfectworld')
+
+    // Warning is strictly non-blocking: confirm button stays enabled and emits confirm
+    const confirmBtn = wrapper.get('[data-testid="switch-confirm-btn"]')
+    expect(confirmBtn.attributes('disabled')).toBeUndefined()
+    await confirmBtn.trigger('click')
+    expect(wrapper.emitted('confirm')?.[0]).toEqual([
+      { launchCS2: true, serverMode: 'perfectworld' },
+    ])
+
+    // Switching to serverMode === '' clears banner without extra backend call
+    wailsMocks.checkSwitchLaunchConflict.mockClear()
+    await wrapper.get('[data-testid="switch-server-default"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="switch-launch-conflict-banner"]').exists()).toBe(false)
+    expect(wailsMocks.checkSwitchLaunchConflict).not.toHaveBeenCalled()
+
+    // Switching back to worldwide with conflict shows banner again, then unchecking launchCS2 clears it
+    wailsMocks.checkSwitchLaunchConflict.mockResolvedValueOnce({
+      account_id: '123456',
+      requested_mode: 'worldwide',
+      existing_flag: '-perfectworld',
+      existing_mode: 'perfectworld',
+      has_conflict: true,
+      launch_options: '-perfectworld',
+      message: 'conflict',
+    })
+    await wrapper.get('[data-testid="switch-server-worldwide"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="switch-launch-conflict-banner"]').text()).toContain('-perfectworld')
+    expect(wrapper.get('[data-testid="switch-launch-conflict-banner"]').text()).toContain('-worldwide')
+
+    await wrapper.get('[data-testid="switch-launch-cs2-checkbox"]').setValue(false)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="switch-launch-conflict-banner"]').exists()).toBe(false)
+
+    wrapper.unmount()
+  })
+
+  it('SwitchAccountModal ignores stale async conflict responses after server mode changes or launch toggle turns off', async () => {
+    let resolveSlowPW!: (val: SwitchLaunchConflict) => void
+    let resolveFastWW!: (val: SwitchLaunchConflict) => void
+
+    wailsMocks.checkSwitchLaunchConflict
+      .mockImplementationOnce(
+        () =>
+          new Promise<SwitchLaunchConflict>((resolve) => {
+            resolveSlowPW = resolve
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<SwitchLaunchConflict>((resolve) => {
+            resolveFastWW = resolve
+          })
+      )
+
+    const wrapper = mount(SwitchAccountModal, {
+      props: {
+        visible: true,
+        targetUser: sampleUser,
+        loading: false,
+        defaultLaunchCS2: true,
+        defaultLaunchServer: 'perfectworld',
+      },
+    })
+
+    // User switches to worldwide before perfectworld request resolves
+    await wrapper.get('[data-testid="switch-server-worldwide"]').trigger('click')
+
+    // Fast worldwide response settles cleanly with no conflict
+    resolveFastWW({
+      account_id: '123456',
+      requested_mode: 'worldwide',
+      existing_flag: '-worldwide',
+      existing_mode: 'worldwide',
+      has_conflict: false,
+      launch_options: '-worldwide',
+      message: '',
+    })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="switch-launch-conflict-banner"]').exists()).toBe(false)
+
+    // Stale perfectworld response arrives late with has_conflict: true -> MUST be ignored
+    resolveSlowPW({
+      account_id: '123456',
+      requested_mode: 'perfectworld',
+      existing_flag: '-worldwide',
+      existing_mode: 'worldwide',
+      has_conflict: true,
+      launch_options: '-worldwide',
+      message: 'stale conflict',
+    })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="switch-launch-conflict-banner"]').exists()).toBe(false)
+
+    // Also guard late resolution after launchCS2 is unchecked
+    let resolveLateOff!: (val: SwitchLaunchConflict) => void
+    wailsMocks.checkSwitchLaunchConflict.mockImplementationOnce(
+      () =>
+        new Promise<SwitchLaunchConflict>((resolve) => {
+          resolveLateOff = resolve
+        })
+    )
+    await wrapper.get('[data-testid="switch-server-perfectworld"]').trigger('click')
+    await wrapper.get('[data-testid="switch-launch-cs2-checkbox"]').setValue(false)
+    resolveLateOff({
+      account_id: '123456',
+      requested_mode: 'perfectworld',
+      existing_flag: '-worldwide',
+      existing_mode: 'worldwide',
+      has_conflict: true,
+      launch_options: '-worldwide',
+      message: 'stale after off',
+    })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="switch-launch-conflict-banner"]').exists()).toBe(false)
 
     wrapper.unmount()
   })

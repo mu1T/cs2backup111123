@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
-import type { AppSettings } from '../types'
+import type { AppSettings, BackupCleanupResult, BackupResiduePreview } from '../types'
+import { resetEscapeStackForTesting } from '../utils/modalStack'
+import { isHibernationBlocked, resetHibernationLocks } from '../utils/hibernation'
 
 /**
  * 路径设置弹窗：重点验证「CS2 安装目录」这条新增项。
@@ -40,6 +42,27 @@ const h = vi.hoisted(() => ({
     notes_summary: '新增功能说明',
   })),
   openReleasePage: vi.fn(async () => undefined),
+  previewBackupCleanup: vi.fn(async (minAgeDays = 0): Promise<BackupResiduePreview> => ({
+    total_files: 3,
+    total_bytes: 22528,
+    oldest_at: '2026-11-15T10:20:30Z',
+    newest_at: '2026-12-29T20:10:00Z',
+    min_age_days: minAgeDays,
+    skipped_count: 0,
+    groups: [
+      { category: 'deleted_cfg', label: '已删除配置留底 (deleted_cfg/)', file_count: 1, total_bytes: 2048 },
+      { category: 'game_cfg_bak', label: '游戏 CFG 修复备份 (.bak.*)', file_count: 1, total_bytes: 4096 },
+      { category: 'localconfig_bak', label: '启动项修复备份 (localconfig.vdf.bak.*)', file_count: 1, total_bytes: 16384 },
+    ],
+    items: [],
+  })),
+  cleanBackupResidue: vi.fn(async (): Promise<BackupCleanupResult> => ({
+    deleted_files: 3,
+    freed_bytes: 22528,
+    skipped_files: 0,
+    deleted_paths: ['a.bak', 'b.bak', 'c.bak'],
+    failed_paths: [],
+  })),
 }))
 
 vi.mock('../utils/wails', () => ({
@@ -61,6 +84,8 @@ vi.mock('../utils/wails', () => ({
   exportDiagnosticBundle: h.exportDiagnosticBundle,
   checkForUpdates: h.checkForUpdates,
   openReleasePage: h.openReleasePage,
+  previewBackupCleanup: h.previewBackupCleanup,
+  cleanBackupResidue: h.cleanBackupResidue,
 }))
 
 import PathSettingsModal from './PathSettingsModal.vue'
@@ -450,6 +475,161 @@ describe('PathSettingsModal 统一应用与后台设置', () => {
     await flushPromises()
 
     expect(h.saveAppSettings).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+})
+
+describe('PathSettingsModal 留底文件清理', () => {
+  const fullPreview: BackupResiduePreview = {
+    total_files: 3,
+    total_bytes: 22528,
+    oldest_at: '2026-11-15T10:20:30Z',
+    newest_at: '2026-12-29T20:10:00Z',
+    min_age_days: 0,
+    skipped_count: 0,
+    groups: [
+      { category: 'deleted_cfg', label: '已删除配置留底 (deleted_cfg/)', file_count: 1, total_bytes: 2048 },
+      { category: 'game_cfg_bak', label: '游戏 CFG 修复备份 (.bak.*)', file_count: 1, total_bytes: 4096 },
+      { category: 'localconfig_bak', label: '启动项修复备份 (localconfig.vdf.bak.*)', file_count: 1, total_bytes: 16384 },
+    ],
+    items: [],
+  }
+
+  const emptyPreview: BackupResiduePreview = {
+    total_files: 0,
+    total_bytes: 0,
+    oldest_at: '',
+    newest_at: '',
+    min_age_days: 30,
+    skipped_count: 0,
+    groups: [
+      { category: 'deleted_cfg', label: '已删除配置留底 (deleted_cfg/)', file_count: 0, total_bytes: 0 },
+      { category: 'game_cfg_bak', label: '游戏 CFG 修复备份 (.bak.*)', file_count: 0, total_bytes: 0 },
+      { category: 'localconfig_bak', label: '启动项修复备份 (localconfig.vdf.bak.*)', file_count: 0, total_bytes: 0 },
+    ],
+    items: [],
+  }
+
+  beforeEach(() => {
+    resetEscapeStackForTesting()
+    resetHibernationLocks()
+    Object.values(h).forEach((fn) => fn.mockClear())
+    h.previewBackupCleanup.mockResolvedValue(fullPreview)
+    h.cleanBackupResidue.mockResolvedValue({
+      deleted_files: 3,
+      freed_bytes: 22528,
+      skipped_files: 0,
+      deleted_paths: ['a.bak', 'b.bak', 'c.bak'],
+      failed_paths: [],
+    })
+  })
+
+  it('打开常规设置页签时自动加载留底预览，展示总数、人类可读体积与三组分类摘要', async () => {
+    const wrapper = mountModal({ initialTab: 'general' })
+    await flushPromises()
+
+    expect(h.previewBackupCleanup).toHaveBeenCalledWith(0)
+    expect(wrapper.get('[data-testid="cleanup-summary"]').text()).toContain('3')
+    expect(wrapper.get('[data-testid="cleanup-summary"]').text()).toContain('22 KB')
+    expect(wrapper.get('[data-testid="cleanup-group-deleted_cfg"]').text()).toContain('1 个 · 2 KB')
+    expect(wrapper.get('[data-testid="cleanup-group-game_cfg_bak"]').text()).toContain('1 个 · 4 KB')
+    expect(wrapper.get('[data-testid="cleanup-group-localconfig_bak"]').text()).toContain('1 个 · 16 KB')
+    expect(wrapper.get('[data-testid="btn-cleanup-trigger"]').attributes('disabled')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('无符合条件的留底文件时展示空态并禁用清理按钮', async () => {
+    h.previewBackupCleanup.mockResolvedValueOnce(emptyPreview)
+    const wrapper = mountModal({ initialTab: 'general' })
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="cleanup-empty"]').text()).toContain('当前没有符合条件的留底文件')
+    expect(wrapper.get('[data-testid="btn-cleanup-trigger"]').attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
+
+  it('切换时间阈值（全部 / 超过 7 天 / 超过 30 天）立即重新预览并刷新展示', async () => {
+    const older7Preview: BackupResiduePreview = {
+      ...fullPreview,
+      total_files: 2,
+      total_bytes: 6144,
+      min_age_days: 7,
+      groups: [
+        { category: 'deleted_cfg', label: '已删除配置留底 (deleted_cfg/)', file_count: 1, total_bytes: 2048 },
+        { category: 'game_cfg_bak', label: '游戏 CFG 修复备份 (.bak.*)', file_count: 1, total_bytes: 4096 },
+        { category: 'localconfig_bak', label: '启动项修复备份 (localconfig.vdf.bak.*)', file_count: 0, total_bytes: 0 },
+      ],
+    }
+
+    h.previewBackupCleanup
+      .mockResolvedValueOnce(fullPreview)
+      .mockResolvedValueOnce(older7Preview)
+      .mockResolvedValueOnce(emptyPreview)
+
+    const wrapper = mountModal({ initialTab: 'general' })
+    await flushPromises()
+
+    await wrapper.get('[data-testid="cleanup-age-7"]').trigger('click')
+    await flushPromises()
+    expect(h.previewBackupCleanup).toHaveBeenLastCalledWith(7)
+    expect(wrapper.get('[data-testid="cleanup-summary"]').text()).toContain('2')
+    expect(wrapper.get('[data-testid="cleanup-summary"]').text()).toContain('6 KB')
+
+    await wrapper.get('[data-testid="cleanup-age-30"]').trigger('click')
+    await flushPromises()
+    expect(h.previewBackupCleanup).toHaveBeenLastCalledWith(30)
+    expect(wrapper.find('[data-testid="cleanup-empty"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('内联确认遵循 LIFO Esc 栈与休眠锁，确认清理后展示结果并刷新预览', async () => {
+    let resolveCleanup!: (res: BackupCleanupResult) => void
+    h.cleanBackupResidue.mockImplementationOnce(
+      () =>
+        new Promise<BackupCleanupResult>((resolve) => {
+          resolveCleanup = resolve
+        })
+    )
+    h.previewBackupCleanup
+      .mockResolvedValueOnce(fullPreview)
+      .mockResolvedValueOnce(emptyPreview)
+
+    const wrapper = mountModal({ initialTab: 'general' })
+    await flushPromises()
+
+    // Trigger inline confirmation -> acquires hibernation lock
+    await wrapper.get('[data-testid="btn-cleanup-trigger"]').trigger('click')
+    expect(wrapper.find('[data-testid="cleanup-confirm-bar"]').exists()).toBe(true)
+    expect(isHibernationBlocked.value).toBe(true)
+
+    // First Escape closes only inline confirm, NOT the settings dialog
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="cleanup-confirm-bar"]').exists()).toBe(false)
+    expect(wrapper.emitted('close')).toBeUndefined()
+    expect(isHibernationBlocked.value).toBe(false)
+
+    // Re-open confirm and execute cleanup
+    await wrapper.get('[data-testid="btn-cleanup-trigger"]').trigger('click')
+    await wrapper.get('[data-testid="btn-cleanup-confirm"]').trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(h.cleanBackupResidue).toHaveBeenCalledWith(0)
+    expect(isHibernationBlocked.value).toBe(true)
+
+    resolveCleanup({
+      deleted_files: 3,
+      freed_bytes: 22528,
+      skipped_files: 0,
+      deleted_paths: ['a.bak', 'b.bak', 'c.bak'],
+      failed_paths: [],
+    })
+    await flushPromises()
+
+    expect(isHibernationBlocked.value).toBe(false)
+    expect(wrapper.get('[data-testid="cleanup-feedback"]').text()).toContain('已清理 3 个留底文件')
+    expect(wrapper.get('[data-testid="cleanup-feedback"]').text()).toContain('22 KB')
+    expect(wrapper.find('[data-testid="cleanup-empty"]').exists()).toBe(true)
+    expect(h.previewBackupCleanup).toHaveBeenCalledTimes(2)
     wrapper.unmount()
   })
 })

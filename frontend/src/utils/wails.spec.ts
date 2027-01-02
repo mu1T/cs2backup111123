@@ -24,6 +24,10 @@ const h = vi.hoisted(() => ({
   DeleteRemoteBackup: vi.fn(),
   DeleteLANPackage: vi.fn(),
   RemoveManualDevice: vi.fn(),
+  PreviewBackupCleanup: vi.fn(),
+  CleanBackupResidue: vi.fn(),
+  VerifySnapshotIntegrity: vi.fn(),
+  CheckSwitchLaunchConflict: vi.fn(),
 }))
 
 vi.mock('../../wailsjs/go/main/App', () => h)
@@ -42,6 +46,11 @@ import {
   removeManualDevice,
   addManualDevice,
   getDiscoveredDevices,
+  previewBackupCleanup,
+  cleanBackupResidue,
+  verifySnapshotIntegrity,
+  checkSwitchLaunchConflict,
+  setLaunchOptions,
 } from './wails'
 
 /**
@@ -68,6 +77,10 @@ function installWailsStub() {
         DeleteRemoteBackup: () => undefined,
         DeleteLANPackage: () => undefined,
         RemoveManualDevice: () => undefined,
+        PreviewBackupCleanup: () => undefined,
+        CleanBackupResidue: () => undefined,
+        VerifySnapshotIntegrity: () => undefined,
+        CheckSwitchLaunchConflict: () => undefined,
       },
     },
   }
@@ -243,6 +256,89 @@ describe('绑定层', () => {
       await removeManualDevice('10.0.0.88', 8765)
       const devs = await getDiscoveredDevices()
       expect(devs.some((d) => d.ip === '10.0.0.88' && d.port === 8765)).toBe(false)
+    })
+  })
+
+  describe('Wave 1 维护与安全检查绑定封装', () => {
+    it('桌面端：透传留底预览/清理、快照完整性校验与切号区服冲突检测', async () => {
+      installWailsStub()
+      h.PreviewBackupCleanup.mockResolvedValue({
+        total_files: 2,
+        total_bytes: 3072,
+        oldest_at: '2026-12-01T00:00:00Z',
+        newest_at: '2026-12-20T00:00:00Z',
+        min_age_days: 7,
+        skipped_count: 0,
+        groups: [],
+        items: [],
+      })
+      h.CleanBackupResidue.mockResolvedValue({
+        deleted_files: 2,
+        freed_bytes: 3072,
+        skipped_files: 0,
+        deleted_paths: ['a.bak'],
+        failed_paths: [],
+      })
+      h.VerifySnapshotIntegrity.mockResolvedValue({
+        account_id: '123456789',
+        snapshot_id: '20261201_120000',
+        healthy: true,
+        total_checked: 3,
+        ok_count: 3,
+        missing_count: 0,
+        tampered_count: 0,
+        extra_count: 0,
+        skipped_count: 0,
+        files: [],
+      })
+      h.CheckSwitchLaunchConflict.mockResolvedValue({
+        account_id: '123456789',
+        requested_mode: 'perfectworld',
+        existing_flag: '-worldwide',
+        existing_mode: 'worldwide',
+        has_conflict: true,
+        launch_options: '-worldwide -freq 240',
+        message: 'conflict',
+      })
+
+      await expect(previewBackupCleanup(7)).resolves.toMatchObject({ total_files: 2, min_age_days: 7 })
+      expect(h.PreviewBackupCleanup).toHaveBeenCalledWith(7)
+
+      await expect(cleanBackupResidue(7)).resolves.toMatchObject({ deleted_files: 2, freed_bytes: 3072 })
+      expect(h.CleanBackupResidue).toHaveBeenCalledWith(7)
+
+      await expect(verifySnapshotIntegrity('123456789', '20261201_120000')).resolves.toMatchObject({ healthy: true, ok_count: 3 })
+      expect(h.VerifySnapshotIntegrity).toHaveBeenCalledWith('123456789', '20261201_120000')
+
+      await expect(checkSwitchLaunchConflict('123456789', 'perfectworld')).resolves.toMatchObject({
+        has_conflict: true,
+        existing_flag: '-worldwide',
+      })
+      expect(h.CheckSwitchLaunchConflict).toHaveBeenCalledWith('123456789', 'perfectworld')
+    })
+
+    it('浏览器预览：四项新绑定均返回真实可用的 mock 结果', async () => {
+      const previewAll = await previewBackupCleanup(0)
+      expect(previewAll.total_files).toBeGreaterThan(0)
+      expect(previewAll.groups.map((g) => g.category)).toEqual(['deleted_cfg', 'game_cfg_bak', 'localconfig_bak'])
+
+      const preview30 = await previewBackupCleanup(30)
+      expect(preview30.total_files).toBeLessThanOrEqual(previewAll.total_files)
+
+      const cleaned = await cleanBackupResidue(30)
+      expect(cleaned.deleted_files).toBe(preview30.total_files)
+
+      const integrity = await verifySnapshotIntegrity('123456789', '20261201_120000')
+      expect(integrity.healthy).toBe(true)
+      expect(integrity.files.length).toBeGreaterThan(0)
+
+      await setLaunchOptions('123456789', '-worldwide -freq 240')
+      const conflict = await checkSwitchLaunchConflict('123456789', 'perfectworld')
+      expect(conflict.has_conflict).toBe(true)
+      expect(conflict.existing_flag).toBe('-worldwide')
+
+      const noConflict = await checkSwitchLaunchConflict('123456789', 'worldwide')
+      expect(noConflict.has_conflict).toBe(false)
     })
   })
 

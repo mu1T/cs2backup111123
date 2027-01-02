@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import type { CS2LaunchServer, UserCardInfo } from '../../types'
+import type { CS2LaunchServer, SwitchLaunchConflict, UserCardInfo } from '../../types'
 import SvgIcon from '../SvgIcon.vue'
 import { useEscapeHandler } from '../../utils/modalStack'
+import { checkSwitchLaunchConflict } from '../../utils/wails'
 
 export interface SwitchConfirmOptions {
   launchCS2: boolean
@@ -35,13 +36,46 @@ function normalizeServer(raw: string | undefined): CS2LaunchServer {
 
 const launchCS2 = ref(false)
 const serverMode = ref<CS2LaunchServer>('')
+const conflictInfo = ref<SwitchLaunchConflict | null>(null)
+let conflictRequestSeq = 0
+
+const requestedFlag = computed(() => {
+  if (serverMode.value === 'perfectworld') return '-perfectworld'
+  if (serverMode.value === 'worldwide') return '-worldwide'
+  return ''
+})
 
 watch(
   () => props.visible,
   (vis) => {
-    if (!vis) return
+    if (!vis) {
+      conflictRequestSeq++
+      conflictInfo.value = null
+      return
+    }
     launchCS2.value = Boolean(props.defaultLaunchCS2)
     serverMode.value = normalizeServer(props.defaultLaunchServer)
+  },
+  { immediate: true }
+)
+
+watch(
+  [() => props.visible, () => props.targetUser?.account_id ?? '', launchCS2, serverMode],
+  async ([vis, accountId, shouldLaunch, mode]) => {
+    const seq = ++conflictRequestSeq
+    if (!vis || !accountId || !shouldLaunch || (mode !== 'perfectworld' && mode !== 'worldwide')) {
+      conflictInfo.value = null
+      return
+    }
+    conflictInfo.value = null
+    try {
+      const res = await checkSwitchLaunchConflict(accountId, mode)
+      if (seq !== conflictRequestSeq) return
+      conflictInfo.value = res?.has_conflict ? res : null
+    } catch {
+      if (seq !== conflictRequestSeq) return
+      conflictInfo.value = null
+    }
   },
   { immediate: true }
 )
@@ -129,6 +163,23 @@ function handleConfirm() {
                 <span class="opt-name">{{ opt.label }}</span>
                 <span class="opt-flag mono-font">{{ opt.desc }}</span>
               </button>
+            </div>
+          </div>
+
+          <div
+            v-if="launchCS2 && conflictInfo?.has_conflict"
+            class="launch-conflict-banner"
+            role="alert"
+            data-testid="switch-launch-conflict-banner"
+          >
+            <SvgIcon name="alert-triangle" :size="14" class="conflict-icon" />
+            <div class="conflict-copy">
+              <strong>启动项区服参数冲突</strong>
+              <p>
+                该账号的 <code class="mono-font">localconfig.vdf</code> 启动项里已有
+                <code class="mono-font">{{ conflictInfo.existing_flag }}</code>，而本次选的是
+                <code class="mono-font">{{ requestedFlag }}</code>，直接启动可能进错区服；如需调整请顺手修改该账号的启动项。
+              </p>
             </div>
           </div>
         </div>
@@ -352,6 +403,51 @@ function handleConfirm() {
 
 .server-opt-btn.active .opt-flag {
   color: var(--accent-light);
+}
+
+.launch-conflict-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-control);
+  background: var(--status-warning-fill);
+  border: 1px solid var(--status-warning-stroke);
+}
+
+.conflict-icon {
+  color: var(--level-warning);
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+.conflict-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.conflict-copy strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--level-warning);
+}
+
+.conflict-copy p {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--color-text-secondary);
+}
+
+.conflict-copy code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 0 4px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-3);
+  color: var(--color-text);
 }
 
 .switch-modal-footer {

@@ -64,7 +64,26 @@ function inferCategoryFromFinding(f: DoctorFinding): DoctorCategory {
   if (f.id.startsWith('double_ext_cfg') || f.id.startsWith('utf8_bom')) return 'files'
   if (f.id.includes('launch') || f.id.includes('autoexec')) return 'launch'
   if (f.id.includes('restricted') || f.id.includes('removed_csgo')) return 'compliance'
+  if (f.id === 'display_mode_compat' || f.id === 'windows_mouse_settings') return 'environment'
   return 'environment'
+}
+
+/**
+ * Polishes raw backend evidence chips into natural Chinese for environment checks
+ * while keeping CLI flags / CFG filenames verbatim.
+ */
+function formatEvidenceChip(item: DoctorCheckItem, raw: string): string {
+  const text = raw.trim()
+  if (item.id === 'windows_mouse_settings') {
+    if (text === 'EPP: 已开启') return '提高指针精确度：已开启'
+    if (text === 'EPP: 关闭') return '提高指针精确度：已关闭'
+    if (text.startsWith('指针速度:')) return text.replace(/^指针速度:\s*/, '指针速度：')
+  }
+  if (item.id === 'display_mode_compat') {
+    if (/^\d+x\d+(?:\s*@\s*\d+Hz)?$/i.test(text)) return `配置模式：${text}`
+    if (/^最高\s*\d+Hz$/i.test(text)) return `显示器${text}`
+  }
+  return raw
 }
 
 /**
@@ -353,9 +372,11 @@ function statusIcon(status: string): string {
         >
           <div class="category-group-head">
             <span class="group-label">{{ group.title }}</span>
-            <span v-if="group.warnings > 0" class="cat-stat warning">{{ group.warnings }} 警告</span>
-            <span v-else-if="group.suggestions > 0" class="cat-stat suggestion">{{ group.suggestions }} 建议</span>
-            <span v-else-if="group.checkableTotal > 0" class="cat-stat pass">{{ group.passed }}/{{ group.checkableTotal }} 通过</span>
+            <div class="cat-stats">
+              <span v-if="group.warnings > 0" class="cat-stat warning">{{ group.warnings }} 警告</span>
+              <span v-if="group.suggestions > 0" class="cat-stat suggestion">{{ group.suggestions }} 建议</span>
+              <span v-if="group.warnings === 0 && group.suggestions === 0 && group.checkableTotal > 0" class="cat-stat pass">{{ group.passed }}/{{ group.checkableTotal }} 通过</span>
+            </div>
           </div>
 
           <div class="check-rows">
@@ -389,7 +410,7 @@ function statusIcon(status: string): string {
                     :key="`${item.id}-ev-${idx}`"
                     class="evidence-chip mono-font"
                   >
-                    {{ ev }}
+                    {{ formatEvidenceChip(item, ev) }}
                   </code>
                 </div>
               </div>
@@ -605,6 +626,12 @@ function statusIcon(status: string): string {
   font-weight: 600;
   color: var(--color-text-muted);
   letter-spacing: 0.3px;
+}
+
+.cat-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .cat-stat {

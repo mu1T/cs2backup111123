@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import type { SnapshotInfo, UserCardInfo } from '../../types'
+import type { SnapshotInfo, SnapshotIntegrityFile, SnapshotIntegrityReport, UserCardInfo } from '../../types'
 import SvgIcon from '../SvgIcon.vue'
 import { useEscapeHandler } from '../../utils/modalStack'
+import { useHibernationGuard } from '../../utils/hibernation'
+import { verifySnapshotIntegrity } from '../../utils/wails'
 
 const props = defineProps<{
   visible: boolean
@@ -30,16 +32,149 @@ const emit = defineEmits<{
   (e: 'delete-snapshot', snap: SnapshotInfo): void
 }>()
 
+interface SnapshotVerifyState {
+  loading: boolean
+  report: SnapshotIntegrityReport | null
+  error: string
+  expanded: boolean
+}
+
 const editingSnapId = ref('')
 const editingSnapNote = ref('')
+const verifyStates = ref<Record<string, SnapshotVerifyState>>({})
+let verifyEpoch = 0
+
+const anyVerifyLoading = computed(() =>
+  Object.values(verifyStates.value).some((state) => state.loading)
+)
+
+useHibernationGuard(
+  computed(() => props.visible && (anyVerifyLoading.value || Boolean(editingSnapId.value)))
+)
+
+const clearVerifyResults = () => {
+  verifyEpoch++
+  verifyStates.value = {}
+}
 
 watch(
-  () => props.visible,
-  () => {
-    editingSnapId.value = ''
-    editingSnapNote.value = ''
+  [() => props.visible, () => props.selectedAccountId],
+  ([vis], [prevVis, prevAccount]) => {
+    if (!vis || (prevVis && vis && props.selectedAccountId !== prevAccount)) {
+      editingSnapId.value = ''
+      editingSnapNote.value = ''
+      clearVerifyResults()
+    } else if (vis && !prevVis) {
+      editingSnapId.value = ''
+      editingSnapNote.value = ''
+      clearVerifyResults()
+    }
   }
 )
+
+watch(
+  () => props.snapshots,
+  (list) => {
+    const validIds = new Set(list.map((s) => s.id))
+    let changed = false
+    const next: Record<string, SnapshotVerifyState> = {}
+    for (const [id, st] of Object.entries(verifyStates.value)) {
+      if (validIds.has(id)) {
+        next[id] = st
+      } else {
+        changed = true
+      }
+    }
+    if (changed) {
+      verifyStates.value = next
+    }
+  }
+)
+
+const handleVerifySnapshot = async (snap: SnapshotInfo) => {
+  if (!props.selectedAccountId || props.actionLoading) return
+  if (verifyStates.value[snap.id]?.loading) return
+  const epoch = verifyEpoch
+  verifyStates.value = {
+    ...verifyStates.value,
+    [snap.id]: {
+      loading: true,
+      report: verifyStates.value[snap.id]?.report ?? null,
+      error: '',
+      expanded: verifyStates.value[snap.id]?.expanded ?? false,
+    },
+  }
+  try {
+    const report = await verifySnapshotIntegrity(props.selectedAccountId, snap.id)
+    if (epoch !== verifyEpoch || !props.visible) return
+    verifyStates.value = {
+      ...verifyStates.value,
+      [snap.id]: {
+        loading: false,
+        report,
+        error: '',
+        expanded: !report.healthy,
+      },
+    }
+  } catch (err: any) {
+    if (epoch !== verifyEpoch || !props.visible) return
+    verifyStates.value = {
+      ...verifyStates.value,
+      [snap.id]: {
+        loading: false,
+        report: null,
+        error: err?.message || String(err),
+        expanded: false,
+      },
+    }
+  }
+}
+
+const toggleVerifyDetails = (snapId: string) => {
+  const cur = verifyStates.value[snapId]
+  if (!cur) return
+  verifyStates.value = {
+    ...verifyStates.value,
+    [snapId]: {
+      ...cur,
+      expanded: !cur.expanded,
+    },
+  }
+}
+
+const formatVerifySummary = (report: SnapshotIntegrityReport): string => {
+  if (report.healthy) {
+    return `校验通过，共 ${report.total_checked} 个文件`
+  }
+  const parts: string[] = []
+  if (report.missing_count > 0) parts.push(`${report.missing_count} 项缺失`)
+  if (report.tampered_count > 0) parts.push(`${report.tampered_count} 项被修改`)
+  if (report.extra_count > 0) parts.push(`${report.extra_count} 项多余`)
+  return parts.length > 0 ? `发现 ${parts.join('、')}` : '发现完整性异常'
+}
+
+const formatIntegrityStatusLabel = (status: string): string => {
+  if (status === 'ok') return '正常'
+  if (status === 'missing') return '缺失'
+  if (status === 'tampered') return '被修改'
+  if (status === 'extra') return '多余'
+  return status
+}
+
+const formatIntegrityHashDetail = (file: SnapshotIntegrityFile): string => {
+  if (file.status === 'tampered') {
+    const exp = file.expected_prefix || '未知'
+    const act = file.actual_prefix || '不可读'
+    return `期望 ${exp} → 实际 ${act}`
+  }
+  if (file.status === 'missing') {
+    return file.expected_prefix ? `期望 ${file.expected_prefix}` : '清单记录缺失'
+  }
+  if (file.status === 'extra') {
+    return file.actual_prefix ? `实际 ${file.actual_prefix}` : '未在清单中登记'
+  }
+  return file.actual_prefix || file.expected_prefix || ''
+}
 
 const startEditSnapNote = (snap: SnapshotInfo) => {
   editingSnapId.value = snap.id
@@ -62,6 +197,7 @@ const saveEditSnapNote = async (snap: SnapshotInfo) => {
 const closeModal = () => {
   editingSnapId.value = ''
   editingSnapNote.value = ''
+  clearVerifyResults()
   emit('close')
 }
 
@@ -164,6 +300,7 @@ useEscapeHandler(
             class="snapshot-item-card"
             :class="{ 'is-pinned': snap.pinned, 'is-compare-base': compareBaseId === snap.id }"
           >
+            <div class="snap-card-main">
             <div class="snap-info-col">
               <div class="snap-id-line">
                 <span class="snap-id-badge mono-font">{{ snap.id }}</span>
@@ -242,6 +379,17 @@ useEscapeHandler(
               </button>
               <button
                 class="btn-winui-ctrl btn-sm"
+                :disabled="actionLoading || Boolean(verifyStates[snap.id]?.loading) || !selectedAccountId"
+                :data-testid="`btn-verify-snapshot-${snap.id}`"
+                title="重新核对快照内每个文件的 SHA-256 哈希，检查是否缺失或被修改"
+                @click="handleVerifySnapshot(snap)"
+              >
+                <span v-if="verifyStates[snap.id]?.loading" class="spinner-small"></span>
+                <SvgIcon v-else name="shield" size="12" />
+                <span>{{ verifyStates[snap.id]?.loading ? '核验中…' : '核验完整性' }}</span>
+              </button>
+              <button
+                class="btn-winui-ctrl btn-sm"
                 :disabled="actionLoading || diffLoading"
                 title="和当前本地配置对比"
                 @click="emit('open-diff', snap)"
@@ -276,6 +424,83 @@ useEscapeHandler(
                 <SvgIcon name="trash" size="12" />
                 <span>删除</span>
               </button>
+            </div>
+            </div>
+
+            <div
+              v-if="verifyStates[snap.id] && (verifyStates[snap.id].error || verifyStates[snap.id].report)"
+              class="snap-verify-panel"
+              :data-testid="`snap-verify-panel-${snap.id}`"
+            >
+              <div
+                v-if="verifyStates[snap.id].error"
+                class="snap-verify-error"
+                role="alert"
+                :data-testid="`snap-verify-error-${snap.id}`"
+              >
+                <SvgIcon name="alert-triangle" size="12" />
+                <span>完整性核验失败：{{ verifyStates[snap.id].error }}</span>
+              </div>
+              <template v-else-if="verifyStates[snap.id].report">
+                <div class="snap-verify-summary-row">
+                  <div class="snap-verify-summary-left">
+                    <span
+                      class="snap-verify-badge"
+                      :class="verifyStates[snap.id].report!.healthy ? 'is-healthy' : 'is-unhealthy'"
+                      :data-testid="`snap-verify-badge-${snap.id}`"
+                    >
+                      <SvgIcon
+                        :name="verifyStates[snap.id].report!.healthy ? 'check' : 'alert-triangle'"
+                        size="12"
+                      />
+                      <span>{{ formatVerifySummary(verifyStates[snap.id].report!) }}</span>
+                    </span>
+                    <span
+                      v-if="verifyStates[snap.id].report!.skipped_count > 0"
+                      class="snap-verify-skipped"
+                    >
+                      （含 {{ verifyStates[snap.id].report!.skipped_count }} 项受保护路径已跳过）
+                    </span>
+                  </div>
+                  <button
+                    v-if="verifyStates[snap.id].report!.files.length > 0"
+                    type="button"
+                    class="snap-verify-toggle"
+                    :data-testid="`snap-verify-toggle-${snap.id}`"
+                    @click="toggleVerifyDetails(snap.id)"
+                  >
+                    <span>
+                      {{ verifyStates[snap.id].expanded ? '收起文件明细' : `查看明细 (${verifyStates[snap.id].report!.files.length})` }}
+                    </span>
+                    <SvgIcon
+                      :name="verifyStates[snap.id].expanded ? 'chevron-up' : 'chevron-down'"
+                      size="12"
+                    />
+                  </button>
+                </div>
+
+                <div
+                  v-if="verifyStates[snap.id].expanded && verifyStates[snap.id].report!.files.length > 0"
+                  class="snap-verify-files"
+                  :data-testid="`snap-verify-files-${snap.id}`"
+                >
+                  <div
+                    v-for="file in verifyStates[snap.id].report!.files"
+                    :key="`${snap.id}-${file.status}-${file.rel_path}`"
+                    class="verify-file-row"
+                    :class="`status-${file.status}`"
+                    :data-testid="`snap-verify-file-${file.status}`"
+                  >
+                    <span class="verify-status-pill" :class="`status-${file.status}`">
+                      {{ formatIntegrityStatusLabel(file.status) }}
+                    </span>
+                    <span class="verify-file-path mono-font" :title="file.rel_path">{{ file.rel_path }}</span>
+                    <span v-if="formatIntegrityHashDetail(file)" class="verify-file-hash mono-font">
+                      {{ formatIntegrityHashDetail(file) }}
+                    </span>
+                  </div>
+                </div>
+              </template>
             </div>
           </div>
         </div>
@@ -477,14 +702,21 @@ useEscapeHandler(
 
 .snapshot-item-card {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
   padding: 10px 12px;
   background: rgba(255, 255, 255, 0.03);
   border: 1px solid var(--surface-3);
   border-radius: 6px;
   transition: all 0.15s ease;
+}
+
+.snap-card-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }
 
 .snapshot-item-card:hover {
@@ -702,5 +934,156 @@ useEscapeHandler(
 .spinner-small {
   --spinner-border: rgba(255, 255, 255, 0.2);
   --spinner-top: var(--accent-cs2);
+}
+
+.snap-verify-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--divider);
+}
+
+.snap-verify-error {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: var(--radius-control);
+  background: var(--status-error-fill);
+  border: 1px solid var(--status-error-stroke);
+  color: var(--level-error);
+  font-size: 11.5px;
+}
+
+.snap-verify-summary-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.snap-verify-summary-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.snap-verify-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: var(--radius-control);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.snap-verify-badge.is-healthy {
+  color: var(--level-success);
+  background: var(--status-success-fill);
+  border: 1px solid var(--status-success-stroke);
+}
+
+.snap-verify-badge.is-unhealthy {
+  color: var(--level-warning);
+  background: var(--status-warning-fill);
+  border: 1px solid var(--status-warning-stroke);
+}
+
+.snap-verify-skipped {
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+
+.snap-verify-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--stroke-1);
+  background: var(--surface-2);
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+  transition: var(--transition-fast);
+}
+
+.snap-verify-toggle:hover {
+  background: var(--surface-4);
+  color: var(--color-text);
+}
+
+.snap-verify-files {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 180px;
+  overflow-y: auto;
+  padding: 6px 8px;
+  border-radius: var(--radius-control);
+  background: var(--bg-app);
+  border: 1px solid var(--border-control);
+}
+
+.verify-file-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  padding: 2px 4px;
+  border-radius: var(--radius-xs);
+}
+
+.verify-status-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  padding: 0 5px;
+  border-radius: var(--radius-xs);
+  font-size: 10.5px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.verify-status-pill.status-ok {
+  color: var(--level-success);
+  background: var(--status-success-fill);
+}
+
+.verify-status-pill.status-missing {
+  color: var(--level-error);
+  background: var(--status-error-fill);
+}
+
+.verify-status-pill.status-tampered {
+  color: var(--level-warning);
+  background: var(--status-warning-fill);
+}
+
+.verify-status-pill.status-extra {
+  color: var(--level-info);
+  background: var(--tone-info-weak);
+}
+
+.verify-file-path {
+  flex: 1;
+  min-width: 0;
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.verify-file-hash {
+  color: var(--color-text-muted);
+  font-size: 11px;
+  flex-shrink: 0;
 }
 </style>

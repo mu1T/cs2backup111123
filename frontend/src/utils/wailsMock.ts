@@ -48,6 +48,13 @@ import type {
   ManagedConvarsWriteReport,
   DoctorFixReport,
   UpdateCheckResult,
+  BackupResidueCategory,
+  BackupResidueGroup,
+  BackupResidueItem,
+  BackupResiduePreview,
+  BackupCleanupResult,
+  SnapshotIntegrityReport,
+  SwitchLaunchConflict,
 } from '../types'
 import {
   mockUsers,
@@ -1461,7 +1468,7 @@ export const mockGetAccountConfigProfile = (): ConfigProfile => ({
 export const mockDiagnoseAccountConfig = (): DoctorReport => ({
   warning_count: 0,
   suggestion_count: 0,
-  passed_count: 9,
+  passed_count: 11,
   healthy: true,
   findings: [],
   checks: [
@@ -1474,6 +1481,8 @@ export const mockDiagnoseAccountConfig = (): DoctorReport => ({
     { id: 'removed_csgo_convars', category: 'compliance', name: '已移除 CS:GO 废弃指令', status: 'pass', summary: '未检测到 net_graph / cl_righthand / cl_interp 等废弃指令', evidence: [], action_kind: '', action_target: '' },
     { id: 'cs2_running_stale_vcfg', category: 'environment', name: 'CS2 运行与本地 .vcfg 同步状态', status: 'pass', summary: 'CS2 未运行，本地 .vcfg 已是最新保存状态', evidence: [], action_kind: '', action_target: '' },
     { id: 'hardware_sound_device_override', category: 'environment', name: '音频设备跨电脑兼容', status: 'pass', summary: '音频跟随系统默认设备，换电脑也不会没声音', evidence: [], action_kind: '', action_target: '' },
+    { id: 'display_mode_compat', category: 'environment', name: '显示模式兼容性', status: 'pass', summary: '显示模式 1920x1080 @ 240Hz 受当前显示器支持', evidence: ['1920x1080 @ 240Hz'], action_kind: '', action_target: '' },
+    { id: 'windows_mouse_settings', category: 'environment', name: 'Windows 鼠标设置', status: 'pass', summary: '已关闭「提高指针精确度」，指针速度为标准 6/11（10）', evidence: ['EPP: 关闭', '指针速度: 6/11 (10)'], action_kind: '', action_target: '' },
     {
       id: 'steam_cloud_status',
       category: 'environment',
@@ -2039,3 +2048,170 @@ export const mockCheckForUpdates = (): UpdateCheckResult => ({
   published_at: new Date().toISOString(),
   notes_summary: '预览模式下模拟检查：当前已是最新版本。',
 })
+
+const RESIDUE_GROUP_META: { category: BackupResidueCategory; label: string }[] = [
+  { category: 'deleted_cfg', label: '已删除配置留底 (deleted_cfg/)' },
+  { category: 'game_cfg_bak', label: '游戏 CFG 修复备份 (.bak.*)' },
+  { category: 'localconfig_bak', label: '启动项修复备份 (localconfig.vdf.bak.*)' },
+]
+
+let mockBackupResidueItems: BackupResidueItem[] = [
+  {
+    path: 'backup\\deleted_cfg\\old_practice.cfg.20261115_102030.bak',
+    name: 'old_practice.cfg.20261115_102030.bak',
+    category: 'deleted_cfg',
+    size: 2048,
+    modified_at: new Date(Date.now() - 42 * 86400000).toISOString(),
+    age_days: 42,
+  },
+  {
+    path: 'C:\\Steam\\steamapps\\common\\Counter-Strike Global Offensive\\game\\csgo\\cfg\\autoexec.cfg.bak.20261215_091500',
+    name: 'autoexec.cfg.bak.20261215_091500',
+    category: 'game_cfg_bak',
+    size: 4096,
+    modified_at: new Date(Date.now() - 14 * 86400000).toISOString(),
+    age_days: 14,
+  },
+  {
+    path: 'C:\\Steam\\userdata\\123456789\\config\\localconfig.vdf.bak.20261229_201000',
+    name: 'localconfig.vdf.bak.20261229_201000',
+    category: 'localconfig_bak',
+    size: 16384,
+    modified_at: new Date(Date.now() - 2 * 86400000).toISOString(),
+    age_days: 2,
+  },
+]
+
+export const mockPreviewBackupCleanup = (minAgeDays = 0): BackupResiduePreview => {
+  const safeDays = Math.max(0, Math.floor(minAgeDays || 0))
+  const matched = mockBackupResidueItems
+    .filter((item) => safeDays <= 0 || item.age_days >= safeDays)
+    .map((item) => ({ ...item }))
+
+  const groups: BackupResidueGroup[] = RESIDUE_GROUP_META.map((meta) => {
+    const items = matched.filter((it) => it.category === meta.category)
+    return {
+      category: meta.category,
+      label: meta.label,
+      file_count: items.length,
+      total_bytes: items.reduce((sum, it) => sum + it.size, 0),
+    }
+  })
+
+  const totalBytes = matched.reduce((sum, it) => sum + it.size, 0)
+  return {
+    total_files: matched.length,
+    total_bytes: totalBytes,
+    oldest_at: matched[0]?.modified_at || '',
+    newest_at: matched[matched.length - 1]?.modified_at || '',
+    min_age_days: safeDays,
+    skipped_count: 0,
+    groups,
+    items: matched,
+  }
+}
+
+export const mockCleanBackupResidue = (minAgeDays = 0): BackupCleanupResult => {
+  const safeDays = Math.max(0, Math.floor(minAgeDays || 0))
+  const removed: BackupResidueItem[] = []
+  const kept: BackupResidueItem[] = []
+  for (const item of mockBackupResidueItems) {
+    if (safeDays <= 0 || item.age_days >= safeDays) {
+      removed.push(item)
+    } else {
+      kept.push(item)
+    }
+  }
+  mockBackupResidueItems = kept
+  return {
+    deleted_files: removed.length,
+    freed_bytes: removed.reduce((sum, it) => sum + it.size, 0),
+    skipped_files: 0,
+    deleted_paths: removed.map((it) => it.path),
+    failed_paths: [],
+  }
+}
+
+export const mockVerifySnapshotIntegrity = (
+  accountID: string,
+  snapshotID: string,
+): SnapshotIntegrityReport => {
+  const snaps = mockGetSnapshots(accountID)
+  const target = snaps.find((s) => s.id === snapshotID)
+  const hashEntries = target && Object.keys(target.file_hashes || {}).length > 0
+    ? Object.entries(target.file_hashes)
+    : [
+        ['local/cfg/cs2_user_convars_0_slot0.vcfg', 'a1b2c3d4e5f60000'],
+        ['local/cfg/cs2_user_keys_0_slot0.vcfg', '1122334455660000'],
+        ['local/cfg/cs2_video.txt', '9988776655440000'],
+      ]
+  const files = hashEntries.map(([relPath, hash]) => {
+    const prefix = String(hash).toLowerCase().slice(0, 12)
+    return {
+      rel_path: relPath,
+      status: 'ok' as const,
+      expected_prefix: prefix,
+      actual_prefix: prefix,
+      size: 2048,
+    }
+  })
+  return {
+    account_id: accountID,
+    snapshot_id: snapshotID,
+    healthy: true,
+    total_checked: files.length,
+    ok_count: files.length,
+    missing_count: 0,
+    tampered_count: 0,
+    extra_count: 0,
+    skipped_count: 0,
+    files,
+  }
+}
+
+export const mockCheckSwitchLaunchConflict = (
+  accountID: string,
+  serverMode: string,
+): SwitchLaunchConflict => {
+  const mode = (serverMode || '').trim().toLowerCase()
+  const launchOptions = mockLaunchOptions[accountID] || ''
+  const unquoted = launchOptions.replace(/"[^"]*"/g, ' ')
+  const tokens = unquoted.split(/\s+/).map((t) => t.toLowerCase()).filter(Boolean)
+  const hasPW = tokens.includes('-perfectworld')
+  const hasWW = tokens.includes('-worldwide')
+
+  const res: SwitchLaunchConflict = {
+    account_id: accountID.trim(),
+    requested_mode: mode,
+    existing_flag: '',
+    existing_mode: '',
+    has_conflict: false,
+    launch_options: launchOptions,
+    message: '',
+  }
+
+  if (hasPW && hasWW) {
+    res.existing_flag = '-perfectworld / -worldwide'
+    res.existing_mode = 'both'
+  } else if (hasPW) {
+    res.existing_flag = '-perfectworld'
+    res.existing_mode = 'perfectworld'
+  } else if (hasWW) {
+    res.existing_flag = '-worldwide'
+    res.existing_mode = 'worldwide'
+  }
+
+  if (mode === 'perfectworld' && hasWW) {
+    res.has_conflict = true
+    res.existing_flag = '-worldwide'
+    res.existing_mode = 'worldwide'
+    res.message = '该账号启动项已包含 -worldwide（国际服），与本次请求的国服启动参数冲突，可能导致实际进入的区服与预期不一致。'
+  } else if (mode === 'worldwide' && hasPW) {
+    res.has_conflict = true
+    res.existing_flag = '-perfectworld'
+    res.existing_mode = 'perfectworld'
+    res.message = '该账号启动项已包含 -perfectworld（国服），与本次请求的国际服启动参数冲突，可能导致实际进入的区服与预期不一致。'
+  }
+
+  return res
+}

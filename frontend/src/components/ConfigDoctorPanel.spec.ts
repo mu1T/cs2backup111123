@@ -202,4 +202,71 @@ describe('ConfigDoctorPanel', () => {
     expect(mixedWrapper.findAll('.check-row')).toHaveLength(10)
     expect(mixedWrapper.find('[data-testid="doctor-check-steam_cloud_status"]').exists()).toBe(true)
   })
+
+  it('renders display_mode_compat (warning) and windows_mouse_settings (suggestion) under environment group with natural Chinese evidence', async () => {
+    const checks: DoctorCheckItem[] = [
+      ...createAllPassChecks(),
+      {
+        id: 'display_mode_compat',
+        category: 'environment',
+        name: '显示模式兼容性',
+        status: 'warning',
+        summary: '当前显示器在 1280x960 下不支持 360Hz（最高 240Hz）',
+        evidence: ['1280x960 @ 360Hz', '最高 240Hz'],
+        action_kind: '',
+        action_target: '',
+      },
+      {
+        id: 'windows_mouse_settings',
+        category: 'environment',
+        name: 'Windows 鼠标设置',
+        status: 'suggestion',
+        summary: '已开启「提高指针精确度」（鼠标加速），可能影响压枪与拉枪肌肉记忆；当前指针速度为 12（非标准 6/11 = 10）',
+        evidence: ['EPP: 已开启', '指针速度: 12（建议 10 / 6/11）'],
+        action_kind: '',
+        action_target: '',
+      },
+    ]
+
+    const report: DoctorReport = {
+      warning_count: 1,
+      suggestion_count: 1,
+      passed_count: 9,
+      healthy: false,
+      findings: [],
+      checks,
+    }
+
+    const wrapper = mount(ConfigDoctorPanel, {
+      props: { accountId: '123456789', report, loading: false },
+    })
+
+    // Defaults to abnormal-only and shows only the environment category with both checks
+    const envGroup = wrapper.get('[data-testid="doctor-category-environment"]')
+    expect(envGroup.text()).toContain('运行环境')
+    expect(envGroup.text()).toContain('1 警告')
+    expect(envGroup.text()).toContain('1 建议')
+    expect(wrapper.findAll('.check-row')).toHaveLength(2)
+
+    const displayRow = envGroup.get('[data-testid="doctor-check-display_mode_compat"]')
+    expect(displayRow.classes()).toContain('status-warning')
+    expect(displayRow.text()).toContain('显示模式兼容性')
+    expect(displayRow.text()).toContain('警告')
+    expect(displayRow.text()).toContain('不支持 360Hz')
+    expect(displayRow.get('[data-testid="doctor-evidence-display_mode_compat"]').text()).toContain('配置模式：1280x960 @ 360Hz')
+    expect(displayRow.get('[data-testid="doctor-evidence-display_mode_compat"]').text()).toContain('显示器最高 240Hz')
+    expect(displayRow.find('[data-testid="doctor-fix-display_mode_compat"]').exists()).toBe(false)
+
+    const mouseRow = envGroup.get('[data-testid="doctor-check-windows_mouse_settings"]')
+    expect(mouseRow.classes()).toContain('status-suggestion')
+    expect(mouseRow.text()).toContain('Windows 鼠标设置')
+    expect(mouseRow.text()).toContain('建议')
+    expect(mouseRow.get('[data-testid="doctor-evidence-windows_mouse_settings"]').text()).toContain('提高指针精确度：已开启')
+    expect(mouseRow.get('[data-testid="doctor-evidence-windows_mouse_settings"]').text()).toContain('指针速度：12（建议 10 / 6/11）')
+    expect(mouseRow.find('[data-testid="doctor-fix-windows_mouse_settings"]').exists()).toBe(false)
+
+    // Switch to all checks and verify total count includes both environment checks
+    await wrapper.get('[data-testid="doctor-filter-all"]').trigger('click')
+    expect(wrapper.findAll('.check-row')).toHaveLength(11)
+  })
 })

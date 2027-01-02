@@ -45,6 +45,10 @@ import type {
   ManagedConvarsWriteReport,
   DoctorFixReport,
   UpdateCheckResult,
+  BackupResiduePreview,
+  BackupCleanupResult,
+  SnapshotIntegrityReport,
+  SwitchLaunchConflict,
 } from '../types'
 // 生成的绑定层：每个函数就是 App.X 的薄封装。
 // 用它而不是直接写 App.X，是为了让调用签名由 Go 侧决定——
@@ -1558,6 +1562,40 @@ export const openReleasePage = async (targetURL: string): Promise<void> => {
   if (typeof window !== 'undefined' && targetURL.startsWith('https://github.com/mu1T/cs2backup111123/')) {
     window.open(targetURL, '_blank', 'noopener,noreferrer')
   }
+}
+
+export const previewBackupCleanup = async (minAgeDays = 0): Promise<BackupResiduePreview> => {
+  if (window.go?.main?.App?.PreviewBackupCleanup) {
+    return wire<BackupResiduePreview>(await App.PreviewBackupCleanup(minAgeDays))
+  }
+  return (await loadWailsMock()).mockPreviewBackupCleanup(minAgeDays)
+}
+
+export const cleanBackupResidue = async (minAgeDays = 0): Promise<BackupCleanupResult> => {
+  if (window.go?.main?.App?.CleanBackupResidue) {
+    return wire<BackupCleanupResult>(await App.CleanBackupResidue(minAgeDays))
+  }
+  return (await loadWailsMock()).mockCleanBackupResidue(minAgeDays)
+}
+
+export const verifySnapshotIntegrity = async (
+  accountID: string,
+  snapshotID: string,
+): Promise<SnapshotIntegrityReport> => {
+  if (window.go?.main?.App?.VerifySnapshotIntegrity) {
+    return wire<SnapshotIntegrityReport>(await App.VerifySnapshotIntegrity(accountID, snapshotID))
+  }
+  return (await loadWailsMock()).mockVerifySnapshotIntegrity(accountID, snapshotID)
+}
+
+export const checkSwitchLaunchConflict = async (
+  accountID: string,
+  serverMode: string,
+): Promise<SwitchLaunchConflict> => {
+  if (window.go?.main?.App?.CheckSwitchLaunchConflict) {
+    return wire<SwitchLaunchConflict>(await App.CheckSwitchLaunchConflict(accountID, serverMode))
+  }
+  return (await loadWailsMock()).mockCheckSwitchLaunchConflict(accountID, serverMode)
 }
 
 /**
