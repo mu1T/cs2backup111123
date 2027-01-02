@@ -3,13 +3,16 @@ package profiles
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1071,4 +1074,262 @@ func TestNetcafeSession_ExitSkipsSymlinkAndSupportsSkipLaunchOptions(t *testing.
 	if got := mustReadFile(t, filepath.Join(env.cfgDir, "host.cfg")); got != "host\n" {
 		t.Errorf("host.cfg should be restored, got %q", got)
 	}
+}
+
+func TestNetcafeSession_MidFlightApplyFailureRestoresHost730(t *testing.T) {
+	t.Run("mid-flight Enter failure keeps AppliedUserdata730 persisted and Exit restores host 730", func(t *testing.T) {
+		env := newTestEnv(t)
+		svc := env.service()
+
+		writeTestAccount(t, env.steamDir, "9999", map[string]string{
+			"local/cfg/cs2_user_keys_0_slot0.vcfg": "host_precious_keys",
+			"local/cfg/cs2_video.txt":              "host_precious_video",
+			"remotecache.vdf":                      "host_cloud_meta",
+		}, "-host-lo")
+		hostVideo := filepath.Join(env.steamDir, "userdata", "9999", "730", "local", "cfg", "cs2_video.txt")
+		if err := atomicfile.SetReadOnly(hostVideo, true); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = atomicfile.SetReadOnly(hostVideo, false) }()
+
+		// Create a directory inside cfgDir with the exact filename of a guest CFG file so step 5
+		// fails mid-flight AFTER step 4 has already wiped & replaced host 730/.
+		if err := os.MkdirAll(filepath.Join(env.cfgDir, "collide.cfg"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		zipPath := createPortableTestZip(
+			t,
+			filepath.Join(env.root, "midflight_stage"),
+			filepath.Join(env.root, "midflight.zip"),
+			map[string]string{
+				"local/cfg/cs2_user_keys_0_slot0.vcfg": "guest_keys",
+				"local/cfg/cs2_video.txt":              "guest_video",
+			},
+			map[string]string{
+				"collide.cfg": "guest_collide_content\n",
+			},
+			"-guest-lo",
+		)
+
+		env.steamActive = false
+		if _, err := svc.EnterNetcafeSession(EnterNetcafeRequest{
+			TargetAccountID:    "9999",
+			SourceType:         NetcafeSourceZip,
+			ZipPath:            zipPath,
+			ApplyUserdata730:   true,
+			ApplyGameCFG:       true,
+			ApplyLaunchOptions: true,
+		}); err == nil {
+			t.Fatalf("expected EnterNetcafeSession to fail mid-flight on colliding CFG directory")
+		}
+
+		// Session MUST remain active with AppliedUserdata730=true so recovery restores host 730/.
+		st, err := svc.GetNetcafeSessionStatus()
+		if err != nil {
+			t.Fatalf("GetNetcafeSessionStatus: %v", err)
+		}
+		if !st.Active || !st.BaselineHad730 || !st.AppliedUserdata730 {
+			t.Fatalf("expected active recoverable session with AppliedUserdata730=true, got %+v", st)
+		}
+
+		// ExitNetcafeSession MUST restore host 730/ completely and preserve remotecache.vdf.
+		exitRes, err := svc.ExitNetcafeSession(ExitNetcafeRequest{DeleteTempImport: true})
+		if err != nil {
+			t.Fatalf("ExitNetcafeSession recovery failed: %v", err)
+		}
+		if !exitRes.RestoredUserdata730 {
+			t.Fatalf("expected RestoredUserdata730=true on recovery, got %+v", exitRes)
+		}
+		if got := mustReadFile(t, filepath.Join(env.steamDir, "userdata", "9999", "730", "local", "cfg", "cs2_user_keys_0_slot0.vcfg")); got != "host_precious_keys" {
+			t.Errorf("host keys not restored after mid-flight failure: got %q", got)
+		}
+		if got := mustReadFile(t, hostVideo); got != "host_precious_video" {
+			t.Errorf("host video not restored after mid-flight failure: got %q", got)
+		}
+		if ro, err := atomicfile.IsReadOnly(hostVideo); err != nil || !ro {
+			t.Errorf("host video read-only bit not restored: ro=%v err=%v", ro, err)
+		}
+		if got := mustReadFile(t, filepath.Join(env.steamDir, "userdata", "9999", "730", "remotecache.vdf")); got != "host_cloud_meta" {
+			t.Errorf("remotecache.vdf lost on recovery: got %q", got)
+		}
+	})
+
+	t.Run("legacy or crash-interrupted session with AppliedUserdata730=false still restores baseline_730", func(t *testing.T) {
+		env := newTestEnv(t)
+		svc := env.service()
+
+		writeTestAccount(t, env.steamDir, "9999", map[string]string{
+			"remotecache.vdf": "host_cloud_keep",
+		}, "")
+
+		// Simulate a crash right after wiping host 730/ where session.json still had AppliedUserdata730=false
+		// while BaselineHad730=true and baseline_730/ exists on disk.
+		sessionDir := filepath.Join(env.backupDir, netcafeSessionDirName)
+		baselineCfgDir := filepath.Join(sessionDir, netcafeBaseline730Dir, "local", "cfg")
+		if err := os.MkdirAll(baselineCfgDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(baselineCfgDir, "cs2_user_keys_0_slot0.vcfg"), []byte("recovered_host_keys"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		metaBytes, _ := json.MarshalIndent(NetcafeSessionStatus{
+			Active:               true,
+			SessionID:            "netcafe_crash_sim",
+			TargetAccountID:      "9999",
+			BaselineHad730:       true,
+			AppliedUserdata730:   false,
+			BaselineCFGInventory: []string{},
+			AddedCFGFiles:        []string{},
+		}, "", "  ")
+		if err := os.WriteFile(filepath.Join(sessionDir, netcafeSessionMetaFile), metaBytes, 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		exitRes, err := svc.ExitNetcafeSession(ExitNetcafeRequest{})
+		if err != nil {
+			t.Fatalf("ExitNetcafeSession failed: %v", err)
+		}
+		if !exitRes.RestoredUserdata730 {
+			t.Fatalf("expected RestoredUserdata730=true whenever BaselineHad730 && baseline_730 exists, got %+v", exitRes)
+		}
+		if got := mustReadFile(t, filepath.Join(env.steamDir, "userdata", "9999", "730", "local", "cfg", "cs2_user_keys_0_slot0.vcfg")); got != "recovered_host_keys" {
+			t.Errorf("host 730 keys lost instead of restored: got %q", got)
+		}
+		if got := mustReadFile(t, filepath.Join(env.steamDir, "userdata", "9999", "730", "remotecache.vdf")); got != "host_cloud_keep" {
+			t.Errorf("remotecache.vdf lost: got %q", got)
+		}
+	})
+}
+
+func TestProfiles_SymlinkLive730RejectedAndTransientRemoveRetry(t *testing.T) {
+	t.Run("retryTransientRemoveAll retries transient directory-not-empty errors", func(t *testing.T) {
+		dir := filepath.Join(testutil.TempDir(t), "to_remove")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		attempts := 0
+		err := retryTransientRemoveAll(dir, func(p string) error {
+			attempts++
+			if attempts < 3 {
+				return errors.New("remove dir: The directory is not empty.")
+			}
+			return os.RemoveAll(p)
+		})
+		if err != nil {
+			t.Fatalf("expected retry to succeed on 3rd attempt, got %v", err)
+		}
+		if attempts != 3 {
+			t.Fatalf("expected 3 attempts, got %d", attempts)
+		}
+
+		// Non-transient errors must stop immediately without wasting retries.
+		nonTransientAttempts := 0
+		nonTransientErr := retryTransientRemoveAll(dir, func(p string) error {
+			nonTransientAttempts++
+			return errors.New("fatal permanent failure")
+		})
+		if nonTransientErr == nil || nonTransientAttempts != 1 {
+			t.Fatalf("expected 1 attempt for non-transient error, got attempts=%d err=%v", nonTransientAttempts, nonTransientErr)
+		}
+	})
+
+	t.Run("ApplySceneProfile and EnterNetcafeSession reject symlinked live 730 dir", func(t *testing.T) {
+		env := newTestEnv(t)
+		svc := env.service()
+
+		// Prepare a real scene profile with userdata_730 from account 1001.
+		writeTestAccount(t, env.steamDir, "1001", map[string]string{
+			"local/cfg/cs2_user_keys_0_slot0.vcfg": "scene_keys",
+		}, "")
+		saved, err := svc.SaveSceneProfile(SaveSceneRequest{
+			Name:               "symlink-guard-scene",
+			AccountID:          "1001",
+			IncludeUserdata730: true,
+		})
+		if err != nil {
+			t.Fatalf("SaveSceneProfile: %v", err)
+		}
+
+		// Make target account 2002's 730/ a symlink/junction pointing outside Steam userdata.
+		outside := filepath.Join(env.root, "outside_precious_730")
+		if err := os.MkdirAll(filepath.Join(outside, "local", "cfg"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		preciousFile := filepath.Join(outside, "local", "cfg", "keep.txt")
+		if err := os.WriteFile(preciousFile, []byte("DO_NOT_DELETE"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		acct2002Dir := filepath.Join(env.steamDir, "userdata", "2002")
+		if err := os.MkdirAll(acct2002Dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		createDirLinkOrJunction(t, outside, filepath.Join(acct2002Dir, "730"))
+
+		if _, err := svc.ApplySceneProfile(ApplySceneRequest{
+			ProfileID:        saved.ID,
+			AccountID:        "2002",
+			ApplyUserdata730: true,
+		}); !errors.Is(err, atomicfile.ErrSymlinkRejected) {
+			t.Fatalf("expected ErrSymlinkRejected on ApplySceneProfile into symlinked 730/, got %v", err)
+		}
+
+		if err := env.backupSvc.BackupUser("1001"); err != nil {
+			t.Fatalf("BackupUser(1001): %v", err)
+		}
+		if _, err := svc.EnterNetcafeSession(EnterNetcafeRequest{
+			TargetAccountID:  "2002",
+			SourceType:       NetcafeSourceBackup,
+			SourceBackupID:   "1001",
+			ApplyUserdata730: true,
+		}); !errors.Is(err, atomicfile.ErrSymlinkRejected) {
+			t.Fatalf("expected ErrSymlinkRejected on EnterNetcafeSession into symlinked 730/, got %v", err)
+		}
+
+		if got := mustReadFile(t, preciousFile); got != "DO_NOT_DELETE" {
+			t.Fatalf("external symlink target was damaged: %q", got)
+		}
+	})
+
+	t.Run("concurrent ListSceneProfiles and Save/Delete is race-free", func(t *testing.T) {
+		env := newTestEnv(t)
+		svc := env.service()
+		if err := os.WriteFile(filepath.Join(env.cfgDir, "autoexec.cfg"), []byte("fps_max 300\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		var wg sync.WaitGroup
+		errCh := make(chan error, 20)
+		for i := 0; i < 4; i++ {
+			i := i
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				p, err := svc.SaveSceneProfile(SaveSceneRequest{
+					Name:            fmt.Sprintf("concurrent_%d", i),
+					IncludeAutoexec: true,
+				})
+				if err != nil {
+					errCh <- err
+					return
+				}
+				if _, err := svc.ListSceneProfiles(); err != nil {
+					errCh <- err
+					return
+				}
+				if _, err := svc.GetNetcafeSessionStatus(); err != nil {
+					errCh <- err
+					return
+				}
+				if err := svc.DeleteSceneProfile(p.ID); err != nil {
+					errCh <- err
+				}
+			}()
+		}
+		wg.Wait()
+		close(errCh)
+		for e := range errCh {
+			t.Fatalf("concurrent profile operation failed: %v", e)
+		}
+	})
 }

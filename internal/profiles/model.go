@@ -8,8 +8,10 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"cs2backup/internal/atomicfile"
@@ -371,9 +373,61 @@ func isSteamCloudMetaFile(name string) bool {
 	return base == "remotecache.vdf" || strings.HasSuffix(base, "_lastclouded")
 }
 
+// isTransientRemoveError reports whether an os.RemoveAll error looks like a transient
+// Windows directory-handle / antivirus / sharing race (e.g. ERROR_DIR_NOT_EMPTY,
+// ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION, ERROR_ACCESS_DENIED).
+func isTransientRemoveError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var errno syscall.Errno
+	if errors.As(err, &errno) && runtime.GOOS == "windows" {
+		switch errno {
+		case 5, // ERROR_ACCESS_DENIED
+			32,  // ERROR_SHARING_VIOLATION
+			33,  // ERROR_LOCK_VIOLATION
+			145: // ERROR_DIR_NOT_EMPTY
+			return true
+		}
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "directory is not empty") ||
+		strings.Contains(msg, "being used by another process")
+}
+
+// retryTransientRemoveAll invokes removeFn(target) with bounded exponential backoff on
+// transient directory removal errors (such as Windows ERROR_DIR_NOT_EMPTY).
+func retryTransientRemoveAll(target string, removeFn func(string) error) error {
+	const maxAttempts = 5
+	delay := 25 * time.Millisecond
+	var lastErr error
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		atomicfile.ClearReadOnlyTree(target)
+		err := removeFn(target)
+		if err == nil || os.IsNotExist(err) {
+			return nil
+		}
+		lastErr = err
+		if !isTransientRemoveError(err) || attempt == maxAttempts-1 {
+			return lastErr
+		}
+		time.Sleep(delay)
+		delay *= 2
+	}
+	return lastErr
+}
+
 // clearDirPreservingCloud deletes files and subdirectories inside dir EXCEPT remotecache.vdf
 // and *_lastclouded (at any depth), clearing read-only bits before deletion and never following symlinks.
 func clearDirPreservingCloud(dir string) error {
+	if fi, err := atomicfile.LstatNoSymlink(dir); err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	} else if !fi.IsDir() {
+		return fmt.Errorf("目标路径不是目录: %s", dir)
+	}
 	_, err := clearDirPreservingCloudRec(dir, true)
 	return err
 }

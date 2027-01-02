@@ -45,7 +45,7 @@ var (
 	reDPAPICipher          = regexp.MustCompile(`(?i)dpapi:[A-Za-z0-9+/=_-]+`)
 	reSensitiveJSONField   = regexp.MustCompile(`(?i)("(?:encrypted_password|endpoint_url|password)"\s*:\s*")((?:\\.|[^"\\])+)(")`)
 	reAutoLoginUserKV      = regexp.MustCompile(`(?i)(AutoLoginUser["']?\s*[:：=]\s*["']?)([^"'\s\r\n,}]+(?:\s*->\s*[^"'\s\r\n,}]+)?)`)
-	reSwitchAccountLog     = regexp.MustCompile(`(切换 Steam (?:登录)?账号(?:至|失败) \[)([^\]]+)(\])`)
+	reSwitchAccountLog     = regexp.MustCompile(`((?:切换 Steam (?:登录)?账号(?:至|失败)|托盘快捷切换(?: Steam )?账号(?:至)?) \[)([^\]]+)(\])`)
 	reSteamLogTarget       = regexp.MustCompile(`(\[steam\] \()([^)\r\n]+)(\))`)
 	reWebDAVLogTarget      = regexp.MustCompile(`(?i)(\[webdav\] \()([^)\r\n]+)(\))`)
 	reWebDAVURL            = regexp.MustCompile(`(?i)https?://[^\s"'<>)\],}]+`)

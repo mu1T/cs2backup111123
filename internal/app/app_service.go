@@ -89,6 +89,9 @@ type AppService struct {
 	updateCheckClient *http.Client
 	updateCheckURL    string
 
+	webdavSyncMu     sync.Mutex
+	webdavTestClient *http.Client
+
 	watcherMu     sync.Mutex
 	watcherCustom bool
 	watcherOpts   AutoExitWatcherOptions

@@ -51,9 +51,8 @@ func setupProfilesAppEnv(t *testing.T) (*AppService, string, string, string, str
 }
 
 func TestAppService_SceneProfiles_EndToEnd(t *testing.T) {
-	origChecker := profilesSteamRunningChecker
-	defer func() { profilesSteamRunningChecker = origChecker }()
-	profilesSteamRunningChecker = func() (bool, error) { return false, nil }
+	restoreChecker := setProfilesSteamRunningCheckerForTesting(func() (bool, error) { return false, nil })
+	defer restoreChecker()
 
 	svc, _, steamDir, _, cfgDir := setupProfilesAppEnv(t)
 
@@ -144,8 +143,9 @@ func TestAppService_SceneProfiles_EndToEnd(t *testing.T) {
 }
 
 func TestAppService_CloneAccountConfig_EndToEnd(t *testing.T) {
-	origChecker := profilesSteamRunningChecker
-	defer func() { profilesSteamRunningChecker = origChecker }()
+	steamRunning := false
+	restoreChecker := setProfilesSteamRunningCheckerForTesting(func() (bool, error) { return steamRunning, nil })
+	defer restoreChecker()
 
 	svc, _, steamDir, _, _ := setupProfilesAppEnv(t)
 
@@ -159,7 +159,7 @@ func TestAppService_CloneAccountConfig_EndToEnd(t *testing.T) {
 	}
 
 	// Steam running must block launch_options clone
-	profilesSteamRunningChecker = func() (bool, error) { return true, nil }
+	steamRunning = true
 	if _, err := svc.CloneAccountConfig(profiles.SmurfCloneRequest{
 		SourceAccountID:  "1001",
 		TargetAccountIDs: []string{"2002"},
@@ -169,7 +169,7 @@ func TestAppService_CloneAccountConfig_EndToEnd(t *testing.T) {
 	}
 
 	// Steam closed succeeds with PreserveTargetVideo=true
-	profilesSteamRunningChecker = func() (bool, error) { return false, nil }
+	steamRunning = false
 	res, err := svc.CloneAccountConfig(profiles.SmurfCloneRequest{
 		SourceAccountID:     "1001",
 		TargetAccountIDs:    []string{"2002"},
@@ -200,9 +200,8 @@ func TestAppService_CloneAccountConfig_EndToEnd(t *testing.T) {
 }
 
 func TestAppService_NetcafeSession_EndToEnd_RestartSurvival(t *testing.T) {
-	origChecker := profilesSteamRunningChecker
-	defer func() { profilesSteamRunningChecker = origChecker }()
-	profilesSteamRunningChecker = func() (bool, error) { return false, nil }
+	restoreChecker := setProfilesSteamRunningCheckerForTesting(func() (bool, error) { return false, nil })
+	defer restoreChecker()
 
 	svc, tmp, steamDir, _, cfgDir := setupProfilesAppEnv(t)
 

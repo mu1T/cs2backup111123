@@ -11,7 +11,7 @@ import (
 )
 
 // TestExportedDeleteFunctionsGuardSymlinks enforces the mechanical safety invariant:
-// every exported Delete* or Fix* function under internal/{backup,lan,app,vcfg,video}
+// every exported Delete*, Fix*, or Clean* function under internal/{backup,lan,app,vcfg,video,profiles,webdav,cfgimport}
 // that calls os.Remove or os.RemoveAll directly must inspect the target via os.Lstat
 // or atomicfile.LstatNoSymlink (never blindly following symlinks/junctions).
 func TestExportedDeleteFunctionsGuardSymlinks(t *testing.T) {
@@ -23,6 +23,8 @@ func TestExportedDeleteFunctionsGuardSymlinks(t *testing.T) {
 		filepath.Join(internalRoot, "vcfg"),
 		filepath.Join(internalRoot, "video"),
 		filepath.Join(internalRoot, "profiles"),
+		filepath.Join(internalRoot, "webdav"),
+		filepath.Join(internalRoot, "cfgimport"),
 	}
 
 	fset := token.NewFileSet()
@@ -45,7 +47,7 @@ func TestExportedDeleteFunctionsGuardSymlinks(t *testing.T) {
 
 			for _, decl := range file.Decls {
 				fn, ok := decl.(*ast.FuncDecl)
-				if !ok || fn.Body == nil || (!strings.HasPrefix(fn.Name.Name, "Delete") && !strings.HasPrefix(fn.Name.Name, "Fix")) {
+				if !ok || fn.Body == nil || (!strings.HasPrefix(fn.Name.Name, "Delete") && !strings.HasPrefix(fn.Name.Name, "Fix") && !strings.HasPrefix(fn.Name.Name, "Clean")) {
 					continue
 				}
 
@@ -92,11 +94,11 @@ func TestExportedDeleteFunctionsGuardSymlinks(t *testing.T) {
 	}
 
 	if checked == 0 {
-		t.Fatal("expected at least one exported Delete*/Fix* function calling os.Remove/RemoveAll to be verified")
+		t.Fatal("expected at least one exported Delete*/Fix*/Clean* function calling os.Remove/RemoveAll to be verified")
 	}
 	for _, mustCover := range []string{"backup", "vcfg", "video", "profiles"} {
 		if checkedByDir[mustCover] == 0 {
-			t.Errorf("expected at least one checked Delete*/Fix* function in internal/%s, got 0", mustCover)
+			t.Errorf("expected at least one checked Delete*/Fix*/Clean* function in internal/%s, got 0", mustCover)
 		}
 	}
 }

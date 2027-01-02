@@ -48,15 +48,29 @@ func currentMouseSettings() (*MouseSettings, error) {
 	return fn()
 }
 
+// isEnhancePointerPrecisionEnabled evaluates Windows Enhance Pointer Precision (EPP)
+// according to Win32 SPI_SETMOUSE semantics: MouseSpeed == "0" disables pointer acceleration
+// regardless of MouseThreshold1/MouseThreshold2 values.
+func isEnhancePointerPrecisionEnabled(speed, t1, t2 string) bool {
+	sSpeed := strings.TrimSpace(speed)
+	if sSpeed == "0" {
+		return false
+	}
+	if sSpeed != "" {
+		return true
+	}
+	sT1 := strings.TrimSpace(t1)
+	sT2 := strings.TrimSpace(t2)
+	return (sT1 != "" && sT1 != "0") || (sT2 != "" && sT2 != "0")
+}
+
 func evaluateMouseSettings(speed, t1, t2, sens string) *MouseSettings {
 	sSpeed := strings.TrimSpace(speed)
 	sT1 := strings.TrimSpace(t1)
 	sT2 := strings.TrimSpace(t2)
 	sSens := strings.TrimSpace(sens)
 
-	eppOn := (sSpeed != "" && sSpeed != "0") ||
-		(sT1 != "" && sT1 != "0") ||
-		(sT2 != "" && sT2 != "0")
+	eppOn := isEnhancePointerPrecisionEnabled(sSpeed, sT1, sT2)
 
 	return &MouseSettings{
 		Supported:               true,
@@ -89,10 +103,13 @@ func buildMouseSettingsDoctorCheck(ms *MouseSettings, readErr error) (vcfg.Docto
 		return item, nil
 	}
 
-	eppOn := ms.EnhancePointerPrecision ||
-		(strings.TrimSpace(ms.MouseSpeed) != "" && strings.TrimSpace(ms.MouseSpeed) != "0") ||
-		(strings.TrimSpace(ms.MouseThreshold1) != "" && strings.TrimSpace(ms.MouseThreshold1) != "0") ||
-		(strings.TrimSpace(ms.MouseThreshold2) != "" && strings.TrimSpace(ms.MouseThreshold2) != "0")
+	sSpeed := strings.TrimSpace(ms.MouseSpeed)
+	var eppOn bool
+	if sSpeed == "0" {
+		eppOn = false
+	} else {
+		eppOn = ms.EnhancePointerPrecision || isEnhancePointerPrecisionEnabled(ms.MouseSpeed, ms.MouseThreshold1, ms.MouseThreshold2)
+	}
 	sens := strings.TrimSpace(ms.MouseSensitivity)
 	sensOK := sens == "10"
 

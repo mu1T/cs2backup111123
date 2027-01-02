@@ -472,7 +472,7 @@ func (s *Service) RestoreUserSelectiveWithReport(targetAccountID, sourceAccountI
 	// Save rollback point and automatic pre-restore snapshot of existing destination data if present.
 	if fi, err := os.Stat(dst); err == nil && fi.IsDir() {
 		var snapErr error
-		_, dropped, snapErr = createSnapshotInternal(sp, bp, targetAccountID, "还原前自动留底", keep, false)
+		_, dropped, snapErr = createSnapshotInternal(sp, bp, targetAccountID, preRestoreAutoSnapshotNote, keep, false)
 		if snapErr != nil {
 			return nil, fmt.Errorf("还原前自动历史版本留底失败，已中止: %w", snapErr)
 		}
@@ -1038,7 +1038,41 @@ func (s *Service) RollbackGameCFG() (int, error) {
 	return fileCount, nil
 }
 
-// GetBackedUpAccounts returns all account IDs that have userdata (730/) backups in backupPath/userdata_backup.
+// hasValidBackupSnapshot reports whether accountID has at least one valid on-disk backup
+// snapshot in <backupPath>/snapshots/<accountID>/ (excluding pre-restore-only safety snapshots
+// created with syncMirror=false on otherwise-unbacked accounts).
+func hasValidBackupSnapshot(backupPath, accountID string) bool {
+	acctDir, rel, err := atomicfile.ResolveSingleChild(filepath.Join(backupPath, "snapshots"), accountID)
+	if err != nil || rel != accountID {
+		return false
+	}
+	if fi, lstatErr := atomicfile.LstatNoSymlink(acctDir); lstatErr != nil || !fi.IsDir() {
+		return false
+	}
+	m, err := loadManifest(backupPath, accountID)
+	if err != nil || m == nil || len(m.Snapshots) == 0 {
+		return false
+	}
+	for _, snap := range m.Snapshots {
+		if strings.TrimSpace(snap.ID) == "" {
+			continue
+		}
+		if strings.TrimSpace(snap.Note) == preRestoreAutoSnapshotNote {
+			continue
+		}
+		snapDir, snapRel, resErr := atomicfile.ResolveSingleChild(acctDir, snap.ID)
+		if resErr != nil || snapRel != snap.ID {
+			continue
+		}
+		if sfi, sErr := atomicfile.LstatNoSymlink(snapDir); sErr == nil && sfi.IsDir() {
+			return true
+		}
+	}
+	return false
+}
+
+// GetBackedUpAccounts returns all account IDs that have userdata (730/) backups in backupPath/userdata_backup
+// or valid backup snapshots in backupPath/snapshots/<accountID>/ (e.g. pulled via WebDAV on a fresh PC).
 // Numeric IDs are sorted numerically ascending, and remote_ accounts (containing 730/) are sorted alphabetically at the end.
 func (s *Service) GetBackedUpAccounts() ([]string, error) {
 	s.mu.RLock()
@@ -1049,33 +1083,62 @@ func (s *Service) GetBackedUpAccounts() ([]string, error) {
 		return []string{}, nil
 	}
 
+	numericSeen := make(map[uint32]struct{})
+	remoteSeen := make(map[string]struct{})
+
 	backupUserdata := filepath.Join(bp, "userdata_backup")
-	entries, err := os.ReadDir(backupUserdata)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return []string{}, nil
+	if entries, err := os.ReadDir(backupUserdata); err == nil {
+		for _, entry := range entries {
+			if !entry.IsDir() {
+				continue
+			}
+			name := entry.Name()
+
+			if aid, err := strconv.ParseUint(name, 10, 32); err == nil {
+				if fi, statErr := os.Stat(filepath.Join(backupUserdata, name, "730")); statErr == nil && fi.IsDir() {
+					numericSeen[uint32(aid)] = struct{}{}
+				}
+			} else if isValidRemoteBackupID(name) {
+				if fi, statErr := os.Stat(filepath.Join(backupUserdata, name, "730")); statErr == nil && fi.IsDir() {
+					remoteSeen[name] = struct{}{}
+				}
+			}
 		}
+	} else if !os.IsNotExist(err) {
 		return nil, err
 	}
 
-	var numericAccounts []uint32
-	var remoteAccounts []string
-
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		name := entry.Name()
-
-		if aid, err := strconv.ParseUint(name, 10, 32); err == nil {
-			if fi, statErr := os.Stat(filepath.Join(backupUserdata, name, "730")); statErr == nil && fi.IsDir() {
-				numericAccounts = append(numericAccounts, uint32(aid))
+	// Include numeric accounts that have valid snapshots on disk (e.g., pulled via WebDAV before
+	// any local userdata_backup/<accountID>/730 mirror exists).
+	snapshotsRoot := filepath.Join(bp, "snapshots")
+	if snapEntries, err := os.ReadDir(snapshotsRoot); err == nil {
+		for _, entry := range snapEntries {
+			if !entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
+				continue
 			}
-		} else if isValidRemoteBackupID(name) {
-			if fi, statErr := os.Stat(filepath.Join(backupUserdata, name, "730")); statErr == nil && fi.IsDir() {
-				remoteAccounts = append(remoteAccounts, name)
+			name := entry.Name()
+			aid, parseErr := strconv.ParseUint(name, 10, 32)
+			if parseErr != nil {
+				continue
+			}
+			if _, exists := numericSeen[uint32(aid)]; exists {
+				continue
+			}
+			if hasValidBackupSnapshot(bp, name) {
+				numericSeen[uint32(aid)] = struct{}{}
 			}
 		}
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
+
+	numericAccounts := make([]uint32, 0, len(numericSeen))
+	for aid := range numericSeen {
+		numericAccounts = append(numericAccounts, aid)
+	}
+	remoteAccounts := make([]string, 0, len(remoteSeen))
+	for name := range remoteSeen {
+		remoteAccounts = append(remoteAccounts, name)
 	}
 
 	sort.Slice(numericAccounts, func(i, j int) bool {
@@ -1223,6 +1286,22 @@ func (s *Service) RestoreSnapshot(targetAccountID, snapshotID string) error {
 // (per-account lock, pre-restore snapshot, rollback archive, atomic mirror sync, and retention).
 func (s *Service) RestoreSnapshotWithReport(targetAccountID, snapshotID string) (*RestoreResult, error) {
 	return s.RestoreVersionSelective(targetAccountID, snapshotID, nil)
+}
+
+// RegisterImportedSnapshot registers an externally imported snapshot (e.g. pulled via WebDAV)
+// into snapshot_manifest.json while holding the per-account lock to prevent concurrent manifest races.
+func (s *Service) RegisterImportedSnapshot(accountID string, snap SnapshotInfo) error {
+	if s == nil {
+		return errors.New("backup service not initialized")
+	}
+	unlock := s.lockAccount(accountID)
+	defer unlock()
+
+	s.mu.RLock()
+	bp := s.backupPath
+	s.mu.RUnlock()
+
+	return RegisterImportedSnapshot(bp, accountID, snap)
 }
 
 // DeleteSnapshot deletes the specified snapshot from disk and manifest.

@@ -3,6 +3,8 @@ package backup
 import (
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -218,5 +220,58 @@ func TestDemoFiles_SkipsSymlinks(t *testing.T) {
 		if _, err := os.Lstat(kept); err != nil {
 			t.Errorf("expected %s to remain untouched, err=%v", kept, err)
 		}
+	}
+}
+
+func TestDeleteDemoFiles_RecordsSidecarDeleteErrors(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("open-file sharing lock on os.Remove is Windows-specific")
+	}
+
+	root := testutil.TempDir(t)
+	csgoDir := filepath.Join(root, "game", "csgo")
+	cfgDir := filepath.Join(csgoDir, "cfg")
+	replaysDir := filepath.Join(csgoDir, "replays")
+	for _, d := range []string{cfgDir, replaysDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+	}
+
+	demPath := filepath.Join(replaysDir, "locked_sidecar.dem")
+	infoPath := filepath.Join(replaysDir, "locked_sidecar.dem.info")
+	if err := os.WriteFile(demPath, []byte("demo-bytes"), 0o644); err != nil {
+		t.Fatalf("write dem: %v", err)
+	}
+	if err := os.WriteFile(infoPath, []byte("sidecar-bytes"), 0o644); err != nil {
+		t.Fatalf("write sidecar: %v", err)
+	}
+
+	// Keep the sidecar open so Windows os.Remove fails with a sharing violation.
+	f, err := os.Open(infoPath)
+	if err != nil {
+		t.Fatalf("open sidecar: %v", err)
+	}
+	defer f.Close()
+
+	res, err := DeleteDemoFiles(cfgDir, []string{"replays/locked_sidecar.dem"})
+	if err != nil {
+		t.Fatalf("DeleteDemoFiles failed: %v", err)
+	}
+	if res.DeletedCount != 1 {
+		t.Fatalf("expected .dem deleted, got %+v", res)
+	}
+	if res.SidecarsDeleted != 0 {
+		t.Fatalf("expected SidecarsDeleted=0 while sidecar is locked, got %+v", res)
+	}
+	foundSidecarErr := false
+	for _, fail := range res.FailedRelPaths {
+		if strings.Contains(fail, "replays/locked_sidecar.dem.info") {
+			foundSidecarErr = true
+			break
+		}
+	}
+	if !foundSidecarErr {
+		t.Fatalf("expected locked sidecar delete error recorded in FailedRelPaths, got %+v", res.FailedRelPaths)
 	}
 }

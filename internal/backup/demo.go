@@ -303,16 +303,21 @@ func DeleteDemoFiles(cs2CfgDir string, relPaths []string) (*DemoDeleteResult, er
 
 		// Safely delete matching .dem.info sidecar if present and non-symlink regular file.
 		sidecarName := fileName + ".info"
+		sidecarRel := path.Join(folder, sidecarName)
 		if scAbs, scRel, scResErr := atomicfile.ResolveSingleChild(rootDir, sidecarName); scResErr == nil && scRel == sidecarName {
 			scInfo, scErr := atomicfile.LstatNoSymlink(scAbs)
 			if scErr == nil && !scInfo.IsDir() && scInfo.Mode().IsRegular() {
 				_ = atomicfile.SetReadOnly(scAbs, false)
-				if os.Remove(scAbs) == nil {
+				if scRmErr := os.Remove(scAbs); scRmErr == nil {
 					res.SidecarsDeleted++
 					res.FreedBytes += scInfo.Size()
+				} else if !os.IsNotExist(scRmErr) {
+					res.FailedRelPaths = append(res.FailedRelPaths, fmt.Sprintf("%s: %v", sidecarRel, scRmErr))
 				}
 			} else if errors.Is(scErr, atomicfile.ErrSymlinkRejected) {
 				res.SkippedSymlinks++
+			} else if scErr != nil && !os.IsNotExist(scErr) {
+				res.FailedRelPaths = append(res.FailedRelPaths, fmt.Sprintf("%s: %v", sidecarRel, scErr))
 			}
 		}
 	}

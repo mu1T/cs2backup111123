@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"path"
 	"strings"
@@ -264,8 +265,42 @@ func UpdateSyncStatus(cs *store.ConfigStore, lastSyncAt, summary string) error {
 	})
 }
 
+func normalizedEndpointOrigin(rawURL string) (scheme, host string, ok bool) {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return "", "", false
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return "", "", false
+	}
+	scheme = strings.ToLower(strings.TrimSpace(u.Scheme))
+	hostname := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	if scheme == "" || hostname == "" {
+		return "", "", false
+	}
+	port := strings.TrimSpace(u.Port())
+	if (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
+		port = ""
+	}
+	if port != "" {
+		host = net.JoinHostPort(hostname, port)
+	} else {
+		host = hostname
+	}
+	return scheme, host, true
+}
+
+func sameEndpointOrigin(urlA, urlB string) bool {
+	schemeA, hostA, okA := normalizedEndpointOrigin(urlA)
+	schemeB, hostB, okB := normalizedEndpointOrigin(urlB)
+	return okA && okB && schemeA == schemeB && hostA == hostB
+}
+
 // ResolveConnectionForTest merges unsaved request inputs with saved credentials (when password is left blank)
 // and validates the resulting connection without modifying config.json.
+// Stored passwords are ONLY reused when req.EndpointURL is empty or matches the saved endpoint's
+// normalized (scheme, host), preventing cross-host or HTTPS->HTTP credential leakage.
 func ResolveConnectionForTest(cs *store.ConfigStore, req SaveConfigRequest) (*ResolvedConnection, error) {
 	existing, err := LoadStoredConfig(cs)
 	if err != nil {
@@ -298,12 +333,15 @@ func ResolveConnectionForTest(cs *store.ConfigStore, req SaveConfigRequest) (*Re
 		username = strings.TrimSpace(existing.Username)
 	}
 
+	canReuseStoredPassword := strings.TrimSpace(req.EndpointURL) == "" ||
+		sameEndpointOrigin(validatedEndpoint, existing.EndpointURL)
+
 	password := ""
 	if req.ClearPassword {
 		password = ""
 	} else if req.Password != "" {
 		password = req.Password
-	} else if strings.TrimSpace(existing.EncryptedPassword) != "" {
+	} else if canReuseStoredPassword && strings.TrimSpace(existing.EncryptedPassword) != "" {
 		plain, decErr := UnprotectSecret(existing.EncryptedPassword)
 		if decErr != nil {
 			return nil, fmt.Errorf("解密已保存的 WebDAV 密码失败: %w", decErr)

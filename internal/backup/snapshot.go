@@ -19,6 +19,8 @@ import (
 	"cs2backup/internal/steam"
 )
 
+const preRestoreAutoSnapshotNote = "还原前自动留底"
+
 // SnapshotInfo holds metadata for a single snapshot of user configuration.
 type SnapshotInfo struct {
 	ID                    string            `json:"id"`
@@ -720,7 +722,7 @@ func RestoreVersionSelective(steamPath, backupPath, accountID, versionID string,
 
 	// 1. 还原前留底：这一步失败就不该继续，否则还原不可撤销。
 	_, dropped, err := createSnapshotInternal(
-		steamPath, backupPath, accountID, "还原前自动留底", keep, false,
+		steamPath, backupPath, accountID, preRestoreAutoSnapshotNote, keep, false,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("还原前留底失败，已中止: %w", err)
@@ -756,6 +758,41 @@ func RestoreVersionSelective(steamPath, backupPath, accountID, versionID string,
 	}
 
 	return result, nil
+}
+
+// RegisterImportedSnapshot appends an externally imported snapshot (such as one pulled via WebDAV)
+// to <backupPath>/snapshots/<accountID>/snapshot_manifest.json without overwriting existing IDs.
+func RegisterImportedSnapshot(backupPath, accountID string, snap SnapshotInfo) error {
+	trimmedBP := strings.TrimSpace(backupPath)
+	trimmedAcct := strings.TrimSpace(accountID)
+	trimmedID := strings.TrimSpace(snap.ID)
+	if trimmedBP == "" || trimmedAcct == "" || trimmedID == "" {
+		return errors.New("backup path, account ID, and snapshot ID cannot be empty")
+	}
+	if _, rel, err := atomicfile.ResolveSingleChild(filepath.Join(filepath.Clean(trimmedBP), "snapshots"), trimmedAcct); err != nil || rel != trimmedAcct {
+		return fmt.Errorf("非法的账号 ID: %q", accountID)
+	}
+
+	m, err := loadManifest(trimmedBP, trimmedAcct)
+	if err != nil {
+		return fmt.Errorf("读取本地快照清单失败: %w", err)
+	}
+	if m.AccountID == "" {
+		m.AccountID = trimmedAcct
+	}
+	for _, existing := range m.Snapshots {
+		if existing.ID == trimmedID {
+			return fmt.Errorf("本地清单已存在快照 ID %s，拒绝覆盖", trimmedID)
+		}
+	}
+	if strings.TrimSpace(snap.AccountID) == "" {
+		snap.AccountID = trimmedAcct
+	}
+	m.Snapshots = append([]SnapshotInfo{snap}, m.Snapshots...)
+	sort.Slice(m.Snapshots, func(i, j int) bool {
+		return m.Snapshots[i].CreatedAt > m.Snapshots[j].CreatedAt
+	})
+	return saveManifest(trimmedBP, trimmedAcct, m)
 }
 
 // syncLegacyMirrorAtomic copies srcDir into a sibling staging directory and swaps it

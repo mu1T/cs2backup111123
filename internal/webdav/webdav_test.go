@@ -1113,3 +1113,106 @@ func TestBidirectionalSyncBothPreservesConflictsAndSyncsBothDirections(t *testin
 		t.Fatalf("expected fully reconciled preview after Sync(both), got %+v", prev)
 	}
 }
+
+type countingSecretProtector struct {
+	inner          SecretProtector
+	unprotectCalls int
+}
+
+func (c *countingSecretProtector) Protect(plain string) (string, error) {
+	return c.inner.Protect(plain)
+}
+
+func (c *countingSecretProtector) Unprotect(cipher string) (string, error) {
+	c.unprotectCalls++
+	return c.inner.Unprotect(cipher)
+}
+
+func TestResolveConnectionForTest_NoCrossHostOrHTTPDowngradePasswordLeak(t *testing.T) {
+	spy := &countingSecretProtector{inner: fakeSecretProtector{}}
+	restore := SetSecretProtectorForTesting(spy)
+	defer restore()
+
+	tmp := testutil.TempDir(t)
+	cs, err := store.NewConfigStore(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := SaveConfig(cs, SaveConfigRequest{
+		Enabled:     true,
+		EndpointURL: "https://dav.jianguoyun.com/dav",
+		RemotePath:  "/cs2backup",
+		Username:    "saved_user",
+		Password:    "UltraSecretPassword999",
+	}); err != nil {
+		t.Fatalf("SaveConfig: %v", err)
+	}
+
+	// 1. Cross-host test with blank password MUST NOT decrypt or send saved password.
+	spy.unprotectCalls = 0
+	crossHostConn, err := ResolveConnectionForTest(cs, SaveConfigRequest{
+		EndpointURL: "https://attacker.example.com/dav",
+		RemotePath:  "/cs2backup",
+		Username:    "other_user",
+		Password:    "",
+	})
+	if err != nil {
+		t.Fatalf("ResolveConnectionForTest cross-host: %v", err)
+	}
+	if crossHostConn.Password != "" || spy.unprotectCalls != 0 {
+		t.Fatalf("cross-host leaked stored password: pwd=%q unprotectCalls=%d", crossHostConn.Password, spy.unprotectCalls)
+	}
+
+	// 2. HTTPS -> HTTP downgrade on same host MUST NOT decrypt or send saved password.
+	spy.unprotectCalls = 0
+	downgradeConn, err := ResolveConnectionForTest(cs, SaveConfigRequest{
+		EndpointURL:       "http://dav.jianguoyun.com/dav",
+		RemotePath:        "/cs2backup",
+		Username:          "saved_user",
+		Password:          "",
+		AllowInsecureHTTP: true,
+	})
+	if err != nil {
+		t.Fatalf("ResolveConnectionForTest http downgrade: %v", err)
+	}
+	if downgradeConn.Password != "" || spy.unprotectCalls != 0 {
+		t.Fatalf("HTTP downgrade leaked stored password: pwd=%q unprotectCalls=%d", downgradeConn.Password, spy.unprotectCalls)
+	}
+
+	// 3. Different port on same host MUST NOT decrypt or send saved password.
+	spy.unprotectCalls = 0
+	diffPortConn, err := ResolveConnectionForTest(cs, SaveConfigRequest{
+		EndpointURL: "https://dav.jianguoyun.com:8443/dav",
+		RemotePath:  "/cs2backup",
+		Username:    "saved_user",
+		Password:    "",
+	})
+	if err != nil {
+		t.Fatalf("ResolveConnectionForTest different port: %v", err)
+	}
+	if diffPortConn.Password != "" || spy.unprotectCalls != 0 {
+		t.Fatalf("different port leaked stored password: pwd=%q unprotectCalls=%d", diffPortConn.Password, spy.unprotectCalls)
+	}
+
+	// 4. Same normalized (scheme, host) with different casing / subpath / default port SHOULD reuse stored password.
+	for _, sameURL := range []string{
+		"HTTPS://DAV.JIANGUOYUN.COM/dav/other",
+		"https://dav.jianguoyun.com:443/dav",
+		"",
+	} {
+		spy.unprotectCalls = 0
+		conn, err := ResolveConnectionForTest(cs, SaveConfigRequest{
+			EndpointURL: sameURL,
+			RemotePath:  "/cs2backup",
+			Username:    "saved_user",
+			Password:    "",
+		})
+		if err != nil {
+			t.Fatalf("ResolveConnectionForTest(%q): %v", sameURL, err)
+		}
+		if conn.Password != "UltraSecretPassword999" || spy.unprotectCalls != 1 {
+			t.Fatalf("ResolveConnectionForTest(%q) expected reused password, got pwd=%q unprotectCalls=%d", sameURL, conn.Password, spy.unprotectCalls)
+		}
+	}
+}

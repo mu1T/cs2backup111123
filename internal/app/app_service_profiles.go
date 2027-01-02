@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"strings"
+	"sync"
 
 	"cs2backup/internal/logger"
 	"cs2backup/internal/profiles"
@@ -10,7 +11,32 @@ import (
 
 // profilesSteamRunningChecker allows tests in package app to mock Steam process detection
 // deterministically without modifying AppService struct fields or internal/steam.
-var profilesSteamRunningChecker func() (bool, error)
+var (
+	profilesSteamRunningCheckerMu sync.RWMutex
+	profilesSteamRunningChecker   func() (bool, error)
+)
+
+func currentProfilesSteamRunningChecker() func() (bool, error) {
+	profilesSteamRunningCheckerMu.RLock()
+	fn := profilesSteamRunningChecker
+	profilesSteamRunningCheckerMu.RUnlock()
+	return fn
+}
+
+func setProfilesSteamRunningCheckerForTesting(fn func() (bool, error)) func() {
+	profilesSteamRunningCheckerMu.Lock()
+	orig := profilesSteamRunningChecker
+	profilesSteamRunningChecker = fn
+	profilesSteamRunningCheckerMu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			profilesSteamRunningCheckerMu.Lock()
+			profilesSteamRunningChecker = orig
+			profilesSteamRunningCheckerMu.Unlock()
+		})
+	}
+}
 
 func (s *AppService) profilesService() (*profiles.Service, error) {
 	s.mu.RLock()
@@ -25,7 +51,7 @@ func (s *AppService) profilesService() (*profiles.Service, error) {
 	return profiles.NewService(profiles.Options{
 		BackupService:       bkSvc,
 		SteamService:        stSvc,
-		SteamRunningChecker: profilesSteamRunningChecker,
+		SteamRunningChecker: currentProfilesSteamRunningChecker(),
 	}), nil
 }
 

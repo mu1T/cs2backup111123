@@ -19,44 +19,31 @@ const (
 	webdavSyncTimeout    = 5 * time.Minute
 )
 
-var (
-	webdavSyncLocks       sync.Map // *AppService -> *sync.Mutex
-	webdavTestHTTPClients sync.Map // *AppService -> *http.Client
-)
-
 func (s *AppService) lockWebDAVSync() func() {
-	actual, _ := webdavSyncLocks.LoadOrStore(s, &sync.Mutex{})
-	mu := actual.(*sync.Mutex)
-	mu.Lock()
-	return mu.Unlock
+	s.webdavSyncMu.Lock()
+	return s.webdavSyncMu.Unlock
 }
 
 func (s *AppService) webdavHTTPClient() *http.Client {
-	if val, ok := webdavTestHTTPClients.Load(s); ok {
-		if cli, ok := val.(*http.Client); ok {
-			return cli
-		}
-	}
-	return nil
+	s.mu.RLock()
+	cli := s.webdavTestClient
+	s.mu.RUnlock()
+	return cli
 }
 
 // SetWebDAVHTTPClientForTesting injects a custom *http.Client for WebDAV operations on this AppService
 // (e.g., httptest.NewTLSServer().Client()) and returns a restore callback.
 func (s *AppService) SetWebDAVHTTPClientForTesting(client *http.Client) func() {
-	prev, hadPrev := webdavTestHTTPClients.Load(s)
-	if client == nil {
-		webdavTestHTTPClients.Delete(s)
-	} else {
-		webdavTestHTTPClients.Store(s, client)
-	}
+	s.mu.Lock()
+	prev := s.webdavTestClient
+	s.webdavTestClient = client
+	s.mu.Unlock()
 	var once sync.Once
 	return func() {
 		once.Do(func() {
-			if hadPrev {
-				webdavTestHTTPClients.Store(s, prev)
-			} else {
-				webdavTestHTTPClients.Delete(s)
-			}
+			s.mu.Lock()
+			s.webdavTestClient = prev
+			s.mu.Unlock()
 		})
 	}
 }
@@ -220,6 +207,7 @@ func (s *AppService) SyncWebDAV(direction string) (*webdav.SyncResult, error) {
 	s.mu.RLock()
 	cs := s.cfgStore
 	cfgDir := s.configDir
+	bkSvc := s.backupService
 	s.mu.RUnlock()
 	if cs == nil {
 		return nil, fmt.Errorf("config store not initialized")
@@ -248,10 +236,14 @@ func (s *AppService) SyncWebDAV(direction string) (*webdav.SyncResult, error) {
 	defer cancel()
 
 	s.EmitStructuredLog(logger.LevelInfo, "webdav", "sync", fmt.Sprintf("正在执行 WebDAV 增量同步（方向: %s）...", strings.ToLower(strings.TrimSpace(direction))), nil)
-	res, err := webdav.Sync(ctx, client, direction, webdav.SyncOptions{
+	syncOpts := webdav.SyncOptions{
 		BackupPath: s.webdavBackupPath(),
 		ConfigDir:  cfgDir,
-	})
+	}
+	if bkSvc != nil {
+		syncOpts.RegisterSnapshot = bkSvc.RegisterImportedSnapshot
+	}
+	res, err := webdav.Sync(ctx, client, direction, syncOpts)
 	if err != nil {
 		s.EmitStructuredLog(logger.LevelError, "webdav", "sync", fmt.Sprintf("WebDAV 同步失败: %v", err), nil)
 		return nil, err

@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"cs2backup/internal/logger"
+	"cs2backup/internal/steam"
 	"cs2backup/internal/testutil"
 	"cs2backup/internal/webdav"
 )
@@ -401,5 +402,102 @@ func TestDiagnosticBundleRedactsWebDAVSecrets(t *testing.T) {
 	}
 	if _, ok := wdObj["last_sync_at"].(string); !ok {
 		t.Fatalf("expected webdav_settings.last_sync_at string, got %#v", wdObj["last_sync_at"])
+	}
+}
+
+func TestDiagnosticBundleRedactsTrayQuickSwitchLogs(t *testing.T) {
+	tmp := testutil.TempDir(t)
+	steamDir := filepath.Join(tmp, "Steam")
+	if err := os.MkdirAll(filepath.Join(steamDir, "config"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(steamDir, "steam.exe"), []byte("stub"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := NewAppServiceWithConfigDir(filepath.Join(tmp, "appconfig"))
+	if err := svc.SetSteamPath(steamDir); err != nil {
+		t.Fatalf("SetSteamPath: %v", err)
+	}
+
+	const secretLogin = "tray_secret_login_42"
+
+	// 1. Trigger tray quick-switch blocked by CS2 running (DisplayName empty -> falls back to AccountName).
+	restoreCS2 := steam.SetCS2RunningCheckerForTesting(func() (bool, error) {
+		return true, nil
+	})
+	svc.executeTrayQuickSwitch(steam.QuickSwitchAccount{
+		AccountID:   "123456789",
+		AccountName: secretLogin,
+		DisplayName: "",
+	})
+	restoreCS2()
+
+	// 2. Trigger tray quick-switch blocked by CS2 check error.
+	restoreCS2Err := steam.SetCS2RunningCheckerForTesting(func() (bool, error) {
+		return false, os.ErrPermission
+	})
+	svc.executeTrayQuickSwitch(steam.QuickSwitchAccount{
+		AccountID:   "123456789",
+		AccountName: secretLogin,
+		DisplayName: "",
+	})
+	restoreCS2Err()
+
+	// 3. Also verify plain-text RedactSensitiveText covers all tray switch patterns.
+	for _, sample := range []string{
+		"已阻止托盘快捷切换账号 [tray_plain_secret_1]：检测到 CS2 正在运行",
+		"托盘快捷切换账号 [tray_plain_secret_2] 失败: access denied",
+		"已通过托盘快捷切换 Steam 账号至 [tray_plain_secret_3]",
+	} {
+		redacted := RedactSensitiveText(sample)
+		if strings.Contains(redacted, "tray_plain_secret_") {
+			t.Errorf("RedactSensitiveText failed to redact tray switch log %q -> %q", sample, redacted)
+		}
+	}
+
+	// Verify emitted tray quick-switch logs carry category "steam".
+	steamTrayCount := 0
+	for _, entry := range svc.GetLogs() {
+		if entry.Category == "steam" && strings.Contains(entry.Message, "托盘快捷切换账号") {
+			steamTrayCount++
+		}
+	}
+	if steamTrayCount < 2 {
+		t.Fatalf("expected >=2 structured steam-category tray switch logs, got %d", steamTrayCount)
+	}
+
+	outZip := filepath.Join(tmp, "diag_tray.zip")
+	svc.SetSaveFilePicker(func(title, defaultFilename, filterDisplay, filterPattern string) (string, error) {
+		return outZip, nil
+	})
+	saved, err := svc.ExportDiagnosticBundle()
+	if err != nil {
+		t.Fatalf("ExportDiagnosticBundle: %v", err)
+	}
+
+	zr, err := zip.OpenReader(saved)
+	if err != nil {
+		t.Fatalf("open diagnostic zip: %v", err)
+	}
+	defer zr.Close()
+
+	for _, f := range zr.File {
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatalf("open %s: %v", f.Name, err)
+		}
+		raw, err := io.ReadAll(rc)
+		_ = rc.Close()
+		if err != nil {
+			t.Fatalf("read %s: %v", f.Name, err)
+		}
+		content := string(raw)
+		if strings.HasSuffix(f.Name, ".json") && !json.Valid(raw) {
+			t.Errorf("exported %s is invalid JSON after redaction:\n%s", f.Name, content)
+		}
+		if strings.Contains(content, secretLogin) {
+			t.Errorf("tray Steam login %q leaked in %s:\n%s", secretLogin, f.Name, content)
+		}
 	}
 }

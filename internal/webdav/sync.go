@@ -129,6 +129,9 @@ type SyncOptions struct {
 	ConfigDir  string
 	DeviceName string
 	Now        func() time.Time
+	// RegisterSnapshot optionally delegates manifest registration to a locked backup.Service
+	// method (e.g. bkSvc.RegisterImportedSnapshot) to serialize concurrent manifest updates.
+	RegisterSnapshot func(accountID string, snap backup.SnapshotInfo) error
 }
 
 type snapshotKey struct {
@@ -655,7 +658,12 @@ func validateSnapshotZip(zipPath string, expectedEntry RemoteSnapshotEntry, actu
 
 // extractValidatedSnapshotZip atomically extracts a pre-validated snapshot ZIP into
 // <backupPath>/snapshots/<accountID>/<targetSnapshotID> and registers it in snapshot_manifest.json.
-func extractValidatedSnapshotZip(zipPath, backupPath, accountID, targetSnapshotID string, manifest *SnapshotZipManifest, noteOverride string) (*backup.SnapshotInfo, error) {
+func extractValidatedSnapshotZip(
+	zipPath, backupPath, accountID, targetSnapshotID string,
+	manifest *SnapshotZipManifest,
+	noteOverride string,
+	registerFn func(accountID string, snap backup.SnapshotInfo) error,
+) (*backup.SnapshotInfo, error) {
 	if !isSafeSingleSegment(accountID) || !isSafeSingleSegment(targetSnapshotID) {
 		return nil, errors.New("非法的账号或快照目标 ID")
 	}
@@ -786,53 +794,17 @@ func extractValidatedSnapshotZip(zipPath, backupPath, accountID, targetSnapshotI
 		LaunchOptionsCaptured: manifest.LaunchOptionsCaptured,
 	}
 
-	if err := appendLocalSnapshotManifest(backupPath, accountID, newInfo); err != nil {
+	var regErr error
+	if registerFn != nil {
+		regErr = registerFn(accountID, newInfo)
+	} else {
+		regErr = backup.RegisterImportedSnapshot(backupPath, accountID, newInfo)
+	}
+	if regErr != nil {
 		_ = os.RemoveAll(finalDir)
-		return nil, err
+		return nil, regErr
 	}
 	return &newInfo, nil
-}
-
-func appendLocalSnapshotManifest(backupPath, accountID string, info backup.SnapshotInfo) error {
-	manifestPath := filepath.Join(filepath.Clean(backupPath), "snapshots", accountID, "snapshot_manifest.json")
-	var m backup.SnapshotManifest
-	data, err := os.ReadFile(manifestPath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			legacyPath := filepath.Join(filepath.Clean(backupPath), "snapshots", accountID, "manifest.json")
-			if legacyData, lerr := os.ReadFile(legacyPath); lerr == nil {
-				_ = json.Unmarshal(legacyData, &m)
-			}
-			m.AccountID = accountID
-		} else {
-			return fmt.Errorf("读取本地快照清单失败: %w", err)
-		}
-	} else {
-		if err := json.Unmarshal(data, &m); err != nil {
-			return fmt.Errorf("解析本地快照清单失败: %w", err)
-		}
-	}
-	if m.AccountID == "" {
-		m.AccountID = accountID
-	}
-	for _, existing := range m.Snapshots {
-		if existing.ID == info.ID {
-			return fmt.Errorf("本地清单已存在快照 ID %s，拒绝覆盖", info.ID)
-		}
-	}
-	m.Snapshots = append([]backup.SnapshotInfo{info}, m.Snapshots...)
-	sort.Slice(m.Snapshots, func(i, j int) bool {
-		return m.Snapshots[i].CreatedAt > m.Snapshots[j].CreatedAt
-	})
-
-	encoded, err := json.MarshalIndent(&m, "", "  ")
-	if err != nil {
-		return fmt.Errorf("序列化本地快照清单失败: %w", err)
-	}
-	if _, err := atomicfile.Write(manifestPath, encoded, atomicfile.Options{Mode: 0o644}); err != nil {
-		return fmt.Errorf("写入本地快照清单失败: %w", err)
-	}
-	return nil
 }
 
 func allocateLocalConflictID(backupPath, accountID, baseSnapshotID string, now time.Time) string {
@@ -1111,7 +1083,7 @@ func Sync(ctx context.Context, client *Client, direction string, opts SyncOption
 				}
 			}
 
-			imported, extErr := extractValidatedSnapshotZip(tmpPath, opts.BackupPath, rem.AccountID, targetID, manifest, noteOverride)
+			imported, extErr := extractValidatedSnapshotZip(tmpPath, opts.BackupPath, rem.AccountID, targetID, manifest, noteOverride, opts.RegisterSnapshot)
 			_ = os.Remove(tmpPath)
 			if extErr != nil {
 				return nil, fmt.Errorf("落盘远程快照 %s/%s 失败: %w", rem.AccountID, rem.SnapshotID, extErr)

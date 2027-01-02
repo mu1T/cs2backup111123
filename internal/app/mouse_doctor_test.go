@@ -32,6 +32,43 @@ func TestBuildMouseSettingsDoctorCheck(t *testing.T) {
 		}
 	})
 
+	t.Run("MouseSpeed 0 disables EPP even with non-zero thresholds 6/10", func(t *testing.T) {
+		ms := evaluateMouseSettings("0", "6", "10", "10")
+		if ms.EnhancePointerPrecision {
+			t.Fatalf("expected EnhancePointerPrecision=false when MouseSpeed==0, got %+v", ms)
+		}
+		item, finding := buildMouseSettingsDoctorCheck(ms, nil)
+		if item.Status != vcfg.DoctorStatusPass || finding != nil {
+			t.Fatalf("expected pass with no finding for MouseSpeed=0 t1=6 t2=10 sens=10, got item=%+v finding=%+v", item, finding)
+		}
+
+		// With non-standard sensitivity, only sensitivity should warn — never EPP.
+		msSens := evaluateMouseSettings("0", "6", "10", "12")
+		if msSens.EnhancePointerPrecision {
+			t.Fatalf("expected EnhancePointerPrecision=false when MouseSpeed==0, got %+v", msSens)
+		}
+		item2, finding2 := buildMouseSettingsDoctorCheck(msSens, nil)
+		if item2.Status != vcfg.DoctorSeveritySuggestion || finding2 == nil {
+			t.Fatalf("expected sensitivity suggestion only, got item=%+v finding=%+v", item2, finding2)
+		}
+		if strings.Contains(item2.Summary, "提高指针精确度") {
+			t.Fatalf("must not emit false-positive EPP advice when MouseSpeed==0: %q", item2.Summary)
+		}
+
+		// Even if a caller passes stale EnhancePointerPrecision=true alongside MouseSpeed="0", Win32 semantics win.
+		item3, finding3 := buildMouseSettingsDoctorCheck(&MouseSettings{
+			Supported:               true,
+			MouseSpeed:              "0",
+			MouseThreshold1:         "6",
+			MouseThreshold2:         "10",
+			MouseSensitivity:        "10",
+			EnhancePointerPrecision: true,
+		}, nil)
+		if item3.Status != vcfg.DoctorStatusPass || finding3 != nil {
+			t.Fatalf("expected MouseSpeed=0 to override stale EPP flag, got item=%+v finding=%+v", item3, finding3)
+		}
+	})
+
 	t.Run("enhance pointer precision enabled emits suggestion", func(t *testing.T) {
 		item, finding := buildMouseSettingsDoctorCheck(evaluateMouseSettings("1", "6", "10", "10"), nil)
 		if item.Status != vcfg.DoctorSeveritySuggestion || finding == nil {

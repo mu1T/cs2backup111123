@@ -97,10 +97,14 @@ func listRelativeFiles(root string) ([]string, error) {
 // ListSceneProfiles enumerates all valid scene profiles stored under <backupPath>/scene_profiles/,
 // sorted newest-updated first.
 func (s *Service) ListSceneProfiles() ([]SceneProfile, error) {
-	sceneRoot, err := s.sceneRootDir()
+	bp, err := s.backupPath()
 	if err != nil {
 		return nil, err
 	}
+	unlock := lockBackupPath(bp)
+	defer unlock()
+
+	sceneRoot := filepath.Join(bp, sceneProfilesDirName)
 
 	entries, err := os.ReadDir(sceneRoot)
 	if err != nil {
@@ -568,7 +572,11 @@ func (s *Service) ApplySceneProfile(req ApplySceneRequest) (*ApplySceneResult, e
 		}
 		if sp != "" {
 			live730 := filepath.Join(sp, "userdata", targetAccountID, "730")
-			if fiLive, statErr := os.Stat(live730); statErr == nil && fiLive.IsDir() {
+			fiLive, statErr := atomicfile.LstatNoSymlink(live730)
+			if statErr != nil && !os.IsNotExist(statErr) {
+				return nil, fmt.Errorf("校验目标 730 目录失败: %w", statErr)
+			}
+			if statErr == nil && fiLive.IsDir() {
 				snapNote := fmt.Sprintf("场景切换前自动留底 (%s)", profile.Name)
 				snap, snapErr := s.backupSvc.CreateSnapshot(targetAccountID, snapNote)
 				if snapErr != nil {
@@ -583,8 +591,18 @@ func (s *Service) ApplySceneProfile(req ApplySceneRequest) (*ApplySceneResult, e
 
 	// 1. Apply 730/ snapshot tree via standard backup snapshot copy path (preserving Steam Cloud files).
 	if applyUserdata730 {
-		if err := os.MkdirAll(target730Dir, 0o755); err != nil {
-			return nil, fmt.Errorf("创建目标 730 目录失败: %w", err)
+		if fi, lstatErr := atomicfile.LstatNoSymlink(target730Dir); lstatErr != nil {
+			if !os.IsNotExist(lstatErr) {
+				return nil, fmt.Errorf("校验目标 730 目录失败: %w", lstatErr)
+			}
+			if err := os.MkdirAll(target730Dir, 0o755); err != nil {
+				return nil, fmt.Errorf("创建目标 730 目录失败: %w", err)
+			}
+		} else if !fi.IsDir() {
+			return nil, fmt.Errorf("目标 730 路径不是目录: %s", target730Dir)
+		}
+		if _, lstatErr := atomicfile.LstatNoSymlink(target730Dir); lstatErr != nil {
+			return nil, fmt.Errorf("校验目标 730 目录失败: %w", lstatErr)
 		}
 		if err := clearDirPreservingCloud(target730Dir); err != nil {
 			return nil, fmt.Errorf("清理目标 730 目录失败: %w", err)
@@ -685,7 +703,9 @@ func (s *Service) DeleteSceneProfile(profileID string) error {
 	}
 
 	atomicfile.ClearReadOnlyTree(absTarget)
-	if err := os.RemoveAll(absTarget); err != nil {
+	if err := retryTransientRemoveAll(absTarget, func(p string) error {
+		return os.RemoveAll(p)
+	}); err != nil {
 		return fmt.Errorf("删除场景方案 [%s] 失败: %w", rel, err)
 	}
 	return nil

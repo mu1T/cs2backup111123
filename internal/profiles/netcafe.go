@@ -85,8 +85,13 @@ func (s *Service) GetNetcafeSessionStatus() (*NetcafeSessionStatus, error) {
 	if err != nil {
 		return nil, err
 	}
+	unlock := lockBackupPath(bp)
+	defer unlock()
+
 	return readNetcafeSessionStatus(bp)
 }
+
+var errTargetIsDir = errors.New("目标路径是目录而非常规文件")
 
 func resolveContainedRelFileNoSymlink(baseDir, relSlash string) (string, error) {
 	clean := filepath.ToSlash(filepath.Clean(strings.ReplaceAll(strings.TrimSpace(relSlash), "\\", "/")))
@@ -109,7 +114,7 @@ func resolveContainedRelFileNoSymlink(baseDir, relSlash string) (string, error) 
 			return "", fmt.Errorf("中间路径不是目录: %s", relSlash)
 		}
 		if isLast && fi.IsDir() {
-			return "", fmt.Errorf("目标路径是目录而非常规文件: %s", relSlash)
+			return "", fmt.Errorf("%w: %s", errTargetIsDir, relSlash)
 		}
 		curDir = nextPath
 	}
@@ -341,7 +346,9 @@ func (s *Service) EnterNetcafeSession(req EnterNetcafeRequest) (*NetcafeSessionS
 	}
 	if _, lstatErr := atomicfile.LstatNoSymlink(sessionDir); lstatErr == nil {
 		atomicfile.ClearReadOnlyTree(sessionDir)
-		if err := os.RemoveAll(sessionDir); err != nil {
+		if err := retryTransientRemoveAll(sessionDir, func(p string) error {
+			return os.RemoveAll(p)
+		}); err != nil {
 			return nil, fmt.Errorf("清理残留网吧会话目录失败: %w", err)
 		}
 	} else if errors.Is(lstatErr, atomicfile.ErrSymlinkRejected) {
@@ -376,7 +383,7 @@ func (s *Service) EnterNetcafeSession(req EnterNetcafeRequest) (*NetcafeSessionS
 
 	// 1. Capture original machine 730 baseline (excluding Steam Cloud metadata & symlinks).
 	live730Dir := filepath.Join(sp, "userdata", targetAccountID, "730")
-	if fi, statErr := os.Stat(live730Dir); statErr == nil && fi.IsDir() {
+	if fi, statErr := atomicfile.LstatNoSymlink(live730Dir); statErr == nil && fi.IsDir() {
 		status.BaselineHad730 = true
 		liveVideo := filepath.Join(live730Dir, "local", "cfg", sceneVideoFilename)
 		if _, vErr := os.Stat(liveVideo); vErr == nil {
@@ -386,6 +393,8 @@ func (s *Service) EnterNetcafeSession(req EnterNetcafeRequest) (*NetcafeSessionS
 		if err := backup.CopyDirExcludingCloud(live730Dir, baseline730); err != nil {
 			return nil, fmt.Errorf("备份网吧原机 730 基线失败: %w", err)
 		}
+	} else if errors.Is(statErr, atomicfile.ErrSymlinkRejected) {
+		return nil, fmt.Errorf("拒绝操作符号链接 730 目录: %w", statErr)
 	}
 
 	// 2. Capture original machine game/csgo/cfg baseline + full relative filename inventory.
@@ -455,6 +464,9 @@ func (s *Service) EnterNetcafeSession(req EnterNetcafeRequest) (*NetcafeSessionS
 		sort.Strings(status.AddedCFGFiles)
 	}
 
+	// Persist mutation intent BEFORE wiping host 730/ or modifying live files so that even
+	// a mid-flight failure or abrupt crash still lets ExitNetcafeSession restore the host baseline.
+	status.AppliedUserdata730 = apply730
 	if err := writeNetcafeSessionStatus(sessionDir, status); err != nil {
 		return nil, err
 	}
@@ -466,8 +478,18 @@ func (s *Service) EnterNetcafeSession(req EnterNetcafeRequest) (*NetcafeSessionS
 
 	// 4. Apply user's 730/ configuration (preserving Steam Cloud files).
 	if apply730 {
-		if err := os.MkdirAll(live730Dir, 0o755); err != nil {
-			return nil, fmt.Errorf("创建目标 730 目录失败: %w", err)
+		if fi, lstatErr := atomicfile.LstatNoSymlink(live730Dir); lstatErr != nil {
+			if !os.IsNotExist(lstatErr) {
+				return nil, fmt.Errorf("校验目标 730 目录失败: %w", lstatErr)
+			}
+			if err := os.MkdirAll(live730Dir, 0o755); err != nil {
+				return nil, fmt.Errorf("创建目标 730 目录失败: %w", err)
+			}
+		} else if !fi.IsDir() {
+			return nil, fmt.Errorf("目标 730 路径不是目录: %s", live730Dir)
+		}
+		if _, lstatErr := atomicfile.LstatNoSymlink(live730Dir); lstatErr != nil {
+			return nil, fmt.Errorf("校验目标 730 目录失败: %w", lstatErr)
 		}
 		if err := clearDirPreservingCloud(live730Dir); err != nil {
 			return nil, fmt.Errorf("清理原机 730 配置失败: %w", err)
@@ -475,7 +497,6 @@ func (s *Service) EnterNetcafeSession(req EnterNetcafeRequest) (*NetcafeSessionS
 		if err := backup.CopyDirExcludingCloud(source730Dir, live730Dir); err != nil {
 			return nil, fmt.Errorf("写入个人 730 配置失败: %w", err)
 		}
-		status.AppliedUserdata730 = true
 	}
 
 	// 5. Apply user's game/csgo/cfg/ files.
@@ -494,13 +515,18 @@ func (s *Service) EnterNetcafeSession(req EnterNetcafeRequest) (*NetcafeSessionS
 	}
 
 	// 6. Apply user's Launch Options (Steam-closed already verified upfront).
+	// Persist LaunchOptionsModified intent BEFORE mutating localconfig.vdf so a mid-flight failure
+	// still ensures ExitNetcafeSession restores BaselineLaunchOptions.
 	if applyLO {
 		if sourceLO != status.BaselineLaunchOptions {
+			status.LaunchOptionsModified = true
+			status.AppliedLaunchOptions = sourceLO
+			if err := writeNetcafeSessionStatus(sessionDir, status); err != nil {
+				return nil, err
+			}
 			if err := loMgr.SetLaunchOptions(targetAccountID, sourceLO); err != nil {
 				return nil, fmt.Errorf("写入网吧会话启动项失败: %w", err)
 			}
-			status.LaunchOptionsModified = true
-			status.AppliedLaunchOptions = sourceLO
 		}
 	}
 
@@ -566,22 +592,37 @@ func (s *Service) ExitNetcafeSession(req ExitNetcafeRequest) (*ExitNetcafeResult
 	}
 
 	// 1. Restore original machine 730/ (always preserving remotecache.vdf and *_lastclouded).
-	if status.AppliedUserdata730 {
+	// Also restore whenever BaselineHad730 and baseline_730 exists on disk, so even a mid-flight
+	// crash/failure before session.json was finalized never skips restoring or loses host 730/.
+	baseline730 := filepath.Join(sessionDir, netcafeBaseline730Dir)
+	baseline730Exists := false
+	if status.BaselineHad730 {
+		if fi, statErr := atomicfile.LstatNoSymlink(baseline730); statErr == nil && fi.IsDir() {
+			baseline730Exists = true
+		}
+	}
+	if status.AppliedUserdata730 || baseline730Exists {
 		live730Dir := filepath.Join(sp, "userdata", targetAccountID, "730")
-		if err := clearDirPreservingCloud(live730Dir); err != nil {
+		if fi, lstatErr := atomicfile.LstatNoSymlink(live730Dir); lstatErr != nil {
+			if !os.IsNotExist(lstatErr) {
+				return nil, fmt.Errorf("校验网吧目标 730 目录失败: %w", lstatErr)
+			}
+		} else if !fi.IsDir() {
+			return nil, fmt.Errorf("网吧目标 730 路径不是目录: %s", live730Dir)
+		} else if err := clearDirPreservingCloud(live730Dir); err != nil {
 			return nil, fmt.Errorf("清理网吧临时 730 文件失败: %w", err)
 		}
-		if status.BaselineHad730 {
-			baseline730 := filepath.Join(sessionDir, netcafeBaseline730Dir)
-			if fi, statErr := os.Stat(baseline730); statErr == nil && fi.IsDir() {
-				if err := backup.CopyDirExcludingCloud(baseline730, live730Dir); err != nil {
-					return nil, fmt.Errorf("还原网吧原机 730 基线失败: %w", err)
-				}
-				if status.BaselineVideoReadOnly {
-					liveVideo := filepath.Join(live730Dir, "local", "cfg", sceneVideoFilename)
-					if _, vErr := os.Stat(liveVideo); vErr == nil {
-						_ = atomicfile.SetReadOnly(liveVideo, true)
-					}
+		if baseline730Exists {
+			if err := os.MkdirAll(live730Dir, 0o755); err != nil {
+				return nil, fmt.Errorf("创建原机 730 目录失败: %w", err)
+			}
+			if err := backup.CopyDirExcludingCloud(baseline730, live730Dir); err != nil {
+				return nil, fmt.Errorf("还原网吧原机 730 基线失败: %w", err)
+			}
+			if status.BaselineVideoReadOnly {
+				liveVideo := filepath.Join(live730Dir, "local", "cfg", sceneVideoFilename)
+				if _, vErr := os.Stat(liveVideo); vErr == nil {
+					_ = atomicfile.SetReadOnly(liveVideo, true)
 				}
 			}
 		}
@@ -639,6 +680,10 @@ func (s *Service) ExitNetcafeSession(req ExitNetcafeRequest) (*ExitNetcafeResult
 				}
 				if errors.Is(resolveErr, atomicfile.ErrSymlinkRejected) {
 					res.Warnings = append(res.Warnings, fmt.Sprintf("跳过符号链接文件，未删除: %s", relSlash))
+					continue
+				}
+				if errors.Is(resolveErr, errTargetIsDir) {
+					res.Warnings = append(res.Warnings, fmt.Sprintf("跳过目录路径（非常规文件），未删除: %s", relSlash))
 					continue
 				}
 				return nil, fmt.Errorf("校验待清理 CFG 文件 [%s] 失败: %w", relSlash, resolveErr)
@@ -706,14 +751,16 @@ func (s *Service) ExitNetcafeSession(req ExitNetcafeRequest) (*ExitNetcafeResult
 		}
 	}
 
-	// 5. Remove <backupPath>/netcafe_session/ safely via LstatNoSymlink + ClearReadOnlyTree.
+	// 5. Remove <backupPath>/netcafe_session/ safely via LstatNoSymlink + ClearReadOnlyTree + bounded retry.
 	if _, lstatErr := atomicfile.LstatNoSymlink(sessionDir); lstatErr != nil {
 		if !os.IsNotExist(lstatErr) {
 			return nil, fmt.Errorf("校验待删除网吧会话目录失败: %w", lstatErr)
 		}
 	} else {
 		atomicfile.ClearReadOnlyTree(sessionDir)
-		if err := os.RemoveAll(sessionDir); err != nil {
+		if err := retryTransientRemoveAll(sessionDir, func(p string) error {
+			return os.RemoveAll(p)
+		}); err != nil {
 			return nil, fmt.Errorf("删除网吧会话目录失败: %w", err)
 		}
 	}

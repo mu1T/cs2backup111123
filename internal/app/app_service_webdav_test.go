@@ -292,10 +292,24 @@ func TestAppServiceWebDAVConfigTestAndSync(t *testing.T) {
 		t.Fatalf("expected backup:updated event after pull imported snapshots, got %v", emittedB)
 	}
 
-	// Pulled snapshot must be visible in GetSnapshots("123456") and pass integrity check.
+	// Pulled snapshot must be visible in GetSnapshots("123456"), GetBackedUpAccounts(), and pass integrity check.
 	snapsB, err := svcB.GetSnapshots("123456")
 	if err != nil || len(snapsB) != 1 || snapsB[0].ID != snapA.ID {
 		t.Fatalf("expected pulled snapshot in PC-B GetSnapshots, got %+v err=%v", snapsB, err)
+	}
+	backedUpB, err := svcB.GetBackedUpAccounts()
+	if err != nil {
+		t.Fatalf("GetBackedUpAccounts PC-B failed: %v", err)
+	}
+	foundPulledAccount := false
+	for _, acc := range backedUpB {
+		if acc == "123456" {
+			foundPulledAccount = true
+			break
+		}
+	}
+	if !foundPulledAccount {
+		t.Fatalf("expected WebDAV-pulled-only account 123456 in PC-B GetBackedUpAccounts, got %v", backedUpB)
 	}
 	report, err := svcB.VerifySnapshotIntegrity("123456", snapA.ID)
 	if err != nil || !report.Healthy {

@@ -2,9 +2,12 @@ package backup
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 
 	"cs2backup/internal/testutil"
 )
@@ -84,5 +87,144 @@ func TestGetAccountBackupSummary_NeverBackedUpAndInvalidID(t *testing.T) {
 	}
 	if lastAt, count := GetAccountBackupSummary("", "555555"); lastAt != "" || count != 0 {
 		t.Errorf("expected ('', 0) for empty backup path, got (%q, %d)", lastAt, count)
+	}
+}
+
+func TestGetBackedUpAccounts_IncludesWebDAVPulledSnapshotOnlyAccount(t *testing.T) {
+	_, backupDir, configDir := setupTestEnvironment(t)
+	svc, err := NewService(configDir, nil)
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	if err := svc.SetBackupPath(backupDir); err != nil {
+		t.Fatalf("SetBackupPath: %v", err)
+	}
+
+	// Simulate a fresh PC after WebDAV pull: NO userdata_backup/ directory exists at all,
+	// only snapshots/<accountID>/<snapID>/ + snapshot_manifest.json registered via RegisterImportedSnapshot.
+	const pulledAcct = "777888"
+	const snapID = "20270102_100000"
+	snapDir := filepath.Join(backupDir, "snapshots", pulledAcct, snapID, "local", "cfg")
+	if err := os.MkdirAll(snapDir, 0o755); err != nil {
+		t.Fatalf("mkdir snapDir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(snapDir, "cs2_user_keys_0_slot0.vcfg"), []byte("pulled"), 0o644); err != nil {
+		t.Fatalf("write pulled cfg: %v", err)
+	}
+	if err := svc.RegisterImportedSnapshot(pulledAcct, SnapshotInfo{
+		ID:         snapID,
+		AccountID:  pulledAcct,
+		CreatedAt:  "2027-01-02T10:00:00Z",
+		Note:       "pulled from WebDAV",
+		TotalFiles: 1,
+		TotalBytes: 6,
+		FileHashes: map[string]string{"local/cfg/cs2_user_keys_0_slot0.vcfg": "abc"},
+	}); err != nil {
+		t.Fatalf("RegisterImportedSnapshot: %v", err)
+	}
+
+	// Also plant a pre-restore-only safety snapshot on another account (must NOT appear)
+	// and a non-numeric cs2_cfg snapshot dir (must NOT appear).
+	const preRestoreOnlyAcct = "888999"
+	preDir := filepath.Join(backupDir, "snapshots", preRestoreOnlyAcct, "20270102_100001")
+	if err := os.MkdirAll(preDir, 0o755); err != nil {
+		t.Fatalf("mkdir preDir: %v", err)
+	}
+	if err := svc.RegisterImportedSnapshot(preRestoreOnlyAcct, SnapshotInfo{
+		ID:        "20270102_100001",
+		AccountID: preRestoreOnlyAcct,
+		CreatedAt: "2027-01-02T10:00:01Z",
+		Note:      preRestoreAutoSnapshotNote,
+	}); err != nil {
+		t.Fatalf("RegisterImportedSnapshot(pre-restore): %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(backupDir, "snapshots", "cs2_cfg", "20270102_100002"), 0o755); err != nil {
+		t.Fatalf("mkdir cs2_cfg: %v", err)
+	}
+
+	accounts, err := svc.GetBackedUpAccounts()
+	if err != nil {
+		t.Fatalf("GetBackedUpAccounts: %v", err)
+	}
+	if len(accounts) != 1 || accounts[0] != pulledAcct {
+		t.Fatalf("GetBackedUpAccounts = %v, want [%s]", accounts, pulledAcct)
+	}
+
+	lastAt, count := svc.GetAccountBackupSummary(pulledAcct)
+	if lastAt != "2027-01-02T10:00:00Z" || count != 1 {
+		t.Fatalf("GetAccountBackupSummary = (%q, %d), want (2027-01-02T10:00:00Z, 1)", lastAt, count)
+	}
+}
+
+func TestRegisterImportedSnapshot_ConcurrentWithServiceSnapshotOps(t *testing.T) {
+	steamDir, backupDir, configDir := setupTestEnvironment(t)
+	svc, err := NewService(configDir, nil)
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	svc.SetSteamPath(steamDir)
+	if err := svc.SetBackupPath(backupDir); err != nil {
+		t.Fatalf("SetBackupPath: %v", err)
+	}
+	if err := svc.SetRetentionLimit(0); err != nil {
+		t.Fatalf("SetRetentionLimit: %v", err)
+	}
+
+	const accountID = "123456"
+	setupTestSteamUserdata(t, steamDir, accountID)
+
+	// Seed an initial snapshot to exercise concurrent UpdateSnapshotNote/ToggleSnapshotPin.
+	initial, err := svc.CreateSnapshot(accountID, "initial")
+	if err != nil {
+		t.Fatalf("CreateSnapshot: %v", err)
+	}
+
+	const importCount = 8
+	var wg sync.WaitGroup
+	errCh := make(chan error, importCount+4)
+
+	for i := 0; i < importCount; i++ {
+		i := i
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			id := fmt.Sprintf("webdav_imp_%02d", i)
+			if err := svc.RegisterImportedSnapshot(accountID, SnapshotInfo{
+				ID:        id,
+				AccountID: accountID,
+				CreatedAt: time.Now().Add(time.Duration(i) * time.Second).Format(time.RFC3339),
+				Note:      fmt.Sprintf("imported %d", i),
+			}); err != nil {
+				errCh <- err
+			}
+		}()
+	}
+
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		if _, err := svc.UpdateSnapshotNote(accountID, initial.ID, "updated note"); err != nil {
+			errCh <- err
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		if _, err := svc.ToggleSnapshotPin(accountID, initial.ID); err != nil {
+			errCh <- err
+		}
+	}()
+
+	wg.Wait()
+	close(errCh)
+	for e := range errCh {
+		t.Fatalf("concurrent snapshot manifest op failed: %v", e)
+	}
+
+	snaps, err := svc.GetSnapshots(accountID)
+	if err != nil {
+		t.Fatalf("GetSnapshots: %v", err)
+	}
+	if len(snaps) != 1+importCount {
+		t.Fatalf("lost manifest update: got %d snapshots, want %d", len(snaps), 1+importCount)
 	}
 }

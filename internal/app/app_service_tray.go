@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"cs2backup/internal/logger"
 	"cs2backup/internal/steam"
 	"cs2backup/internal/tray"
 )
@@ -168,7 +169,7 @@ func (s *AppService) executeTrayQuickSwitch(cand steam.QuickSwitchAccount) {
 	if err != nil {
 		if errors.Is(err, steam.ErrCS2Running) {
 			msg := fmt.Sprintf("已阻止托盘快捷切换账号 [%s]：检测到 CS2 正在运行，请先退出游戏后再切换", displayName)
-			s.LogWarning(msg)
+			s.EmitStructuredLog(logger.LevelWarning, "steam", target, msg, nil)
 			s.emitEvent("tray:action-result", TrayActionResult{
 				Action:      "switch_account",
 				Success:     false,
@@ -182,7 +183,7 @@ func (s *AppService) executeTrayQuickSwitch(cand steam.QuickSwitchAccount) {
 		}
 		if strings.Contains(err.Error(), "failed to check cs2 running state") {
 			msg := fmt.Sprintf("已阻止托盘快捷切换账号 [%s]：无法确认 CS2 进程状态（安全策略已拦截），请确认游戏已关闭后重试: %v", displayName, err)
-			s.LogWarning(msg)
+			s.EmitStructuredLog(logger.LevelWarning, "steam", target, msg, nil)
 			s.emitEvent("tray:action-result", TrayActionResult{
 				Action:      "switch_account",
 				Success:     false,
@@ -195,7 +196,7 @@ func (s *AppService) executeTrayQuickSwitch(cand steam.QuickSwitchAccount) {
 			return
 		}
 		msg := fmt.Sprintf("托盘快捷切换账号 [%s] 失败: %v", displayName, err)
-		s.LogWarning(msg)
+		s.EmitStructuredLog(logger.LevelWarning, "steam", target, msg, nil)
 		s.emitEvent("tray:action-result", TrayActionResult{
 			Action:      "switch_account",
 			Success:     false,
