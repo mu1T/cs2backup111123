@@ -13,11 +13,14 @@ import (
 
 	"cs2backup/internal/app"
 	"cs2backup/internal/backup"
+	"cs2backup/internal/cfgimport"
 	"cs2backup/internal/lan"
 	"cs2backup/internal/logger"
+	"cs2backup/internal/profiles"
 	"cs2backup/internal/settings"
 	"cs2backup/internal/steam"
 	"cs2backup/internal/tray"
+	"cs2backup/internal/webdav"
 
 	"cs2backup/internal/testutil"
 )
@@ -655,6 +658,16 @@ func TestApp_BackgroundResidencyLifecycle(t *testing.T) {
 	if capturedTrayOpts.OnShow == nil || capturedTrayOpts.OnQuit == nil {
 		t.Fatalf("expected tray callbacks to be registered")
 	}
+	if capturedTrayOpts.MenuProvider == nil {
+		t.Fatalf("expected tray MenuProvider to be populated")
+	}
+	menuItems := capturedTrayOpts.MenuProvider()
+	if len(menuItems) < 4 {
+		t.Fatalf("expected dynamic tray menu items from MenuProvider, got %d", len(menuItems))
+	}
+	if menuItems[0].Label != "显示主窗口" || menuItems[len(menuItems)-1].Label != "退出程序" {
+		t.Fatalf("unexpected tray menu bookends: first=%q last=%q", menuItems[0].Label, menuItems[len(menuItems)-1].Label)
+	}
 
 	// Closing the window hides to tray and prevents exit.
 	if prevent := app.beforeClose(context.Background()); !prevent {
@@ -950,5 +963,111 @@ func TestApp_AutoExitWatcherRunsSilentlyInTrayWithoutWakingWindow(t *testing.T) 
 	}
 	if !desktopApp.isInBackground() {
 		t.Fatalf("expected app to remain in background mode after auto-exit backup")
+	}
+}
+
+func TestApp_Wave2BindingsSmoke(t *testing.T) {
+	restoreDetect := steam.SetSteamPathDetectorForTesting(func() (string, error) {
+		return "", steam.ErrSteamNotFound
+	})
+	defer restoreDetect()
+
+	tempDir := testutil.TempDir(t)
+	configDir := filepath.Join(tempDir, "config")
+	steamDir := filepath.Join(tempDir, "steam")
+	backupDir := filepath.Join(tempDir, "backup")
+
+	csgoDir := filepath.Join(steamDir, "steamapps", "common", "Counter-Strike Global Offensive", "game", "csgo")
+	replaysDir := filepath.Join(csgoDir, "replays")
+	cfgDir := filepath.Join(csgoDir, "cfg")
+	userCfgDir := filepath.Join(steamDir, "userdata", "123456789", "730", "local", "cfg")
+	for _, dir := range []string{replaysDir, cfgDir, userCfgDir, filepath.Join(steamDir, "config", "avatarcache")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(steamDir, "steam.exe"), []byte("dummy"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(replaysDir, "match_01.dem"), []byte("demo-bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	desktopApp := NewAppWithConfigDir(configDir)
+	if err := desktopApp.SetSteamPath(steamDir); err != nil {
+		t.Fatalf("SetSteamPath failed: %v", err)
+	}
+	if err := desktopApp.SetBackupPath(backupDir); err != nil {
+		t.Fatalf("SetBackupPath failed: %v", err)
+	}
+
+	// B1: External CFG import preview & apply
+	preview, err := desktopApp.PreviewExternalCFGImport("sensitivity 1.25\ncl_radar_scale 0.4\n", nil, false)
+	if err != nil {
+		t.Fatalf("PreviewExternalCFGImport failed: %v", err)
+	}
+	if preview.TotalSafeCount != 2 {
+		t.Fatalf("expected 2 safe items, got %d", preview.TotalSafeCount)
+	}
+	applyRes, err := desktopApp.ApplyExternalCFGImport(cfgimport.ApplyRequest{
+		RawText:    "sensitivity 1.25\n",
+		SourceName: "smoke.cfg",
+	})
+	if err != nil {
+		t.Fatalf("ApplyExternalCFGImport failed: %v", err)
+	}
+	if applyRes.AppliedCount != 1 {
+		t.Fatalf("expected 1 applied item, got %d", applyRes.AppliedCount)
+	}
+
+	// B2: Scene profiles & netcafe status
+	presets := desktopApp.GetScenePresetSuggestions()
+	if len(presets) == 0 {
+		t.Fatalf("expected built-in scene preset suggestions")
+	}
+	savedScene, err := desktopApp.SaveSceneProfile(profiles.SaveSceneRequest{
+		Name:            "天梯实战",
+		AccountID:       "123456789",
+		IncludeAutoexec: true,
+	})
+	if err != nil {
+		t.Fatalf("SaveSceneProfile failed: %v", err)
+	}
+	scenes, err := desktopApp.ListSceneProfiles()
+	if err != nil || len(scenes) != 1 || scenes[0].ID != savedScene.ID {
+		t.Fatalf("ListSceneProfiles unexpected: scenes=%+v err=%v", scenes, err)
+	}
+	if err := desktopApp.DeleteSceneProfile(savedScene.ID); err != nil {
+		t.Fatalf("DeleteSceneProfile failed: %v", err)
+	}
+	ncStatus, err := desktopApp.GetNetcafeSessionStatus()
+	if err != nil || ncStatus.Active {
+		t.Fatalf("GetNetcafeSessionStatus unexpected: status=%+v err=%v", ncStatus, err)
+	}
+
+	// B3: User tags & demo scan/delete
+	tags, err := desktopApp.SaveUserTags("123456789", []string{"大号", "完美", "大号"})
+	if err != nil {
+		t.Fatalf("SaveUserTags failed: %v", err)
+	}
+	if len(tags) != 2 || tags[0] != "大号" || tags[1] != "完美" {
+		t.Fatalf("unexpected normalized tags: %+v", tags)
+	}
+	demoReport, err := desktopApp.ScanDemoFiles()
+	if err != nil || demoReport.TotalCount != 1 {
+		t.Fatalf("ScanDemoFiles unexpected: report=%+v err=%v", demoReport, err)
+	}
+	delRes, err := desktopApp.DeleteDemoFiles([]string{demoReport.Items[0].RelPath})
+	if err != nil || delRes.DeletedCount != 1 {
+		t.Fatalf("DeleteDemoFiles unexpected: res=%+v err=%v", delRes, err)
+	}
+
+	// B4: WebDAV config view
+	wdCfg, err := desktopApp.GetWebDAVConfig()
+	if err != nil {
+		t.Fatalf("GetWebDAVConfig failed: %v", err)
+	}
+	if wdCfg.RemotePath != webdav.DefaultRemotePath {
+		t.Fatalf("expected default remote path %q, got %q", webdav.DefaultRemotePath, wdCfg.RemotePath)
 	}
 }

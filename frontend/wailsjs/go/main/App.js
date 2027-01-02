@@ -18,6 +18,14 @@ export function ApplyDefaultVideoPreset(arg1, arg2) {
   return window['go']['main']['App']['ApplyDefaultVideoPreset'](arg1, arg2);
 }
 
+export function ApplyExternalCFGImport(arg1) {
+  return window['go']['main']['App']['ApplyExternalCFGImport'](arg1);
+}
+
+export function ApplySceneProfile(arg1) {
+  return window['go']['main']['App']['ApplySceneProfile'](arg1);
+}
+
 export function ApplyVideoPreset(arg1, arg2, arg3) {
   return window['go']['main']['App']['ApplyVideoPreset'](arg1, arg2, arg3);
 }
@@ -60,6 +68,10 @@ export function ClearManagedKeybinds() {
 
 export function ClearManagedScripts(arg1) {
   return window['go']['main']['App']['ClearManagedScripts'](arg1);
+}
+
+export function CloneAccountConfig(arg1) {
+  return window['go']['main']['App']['CloneAccountConfig'](arg1);
 }
 
 export function CompareAccountProfiles(arg1, arg2) {
@@ -110,6 +122,10 @@ export function DeleteCrosshairPreset(arg1) {
   return window['go']['main']['App']['DeleteCrosshairPreset'](arg1);
 }
 
+export function DeleteDemoFiles(arg1) {
+  return window['go']['main']['App']['DeleteDemoFiles'](arg1);
+}
+
 export function DeleteLANPackage(arg1) {
   return window['go']['main']['App']['DeleteLANPackage'](arg1);
 }
@@ -120,6 +136,10 @@ export function DeleteManagedScript(arg1) {
 
 export function DeleteRemoteBackup(arg1) {
   return window['go']['main']['App']['DeleteRemoteBackup'](arg1);
+}
+
+export function DeleteSceneProfile(arg1) {
+  return window['go']['main']['App']['DeleteSceneProfile'](arg1);
 }
 
 export function DeleteSnapshot(arg1, arg2) {
@@ -152,6 +172,14 @@ export function EmitLog(arg1, arg2) {
 
 export function EncodeCrosshairCode(arg1) {
   return window['go']['main']['App']['EncodeCrosshairCode'](arg1);
+}
+
+export function EnterNetcafeSession(arg1) {
+  return window['go']['main']['App']['EnterNetcafeSession'](arg1);
+}
+
+export function ExitNetcafeSession(arg1) {
+  return window['go']['main']['App']['ExitNetcafeSession'](arg1);
 }
 
 export function ExportCrosshairCFG(arg1) {
@@ -266,8 +294,16 @@ export function GetManagedScripts(arg1) {
   return window['go']['main']['App']['GetManagedScripts'](arg1);
 }
 
+export function GetNetcafeSessionStatus() {
+  return window['go']['main']['App']['GetNetcafeSessionStatus']();
+}
+
 export function GetRemoteBackups() {
   return window['go']['main']['App']['GetRemoteBackups']();
+}
+
+export function GetScenePresetSuggestions() {
+  return window['go']['main']['App']['GetScenePresetSuggestions']();
 }
 
 export function GetSnapshots(arg1) {
@@ -296,6 +332,10 @@ export function GetVideoPresets() {
 
 export function GetVideoSettings(arg1) {
   return window['go']['main']['App']['GetVideoSettings'](arg1);
+}
+
+export function GetWebDAVConfig() {
+  return window['go']['main']['App']['GetWebDAVConfig']();
 }
 
 export function HasGameCFGRollback() {
@@ -338,6 +378,10 @@ export function ListHiddenBuiltinViewmodelPresets() {
   return window['go']['main']['App']['ListHiddenBuiltinViewmodelPresets']();
 }
 
+export function ListSceneProfiles() {
+  return window['go']['main']['App']['ListSceneProfiles']();
+}
+
 export function ListUserCFGFiles(arg1) {
   return window['go']['main']['App']['ListUserCFGFiles'](arg1);
 }
@@ -350,6 +394,10 @@ export function LoadViewmodel(arg1) {
   return window['go']['main']['App']['LoadViewmodel'](arg1);
 }
 
+export function OpenDemoFolder() {
+  return window['go']['main']['App']['OpenDemoFolder']();
+}
+
 export function OpenPathInExplorer(arg1) {
   return window['go']['main']['App']['OpenPathInExplorer'](arg1);
 }
@@ -358,12 +406,28 @@ export function OpenReleasePage(arg1) {
   return window['go']['main']['App']['OpenReleasePage'](arg1);
 }
 
+export function PickExternalCFGFile() {
+  return window['go']['main']['App']['PickExternalCFGFile']();
+}
+
+export function PickNetcafePortablePackage() {
+  return window['go']['main']['App']['PickNetcafePortablePackage']();
+}
+
 export function PreviewBackupCleanup(arg1) {
   return window['go']['main']['App']['PreviewBackupCleanup'](arg1);
 }
 
 export function PreviewBackupPrune(arg1) {
   return window['go']['main']['App']['PreviewBackupPrune'](arg1);
+}
+
+export function PreviewExternalCFGImport(arg1, arg2, arg3) {
+  return window['go']['main']['App']['PreviewExternalCFGImport'](arg1, arg2, arg3);
+}
+
+export function PreviewWebDAVSync() {
+  return window['go']['main']['App']['PreviewWebDAVSync']();
 }
 
 export function ReadConfigFile(arg1, arg2) {
@@ -466,8 +530,16 @@ export function SaveManagedScript(arg1) {
   return window['go']['main']['App']['SaveManagedScript'](arg1);
 }
 
+export function SaveSceneProfile(arg1) {
+  return window['go']['main']['App']['SaveSceneProfile'](arg1);
+}
+
 export function SaveUserNote(arg1, arg2) {
   return window['go']['main']['App']['SaveUserNote'](arg1, arg2);
+}
+
+export function SaveUserTags(arg1, arg2) {
+  return window['go']['main']['App']['SaveUserTags'](arg1, arg2);
 }
 
 export function SaveVideoSettings(arg1, arg2, arg3) {
@@ -480,6 +552,14 @@ export function SaveViewmodelPreset(arg1, arg2, arg3) {
 
 export function SaveViewmodelToAutoexec(arg1) {
   return window['go']['main']['App']['SaveViewmodelToAutoexec'](arg1);
+}
+
+export function SaveWebDAVConfig(arg1) {
+  return window['go']['main']['App']['SaveWebDAVConfig'](arg1);
+}
+
+export function ScanDemoFiles() {
+  return window['go']['main']['App']['ScanDemoFiles']();
 }
 
 export function SelectBackupDirectory() {
@@ -584,6 +664,14 @@ export function SwitchSteamAccountWithOptions(arg1, arg2, arg3) {
 
 export function SyncLaunchOptions(arg1, arg2) {
   return window['go']['main']['App']['SyncLaunchOptions'](arg1, arg2);
+}
+
+export function SyncWebDAV(arg1) {
+  return window['go']['main']['App']['SyncWebDAV'](arg1);
+}
+
+export function TestWebDAVConnection(arg1) {
+  return window['go']['main']['App']['TestWebDAVConnection'](arg1);
 }
 
 export function ToggleLANPin(arg1) {

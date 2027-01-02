@@ -175,6 +175,96 @@ export namespace backup {
 		    return a;
 		}
 	}
+	export class DemoDeleteResult {
+	    deleted_count: number;
+	    sidecars_deleted: number;
+	    freed_bytes: number;
+	    skipped_symlinks: number;
+	    deleted_rel_paths: string[];
+	    skipped_rel_paths: string[];
+	    failed_rel_paths: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new DemoDeleteResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.deleted_count = source["deleted_count"];
+	        this.sidecars_deleted = source["sidecars_deleted"];
+	        this.freed_bytes = source["freed_bytes"];
+	        this.skipped_symlinks = source["skipped_symlinks"];
+	        this.deleted_rel_paths = source["deleted_rel_paths"];
+	        this.skipped_rel_paths = source["skipped_rel_paths"];
+	        this.failed_rel_paths = source["failed_rel_paths"];
+	    }
+	}
+	export class DemoFileInfo {
+	    name: string;
+	    rel_path: string;
+	    folder: string;
+	    size_bytes: number;
+	    has_info_sidecar: boolean;
+	    info_size_bytes: number;
+	    mod_time: string;
+	    age_days: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new DemoFileInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.rel_path = source["rel_path"];
+	        this.folder = source["folder"];
+	        this.size_bytes = source["size_bytes"];
+	        this.has_info_sidecar = source["has_info_sidecar"];
+	        this.info_size_bytes = source["info_size_bytes"];
+	        this.mod_time = source["mod_time"];
+	        this.age_days = source["age_days"];
+	    }
+	}
+	export class DemoScanReport {
+	    items: DemoFileInfo[];
+	    total_count: number;
+	    total_bytes: number;
+	    replays_dir: string;
+	    csgo_dir: string;
+	    skipped_symlinks: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new DemoScanReport(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.items = this.convertValues(source["items"], DemoFileInfo);
+	        this.total_count = source["total_count"];
+	        this.total_bytes = source["total_bytes"];
+	        this.replays_dir = source["replays_dir"];
+	        this.csgo_dir = source["csgo_dir"];
+	        this.skipped_symlinks = source["skipped_symlinks"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class DiffLine {
 	    type: string;
 	    old_line_num: number;
@@ -452,6 +542,256 @@ export namespace backup {
 	        this.has_launch_options = source["has_launch_options"];
 	        this.previous_launch_options = source["previous_launch_options"];
 	    }
+	}
+
+}
+
+export namespace cfgimport {
+	
+	export class ApplyRequest {
+	    raw_text: string;
+	    selected_ids: string[];
+	    use_selection: boolean;
+	    source_name?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ApplyRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.raw_text = source["raw_text"];
+	        this.selected_ids = source["selected_ids"];
+	        this.use_selection = source["use_selection"];
+	        this.source_name = source["source_name"];
+	    }
+	}
+	export class ImportItem {
+	    id: string;
+	    category: string;
+	    category_label: string;
+	    kind: string;
+	    key: string;
+	    label: string;
+	    value: string;
+	    command: string;
+	    raw_line: string;
+	    line: number;
+	    selected: boolean;
+	    share_code?: string;
+	    script?: vcfg.ManagedScript;
+	
+	    static createFrom(source: any = {}) {
+	        return new ImportItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.category = source["category"];
+	        this.category_label = source["category_label"];
+	        this.kind = source["kind"];
+	        this.key = source["key"];
+	        this.label = source["label"];
+	        this.value = source["value"];
+	        this.command = source["command"];
+	        this.raw_line = source["raw_line"];
+	        this.line = source["line"];
+	        this.selected = source["selected"];
+	        this.share_code = source["share_code"];
+	        this.script = this.convertValues(source["script"], vcfg.ManagedScript);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ApplyResult {
+	    autoexec_path: string;
+	    backup_path?: string;
+	    created: boolean;
+	    applied_count: number;
+	    skipped_count: number;
+	    stripped_count: number;
+	    applied_categories: string[];
+	    applied_items: ImportItem[];
+	    diff?: backup.DiffResult;
+	    cs2_running: boolean;
+	    changes: logger.LogChange[];
+	    warnings: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new ApplyResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.autoexec_path = source["autoexec_path"];
+	        this.backup_path = source["backup_path"];
+	        this.created = source["created"];
+	        this.applied_count = source["applied_count"];
+	        this.skipped_count = source["skipped_count"];
+	        this.stripped_count = source["stripped_count"];
+	        this.applied_categories = source["applied_categories"];
+	        this.applied_items = this.convertValues(source["applied_items"], ImportItem);
+	        this.diff = this.convertValues(source["diff"], backup.DiffResult);
+	        this.cs2_running = source["cs2_running"];
+	        this.changes = this.convertValues(source["changes"], logger.LogChange);
+	        this.warnings = source["warnings"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class CategorySummary {
+	    category: string;
+	    label: string;
+	    total_count: number;
+	    selected_count: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new CategorySummary(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.category = source["category"];
+	        this.label = source["label"];
+	        this.total_count = source["total_count"];
+	        this.selected_count = source["selected_count"];
+	    }
+	}
+	export class FileLoadResult {
+	    cancelled: boolean;
+	    file_path: string;
+	    file_name: string;
+	    content: string;
+	    size_bytes: number;
+	    has_bom: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new FileLoadResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.cancelled = source["cancelled"];
+	        this.file_path = source["file_path"];
+	        this.file_name = source["file_name"];
+	        this.content = source["content"];
+	        this.size_bytes = source["size_bytes"];
+	        this.has_bom = source["has_bom"];
+	    }
+	}
+	
+	export class StrippedItem {
+	    category: string;
+	    category_label: string;
+	    command: string;
+	    raw_line: string;
+	    line: number;
+	    reason: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new StrippedItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.category = source["category"];
+	        this.category_label = source["category_label"];
+	        this.command = source["command"];
+	        this.raw_line = source["raw_line"];
+	        this.line = source["line"];
+	        this.reason = source["reason"];
+	    }
+	}
+	export class ImportPreview {
+	    items: ImportItem[];
+	    stripped_items: StrippedItem[];
+	    categories: CategorySummary[];
+	    detected_share_code?: string;
+	    autoexec_path: string;
+	    autoexec_exists: boolean;
+	    before_text: string;
+	    after_text: string;
+	    diff?: backup.DiffResult;
+	    selected_count: number;
+	    total_safe_count: number;
+	    stripped_count: number;
+	    has_changes: boolean;
+	    cs2_running: boolean;
+	    warnings: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new ImportPreview(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.items = this.convertValues(source["items"], ImportItem);
+	        this.stripped_items = this.convertValues(source["stripped_items"], StrippedItem);
+	        this.categories = this.convertValues(source["categories"], CategorySummary);
+	        this.detected_share_code = source["detected_share_code"];
+	        this.autoexec_path = source["autoexec_path"];
+	        this.autoexec_exists = source["autoexec_exists"];
+	        this.before_text = source["before_text"];
+	        this.after_text = source["after_text"];
+	        this.diff = this.convertValues(source["diff"], backup.DiffResult);
+	        this.selected_count = source["selected_count"];
+	        this.total_safe_count = source["total_safe_count"];
+	        this.stripped_count = source["stripped_count"];
+	        this.has_changes = source["has_changes"];
+	        this.cs2_running = source["cs2_running"];
+	        this.warnings = source["warnings"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 
 }
@@ -1014,6 +1354,359 @@ export namespace logger {
 
 }
 
+export namespace profiles {
+	
+	export class ApplySceneRequest {
+	    profile_id: string;
+	    account_id?: string;
+	    apply_autoexec: boolean;
+	    apply_video: boolean;
+	    apply_launch_options: boolean;
+	    apply_userdata_730: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new ApplySceneRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.profile_id = source["profile_id"];
+	        this.account_id = source["account_id"];
+	        this.apply_autoexec = source["apply_autoexec"];
+	        this.apply_video = source["apply_video"];
+	        this.apply_launch_options = source["apply_launch_options"];
+	        this.apply_userdata_730 = source["apply_userdata_730"];
+	    }
+	}
+	export class ApplySceneResult {
+	    profile_id: string;
+	    profile_name: string;
+	    account_id?: string;
+	    rollback_snapshot_id?: string;
+	    autoexec_backup_path?: string;
+	    autoexec_applied: boolean;
+	    video_applied: boolean;
+	    video_read_only_kept: boolean;
+	    launch_options_applied: boolean;
+	    launch_options_value?: string;
+	    userdata_730_applied: boolean;
+	    userdata_730_files: string[];
+	    applied_components: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new ApplySceneResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.profile_id = source["profile_id"];
+	        this.profile_name = source["profile_name"];
+	        this.account_id = source["account_id"];
+	        this.rollback_snapshot_id = source["rollback_snapshot_id"];
+	        this.autoexec_backup_path = source["autoexec_backup_path"];
+	        this.autoexec_applied = source["autoexec_applied"];
+	        this.video_applied = source["video_applied"];
+	        this.video_read_only_kept = source["video_read_only_kept"];
+	        this.launch_options_applied = source["launch_options_applied"];
+	        this.launch_options_value = source["launch_options_value"];
+	        this.userdata_730_applied = source["userdata_730_applied"];
+	        this.userdata_730_files = source["userdata_730_files"];
+	        this.applied_components = source["applied_components"];
+	    }
+	}
+	export class EnterNetcafeRequest {
+	    target_account_id: string;
+	    source_type?: string;
+	    zip_path?: string;
+	    source_backup_id?: string;
+	    apply_userdata_730: boolean;
+	    apply_game_cfg: boolean;
+	    apply_launch_options: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new EnterNetcafeRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.target_account_id = source["target_account_id"];
+	        this.source_type = source["source_type"];
+	        this.zip_path = source["zip_path"];
+	        this.source_backup_id = source["source_backup_id"];
+	        this.apply_userdata_730 = source["apply_userdata_730"];
+	        this.apply_game_cfg = source["apply_game_cfg"];
+	        this.apply_launch_options = source["apply_launch_options"];
+	    }
+	}
+	export class ExitNetcafeRequest {
+	    delete_temp_import: boolean;
+	    skip_launch_options?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new ExitNetcafeRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.delete_temp_import = source["delete_temp_import"];
+	        this.skip_launch_options = source["skip_launch_options"];
+	    }
+	}
+	export class ExitNetcafeResult {
+	    session_id: string;
+	    target_account_id: string;
+	    restored_userdata_730: boolean;
+	    restored_cfg_files: string[];
+	    deleted_cfg_files: string[];
+	    restored_launch_options: boolean;
+	    restored_launch_options_value?: string;
+	    deleted_temp_import_id?: string;
+	    warnings: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new ExitNetcafeResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.session_id = source["session_id"];
+	        this.target_account_id = source["target_account_id"];
+	        this.restored_userdata_730 = source["restored_userdata_730"];
+	        this.restored_cfg_files = source["restored_cfg_files"];
+	        this.deleted_cfg_files = source["deleted_cfg_files"];
+	        this.restored_launch_options = source["restored_launch_options"];
+	        this.restored_launch_options_value = source["restored_launch_options_value"];
+	        this.deleted_temp_import_id = source["deleted_temp_import_id"];
+	        this.warnings = source["warnings"];
+	    }
+	}
+	export class NetcafeSessionStatus {
+	    active: boolean;
+	    session_id?: string;
+	    target_account_id?: string;
+	    source_type?: string;
+	    source_label?: string;
+	    source_id?: string;
+	    temp_imported_source_id?: string;
+	    started_at?: string;
+	    baseline_had_730: boolean;
+	    baseline_had_cfg: boolean;
+	    baseline_video_read_only: boolean;
+	    baseline_cfg_inventory: string[];
+	    added_cfg_files: string[];
+	    applied_userdata_730: boolean;
+	    applied_cfg_count: number;
+	    launch_options_modified: boolean;
+	    baseline_launch_options?: string;
+	    applied_launch_options?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new NetcafeSessionStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.active = source["active"];
+	        this.session_id = source["session_id"];
+	        this.target_account_id = source["target_account_id"];
+	        this.source_type = source["source_type"];
+	        this.source_label = source["source_label"];
+	        this.source_id = source["source_id"];
+	        this.temp_imported_source_id = source["temp_imported_source_id"];
+	        this.started_at = source["started_at"];
+	        this.baseline_had_730 = source["baseline_had_730"];
+	        this.baseline_had_cfg = source["baseline_had_cfg"];
+	        this.baseline_video_read_only = source["baseline_video_read_only"];
+	        this.baseline_cfg_inventory = source["baseline_cfg_inventory"];
+	        this.added_cfg_files = source["added_cfg_files"];
+	        this.applied_userdata_730 = source["applied_userdata_730"];
+	        this.applied_cfg_count = source["applied_cfg_count"];
+	        this.launch_options_modified = source["launch_options_modified"];
+	        this.baseline_launch_options = source["baseline_launch_options"];
+	        this.applied_launch_options = source["applied_launch_options"];
+	    }
+	}
+	export class SaveSceneRequest {
+	    id?: string;
+	    name: string;
+	    description?: string;
+	    icon?: string;
+	    account_id?: string;
+	    include_autoexec: boolean;
+	    include_video: boolean;
+	    include_launch_options: boolean;
+	    include_userdata_730: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new SaveSceneRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.description = source["description"];
+	        this.icon = source["icon"];
+	        this.account_id = source["account_id"];
+	        this.include_autoexec = source["include_autoexec"];
+	        this.include_video = source["include_video"];
+	        this.include_launch_options = source["include_launch_options"];
+	        this.include_userdata_730 = source["include_userdata_730"];
+	    }
+	}
+	export class ScenePresetSuggestion {
+	    key: string;
+	    name: string;
+	    description: string;
+	    icon: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ScenePresetSuggestion(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.name = source["name"];
+	        this.description = source["description"];
+	        this.icon = source["icon"];
+	    }
+	}
+	export class SceneProfile {
+	    id: string;
+	    name: string;
+	    description: string;
+	    icon: string;
+	    source_account_id?: string;
+	    created_at: string;
+	    updated_at: string;
+	    has_autoexec: boolean;
+	    has_video: boolean;
+	    video_read_only: boolean;
+	    has_launch_options: boolean;
+	    launch_options?: string;
+	    has_userdata_730: boolean;
+	    userdata_730_files: string[];
+	    autoexec_bytes?: number;
+	    video_bytes?: number;
+	    included_components: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new SceneProfile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.description = source["description"];
+	        this.icon = source["icon"];
+	        this.source_account_id = source["source_account_id"];
+	        this.created_at = source["created_at"];
+	        this.updated_at = source["updated_at"];
+	        this.has_autoexec = source["has_autoexec"];
+	        this.has_video = source["has_video"];
+	        this.video_read_only = source["video_read_only"];
+	        this.has_launch_options = source["has_launch_options"];
+	        this.launch_options = source["launch_options"];
+	        this.has_userdata_730 = source["has_userdata_730"];
+	        this.userdata_730_files = source["userdata_730_files"];
+	        this.autoexec_bytes = source["autoexec_bytes"];
+	        this.video_bytes = source["video_bytes"];
+	        this.included_components = source["included_components"];
+	    }
+	}
+	export class SmurfCloneRequest {
+	    source_account_id: string;
+	    target_account_ids: string[];
+	    categories: string[];
+	    preserve_target_video: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new SmurfCloneRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.source_account_id = source["source_account_id"];
+	        this.target_account_ids = source["target_account_ids"];
+	        this.categories = source["categories"];
+	        this.preserve_target_video = source["preserve_target_video"];
+	    }
+	}
+	export class SmurfCloneTargetResult {
+	    target_account_id: string;
+	    success: boolean;
+	    rollback_snapshot_id?: string;
+	    copied_count: number;
+	    restored_files: string[];
+	    launch_options_restored: boolean;
+	    launch_options_skipped: boolean;
+	    error?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SmurfCloneTargetResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.target_account_id = source["target_account_id"];
+	        this.success = source["success"];
+	        this.rollback_snapshot_id = source["rollback_snapshot_id"];
+	        this.copied_count = source["copied_count"];
+	        this.restored_files = source["restored_files"];
+	        this.launch_options_restored = source["launch_options_restored"];
+	        this.launch_options_skipped = source["launch_options_skipped"];
+	        this.error = source["error"];
+	    }
+	}
+	export class SmurfCloneResult {
+	    source_account_id: string;
+	    source_snapshot_id?: string;
+	    categories: string[];
+	    preserve_target_video: boolean;
+	    total_targets: number;
+	    success_count: number;
+	    failed_count: number;
+	    results: SmurfCloneTargetResult[];
+	
+	    static createFrom(source: any = {}) {
+	        return new SmurfCloneResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.source_account_id = source["source_account_id"];
+	        this.source_snapshot_id = source["source_snapshot_id"];
+	        this.categories = source["categories"];
+	        this.preserve_target_video = source["preserve_target_video"];
+	        this.total_targets = source["total_targets"];
+	        this.success_count = source["success_count"];
+	        this.failed_count = source["failed_count"];
+	        this.results = this.convertValues(source["results"], SmurfCloneTargetResult);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+
+}
+
 export namespace settings {
 	
 	export class AppSettings {
@@ -1188,6 +1881,9 @@ export namespace steam {
 	    is_recent: boolean;
 	    avatar_url: string;
 	    notes: string;
+	    tags: string[];
+	    last_backup_at: string;
+	    snapshot_count: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new UserCardInfo(source);
@@ -1203,6 +1899,9 @@ export namespace steam {
 	        this.is_recent = source["is_recent"];
 	        this.avatar_url = source["avatar_url"];
 	        this.notes = source["notes"];
+	        this.tags = source["tags"];
+	        this.last_backup_at = source["last_backup_at"];
+	        this.snapshot_count = source["snapshot_count"];
 	    }
 	}
 
@@ -2726,6 +3425,231 @@ export namespace viewmodel {
 	        this.appended_keys = source["appended_keys"];
 	        this.commented_keys = source["commented_keys"];
 	        this.changes = this.convertValues(source["changes"], logger.LogChange);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+
+}
+
+export namespace webdav {
+	
+	export class ConfigView {
+	    enabled: boolean;
+	    endpoint_url: string;
+	    remote_path: string;
+	    username: string;
+	    has_password: boolean;
+	    allow_insecure_http: boolean;
+	    last_sync_at: string;
+	    last_sync_summary: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ConfigView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.enabled = source["enabled"];
+	        this.endpoint_url = source["endpoint_url"];
+	        this.remote_path = source["remote_path"];
+	        this.username = source["username"];
+	        this.has_password = source["has_password"];
+	        this.allow_insecure_http = source["allow_insecure_http"];
+	        this.last_sync_at = source["last_sync_at"];
+	        this.last_sync_summary = source["last_sync_summary"];
+	    }
+	}
+	export class ConnectionTestResult {
+	    success: boolean;
+	    status_code: number;
+	    remote_path_exists: boolean;
+	    latency_ms: number;
+	    server?: string;
+	    message: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ConnectionTestResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.success = source["success"];
+	        this.status_code = source["status_code"];
+	        this.remote_path_exists = source["remote_path_exists"];
+	        this.latency_ms = source["latency_ms"];
+	        this.server = source["server"];
+	        this.message = source["message"];
+	    }
+	}
+	export class SaveConfigRequest {
+	    enabled: boolean;
+	    endpoint_url: string;
+	    remote_path: string;
+	    username: string;
+	    password?: string;
+	    clear_password?: boolean;
+	    allow_insecure_http: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new SaveConfigRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.enabled = source["enabled"];
+	        this.endpoint_url = source["endpoint_url"];
+	        this.remote_path = source["remote_path"];
+	        this.username = source["username"];
+	        this.password = source["password"];
+	        this.clear_password = source["clear_password"];
+	        this.allow_insecure_http = source["allow_insecure_http"];
+	    }
+	}
+	export class SyncConflict {
+	    account_id: string;
+	    snapshot_id: string;
+	    local_created_at?: string;
+	    remote_created_at?: string;
+	    local_manifest_sha256: string;
+	    remote_manifest_sha256: string;
+	    action: string;
+	    preserved_id?: string;
+	    remote_file?: string;
+	    reason: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SyncConflict(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.account_id = source["account_id"];
+	        this.snapshot_id = source["snapshot_id"];
+	        this.local_created_at = source["local_created_at"];
+	        this.remote_created_at = source["remote_created_at"];
+	        this.local_manifest_sha256 = source["local_manifest_sha256"];
+	        this.remote_manifest_sha256 = source["remote_manifest_sha256"];
+	        this.action = source["action"];
+	        this.preserved_id = source["preserved_id"];
+	        this.remote_file = source["remote_file"];
+	        this.reason = source["reason"];
+	    }
+	}
+	export class SyncItem {
+	    account_id: string;
+	    snapshot_id: string;
+	    created_at?: string;
+	    note?: string;
+	    manifest_sha256?: string;
+	    zip_size?: number;
+	    total_files?: number;
+	    remote_file?: string;
+	    device_name?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SyncItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.account_id = source["account_id"];
+	        this.snapshot_id = source["snapshot_id"];
+	        this.created_at = source["created_at"];
+	        this.note = source["note"];
+	        this.manifest_sha256 = source["manifest_sha256"];
+	        this.zip_size = source["zip_size"];
+	        this.total_files = source["total_files"];
+	        this.remote_file = source["remote_file"];
+	        this.device_name = source["device_name"];
+	    }
+	}
+	export class SyncPreview {
+	    local_total: number;
+	    remote_total: number;
+	    to_upload: SyncItem[];
+	    to_download: SyncItem[];
+	    skipped_count: number;
+	    conflicts: SyncConflict[];
+	    checked_at: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SyncPreview(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.local_total = source["local_total"];
+	        this.remote_total = source["remote_total"];
+	        this.to_upload = this.convertValues(source["to_upload"], SyncItem);
+	        this.to_download = this.convertValues(source["to_download"], SyncItem);
+	        this.skipped_count = source["skipped_count"];
+	        this.conflicts = this.convertValues(source["conflicts"], SyncConflict);
+	        this.checked_at = source["checked_at"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class SyncResult {
+	    direction: string;
+	    started_at: string;
+	    completed_at: string;
+	    uploaded: SyncItem[];
+	    downloaded: SyncItem[];
+	    skipped_count: number;
+	    conflicts: SyncConflict[];
+	    uploaded_bytes: number;
+	    downloaded_bytes: number;
+	    summary: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SyncResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.direction = source["direction"];
+	        this.started_at = source["started_at"];
+	        this.completed_at = source["completed_at"];
+	        this.uploaded = this.convertValues(source["uploaded"], SyncItem);
+	        this.downloaded = this.convertValues(source["downloaded"], SyncItem);
+	        this.skipped_count = source["skipped_count"];
+	        this.conflicts = this.convertValues(source["conflicts"], SyncConflict);
+	        this.uploaded_bytes = source["uploaded_bytes"];
+	        this.downloaded_bytes = source["downloaded_bytes"];
+	        this.summary = source["summary"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

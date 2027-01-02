@@ -19,6 +19,9 @@ export const mockUsers: BindingResult<'GetUsers'> = [
     is_recent: true,
     avatar_url: '',
     notes: '主力账号 (完美 S / 5E 2800)',
+    tags: ['主力', '完美S', '天梯'],
+    last_backup_at: new Date(Date.now() - 2 * 3600 * 1000).toISOString(),
+    snapshot_count: 4,
   },
   {
     account_id: '12345678',
@@ -29,6 +32,9 @@ export const mockUsers: BindingResult<'GetUsers'> = [
     is_recent: false,
     avatar_url: '',
     notes: '娱乐排位小号',
+    tags: ['小号', '5E'],
+    last_backup_at: new Date(Date.now() - 3 * 86400 * 1000).toISOString(),
+    snapshot_count: 2,
   },
   {
     account_id: '87654321',
@@ -39,6 +45,9 @@ export const mockUsers: BindingResult<'GetUsers'> = [
     is_recent: false,
     avatar_url: '',
     notes: '',
+    tags: ['练枪'],
+    last_backup_at: '',
+    snapshot_count: 0,
   },
 ]
 

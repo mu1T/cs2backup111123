@@ -12,10 +12,12 @@ import (
 
 	"cs2backup/internal/app"
 	"cs2backup/internal/backup"
+	"cs2backup/internal/cfgimport"
 	"cs2backup/internal/crosshair"
 	"cs2backup/internal/lan"
 	"cs2backup/internal/logger"
 	"cs2backup/internal/memopt"
+	"cs2backup/internal/profiles"
 	"cs2backup/internal/settings"
 	"cs2backup/internal/steam"
 	"cs2backup/internal/tray"
@@ -23,6 +25,7 @@ import (
 	"cs2backup/internal/version"
 	"cs2backup/internal/video"
 	"cs2backup/internal/viewmodel"
+	"cs2backup/internal/webdav"
 )
 
 // App struct manages Wails lifecycle and frontend bindings
@@ -144,6 +147,12 @@ func (a *App) startTrayIfAvailable(ctx context.Context) {
 		IconBytes: icon,
 		OnShow:    a.showFromTray,
 		OnQuit:    a.quitFromTray,
+		MenuProvider: func() []tray.MenuItem {
+			if a.appService == nil {
+				return nil
+			}
+			return a.appService.BuildTrayMenuItems(a.showFromTray, a.quitFromTray)
+		},
 	})
 	if err != nil {
 		if a.appService != nil {
@@ -526,6 +535,11 @@ func (a *App) GetUsers() ([]steam.UserCardInfo, error) {
 // SaveUserNote persists custom user notes for an account ID
 func (a *App) SaveUserNote(accountID string, note string) error {
 	return a.appService.SaveUserNote(accountID, note)
+}
+
+// SaveUserTags normalizes and persists custom tags for an account ID
+func (a *App) SaveUserTags(accountID string, tags []string) ([]string, error) {
+	return a.appService.SaveUserTags(accountID, tags)
 }
 
 // GetRemoteBackups returns labels for downloaded remote backup archives (not Steam accounts)
@@ -1239,4 +1253,117 @@ func (a *App) ConnectRemoteDevice(ip string, port int, pin string) ([]lan.Remote
 // DownloadRemoteBackup downloads a remote backup and unpacks it into the local repository
 func (a *App) DownloadRemoteBackup(ip string, port int, pin, backupID string) (*lan.DownloadedBackupResult, error) {
 	return a.appService.DownloadRemoteBackup(ip, port, pin, backupID)
+}
+
+// External CFG & Snippet Safe Cherry-Pick Importer bindings
+
+// PickExternalCFGFile opens a native file picker for an external .cfg/.txt file and returns its validated text
+func (a *App) PickExternalCFGFile() (*cfgimport.FileLoadResult, error) {
+	return a.appService.PickExternalCFGFile()
+}
+
+// PreviewExternalCFGImport parses and sanitizes external CFG text and returns an autoexec.cfg diff preview
+func (a *App) PreviewExternalCFGImport(rawText string, selectedIDs []string, useSelection bool) (*cfgimport.ImportPreview, error) {
+	return a.appService.PreviewExternalCFGImport(rawText, selectedIDs, useSelection)
+}
+
+// ApplyExternalCFGImport applies selected safe external CFG entries into managed blocks of autoexec.cfg
+func (a *App) ApplyExternalCFGImport(req cfgimport.ApplyRequest) (*cfgimport.ApplyResult, error) {
+	return a.appService.ApplyExternalCFGImport(req)
+}
+
+// Multi-Scene Profiles, Smurf Clone, and Netcafe Temp Session bindings
+
+// GetScenePresetSuggestions returns recommended built-in scene profile naming templates
+func (a *App) GetScenePresetSuggestions() []profiles.ScenePresetSuggestion {
+	return a.appService.GetScenePresetSuggestions()
+}
+
+// ListSceneProfiles returns all saved multi-scene configuration profiles
+func (a *App) ListSceneProfiles() ([]profiles.SceneProfile, error) {
+	return a.appService.ListSceneProfiles()
+}
+
+// SaveSceneProfile captures current configuration artifacts into a named scene profile
+func (a *App) SaveSceneProfile(req profiles.SaveSceneRequest) (*profiles.SceneProfile, error) {
+	return a.appService.SaveSceneProfile(req)
+}
+
+// ApplySceneProfile creates a pre-switch rollback snapshot and applies a saved scene profile
+func (a *App) ApplySceneProfile(req profiles.ApplySceneRequest) (*profiles.ApplySceneResult, error) {
+	return a.appService.ApplySceneProfile(req)
+}
+
+// DeleteSceneProfile safely deletes a saved scene profile by ID
+func (a *App) DeleteSceneProfile(profileID string) error {
+	return a.appService.DeleteSceneProfile(profileID)
+}
+
+// CloneAccountConfig clones selected configuration categories from a source account to one or more target accounts
+func (a *App) CloneAccountConfig(req profiles.SmurfCloneRequest) (*profiles.SmurfCloneResult, error) {
+	return a.appService.CloneAccountConfig(req)
+}
+
+// GetNetcafeSessionStatus returns the current persisted netcafe temporary session state
+func (a *App) GetNetcafeSessionStatus() (*profiles.NetcafeSessionStatus, error) {
+	return a.appService.GetNetcafeSessionStatus()
+}
+
+// PickNetcafePortablePackage opens a file picker for selecting a portable ZIP package for netcafe mode
+func (a *App) PickNetcafePortablePackage() (string, error) {
+	return a.appService.PickNetcafePortablePackage()
+}
+
+// EnterNetcafeSession captures the host baseline and applies a temporary user configuration
+func (a *App) EnterNetcafeSession(req profiles.EnterNetcafeRequest) (*profiles.NetcafeSessionStatus, error) {
+	return a.appService.EnterNetcafeSession(req)
+}
+
+// ExitNetcafeSession restores the original host baseline and cleans up temporary netcafe traces
+func (a *App) ExitNetcafeSession(req profiles.ExitNetcafeRequest) (*profiles.ExitNetcafeResult, error) {
+	return a.appService.ExitNetcafeSession(req)
+}
+
+// Demo Recording Manager bindings
+
+// ScanDemoFiles scans game/csgo/replays and game/csgo for .dem recordings and .dem.info sidecars
+func (a *App) ScanDemoFiles() (*backup.DemoScanReport, error) {
+	return a.appService.ScanDemoFiles()
+}
+
+// DeleteDemoFiles safely deletes selected .dem recordings and matching .dem.info sidecars
+func (a *App) DeleteDemoFiles(relPaths []string) (*backup.DemoDeleteResult, error) {
+	return a.appService.DeleteDemoFiles(relPaths)
+}
+
+// OpenDemoFolder opens the CS2 replays folder (or game/csgo fallback) in the OS file manager
+func (a *App) OpenDemoFolder() error {
+	return a.appService.OpenDemoFolder()
+}
+
+// WebDAV Incremental Snapshot Sync bindings
+
+// GetWebDAVConfig returns the frontend-safe WebDAV configuration view
+func (a *App) GetWebDAVConfig() (*webdav.ConfigView, error) {
+	return a.appService.GetWebDAVConfig()
+}
+
+// SaveWebDAVConfig validates and persists WebDAV settings with DPAPI password protection
+func (a *App) SaveWebDAVConfig(req webdav.SaveConfigRequest) (*webdav.ConfigView, error) {
+	return a.appService.SaveWebDAVConfig(req)
+}
+
+// TestWebDAVConnection tests connectivity and authentication against the configured WebDAV endpoint
+func (a *App) TestWebDAVConnection(req webdav.SaveConfigRequest) (*webdav.ConnectionTestResult, error) {
+	return a.appService.TestWebDAVConnection(req)
+}
+
+// PreviewWebDAVSync performs a read-only dry-run comparison between local snapshots and remote index.json
+func (a *App) PreviewWebDAVSync() (*webdav.SyncPreview, error) {
+	return a.appService.PreviewWebDAVSync()
+}
+
+// SyncWebDAV executes an incremental snapshot ZIP sync ("push", "pull", or "both")
+func (a *App) SyncWebDAV(direction string) (*webdav.SyncResult, error) {
+	return a.appService.SyncWebDAV(direction)
 }

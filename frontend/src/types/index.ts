@@ -61,6 +61,19 @@ export interface UserCardInfo {
   is_recent: boolean
   avatar_url: string
   notes: string
+  tags?: string[]
+  last_backup_at?: string
+  snapshot_count?: number
+}
+
+export interface TrayActionResult {
+  action: 'backup' | 'switch_account' | string
+  success: boolean
+  blocked: boolean
+  code: string
+  account_id: string
+  account_name: string
+  message: string
 }
 
 export type ActiveTab = 'local' | 'lan'
@@ -992,4 +1005,372 @@ export interface SwitchLaunchConflict {
   has_conflict: boolean
   launch_options: string
   message: string
+}
+
+// ---- Wave 2: External CFG & Snippet Safe Cherry-Pick Importer (B1) ----
+
+export type CfgImportCategory =
+  | 'crosshair'
+  | 'viewmodel'
+  | 'radar'
+  | 'sensitivity'
+  | 'keybinds'
+  | 'scripts'
+  | 'other_convars'
+
+export type CfgImportStripCategory =
+  | 'destructive'
+  | 'cheat'
+  | 'hardware'
+  | 'automation'
+  | 'removed_csgo'
+  | 'unsupported'
+
+export type CfgImportItemKind =
+  | 'convar'
+  | 'sharecode'
+  | 'keybind'
+  | 'unbind'
+  | 'script'
+
+export interface ExternalCFGFileLoadResult {
+  cancelled: boolean
+  file_path: string
+  file_name: string
+  content: string
+  size_bytes: number
+  has_bom: boolean
+}
+
+export interface ExternalCFGImportItem {
+  id: string
+  category: CfgImportCategory | string
+  category_label: string
+  kind: CfgImportItemKind | string
+  key: string
+  label: string
+  value: string
+  command: string
+  raw_line: string
+  line: number
+  selected: boolean
+  share_code?: string
+  script?: ManagedScript
+}
+
+export interface ExternalCFGStrippedItem {
+  category: CfgImportStripCategory | string
+  category_label: string
+  command: string
+  raw_line: string
+  line: number
+  reason: string
+}
+
+export interface ExternalCFGCategorySummary {
+  category: CfgImportCategory | string
+  label: string
+  total_count: number
+  selected_count: number
+}
+
+export interface ExternalCFGImportPreview {
+  items: ExternalCFGImportItem[]
+  stripped_items: ExternalCFGStrippedItem[]
+  categories: ExternalCFGCategorySummary[]
+  detected_share_code?: string
+  autoexec_path: string
+  autoexec_exists: boolean
+  before_text: string
+  after_text: string
+  diff?: DiffResult
+  selected_count: number
+  total_safe_count: number
+  stripped_count: number
+  has_changes: boolean
+  cs2_running: boolean
+  warnings: string[]
+}
+
+export interface ExternalCFGApplyRequest {
+  raw_text: string
+  selected_ids: string[]
+  use_selection: boolean
+  source_name?: string
+}
+
+export interface ExternalCFGApplyResult {
+  autoexec_path: string
+  backup_path?: string
+  created: boolean
+  applied_count: number
+  skipped_count: number
+  stripped_count: number
+  applied_categories: string[]
+  applied_items: ExternalCFGImportItem[]
+  diff?: DiffResult
+  cs2_running: boolean
+  changes: LogChange[]
+  warnings: string[]
+}
+
+// ---- Wave 2: Multi-Scene Profiles, Smurf Clone & Netcafe Temp Mode (B2) ----
+
+export interface ScenePresetSuggestion {
+  key: string
+  name: string
+  description: string
+  icon: string
+}
+
+export interface SceneProfile {
+  id: string
+  name: string
+  description: string
+  icon: string
+  source_account_id?: string
+  created_at: string
+  updated_at: string
+  has_autoexec: boolean
+  has_video: boolean
+  video_read_only: boolean
+  has_launch_options: boolean
+  launch_options?: string
+  has_userdata_730: boolean
+  userdata_730_files: string[]
+  autoexec_bytes?: number
+  video_bytes?: number
+  included_components: string[]
+}
+
+export interface SaveSceneRequest {
+  id?: string
+  name: string
+  description?: string
+  icon?: string
+  account_id?: string
+  include_autoexec: boolean
+  include_video: boolean
+  include_launch_options: boolean
+  include_userdata_730: boolean
+}
+
+export interface ApplySceneRequest {
+  profile_id: string
+  account_id?: string
+  apply_autoexec: boolean
+  apply_video: boolean
+  apply_launch_options: boolean
+  apply_userdata_730: boolean
+}
+
+export interface ApplySceneResult {
+  profile_id: string
+  profile_name: string
+  account_id?: string
+  rollback_snapshot_id?: string
+  autoexec_backup_path?: string
+  autoexec_applied: boolean
+  video_applied: boolean
+  video_read_only_kept: boolean
+  launch_options_applied: boolean
+  launch_options_value?: string
+  userdata_730_applied: boolean
+  userdata_730_files: string[]
+  applied_components: string[]
+}
+
+export interface SmurfCloneRequest {
+  source_account_id: string
+  target_account_ids: string[]
+  categories: string[]
+  preserve_target_video: boolean
+}
+
+export interface SmurfCloneTargetResult {
+  target_account_id: string
+  success: boolean
+  rollback_snapshot_id?: string
+  copied_count: number
+  restored_files: string[]
+  launch_options_restored: boolean
+  launch_options_skipped: boolean
+  error?: string
+}
+
+export interface SmurfCloneResult {
+  source_account_id: string
+  source_snapshot_id?: string
+  categories: string[]
+  preserve_target_video: boolean
+  total_targets: number
+  success_count: number
+  failed_count: number
+  results: SmurfCloneTargetResult[]
+}
+
+export type NetcafeSourceType = 'zip' | 'backup'
+
+export interface NetcafeSessionStatus {
+  active: boolean
+  session_id?: string
+  target_account_id?: string
+  source_type?: NetcafeSourceType | string
+  source_label?: string
+  source_id?: string
+  temp_imported_source_id?: string
+  started_at?: string
+  baseline_had_730: boolean
+  baseline_had_cfg: boolean
+  baseline_video_read_only: boolean
+  baseline_cfg_inventory: string[]
+  added_cfg_files: string[]
+  applied_userdata_730: boolean
+  applied_cfg_count: number
+  launch_options_modified: boolean
+  baseline_launch_options?: string
+  applied_launch_options?: string
+}
+
+export interface EnterNetcafeRequest {
+  target_account_id: string
+  source_type?: NetcafeSourceType | string
+  zip_path?: string
+  source_backup_id?: string
+  apply_userdata_730: boolean
+  apply_game_cfg: boolean
+  apply_launch_options: boolean
+}
+
+export interface ExitNetcafeRequest {
+  delete_temp_import: boolean
+  skip_launch_options?: boolean
+}
+
+export interface ExitNetcafeResult {
+  session_id: string
+  target_account_id: string
+  restored_userdata_730: boolean
+  restored_cfg_files: string[]
+  deleted_cfg_files: string[]
+  restored_launch_options: boolean
+  restored_launch_options_value?: string
+  deleted_temp_import_id?: string
+  warnings: string[]
+}
+
+// ---- Wave 2: Demo Manager (B3) ----
+
+export type DemoFolder = 'replays' | 'csgo'
+
+export interface DemoFileInfo {
+  name: string
+  rel_path: string
+  folder: DemoFolder | string
+  size_bytes: number
+  has_info_sidecar: boolean
+  info_size_bytes: number
+  mod_time: string
+  age_days: number
+}
+
+export interface DemoScanReport {
+  items: DemoFileInfo[]
+  total_count: number
+  total_bytes: number
+  replays_dir: string
+  csgo_dir: string
+  skipped_symlinks: number
+}
+
+export interface DemoDeleteResult {
+  deleted_count: number
+  sidecars_deleted: number
+  freed_bytes: number
+  skipped_symlinks: number
+  deleted_rel_paths: string[]
+  skipped_rel_paths: string[]
+  failed_rel_paths: string[]
+}
+
+// ---- Wave 2: WebDAV Cloud Snapshot Sync (B4) ----
+
+export type WebDAVSyncDirection = 'push' | 'pull' | 'both'
+
+export interface WebDAVConfigView {
+  enabled: boolean
+  endpoint_url: string
+  remote_path: string
+  username: string
+  has_password: boolean
+  allow_insecure_http: boolean
+  last_sync_at: string
+  last_sync_summary: string
+}
+
+export interface WebDAVSaveConfigRequest {
+  enabled: boolean
+  endpoint_url: string
+  remote_path: string
+  username: string
+  password?: string
+  clear_password?: boolean
+  allow_insecure_http: boolean
+}
+
+export interface WebDAVConnectionTestResult {
+  success: boolean
+  status_code: number
+  remote_path_exists: boolean
+  latency_ms: number
+  server?: string
+  message: string
+}
+
+export interface WebDAVSyncItem {
+  account_id: string
+  snapshot_id: string
+  created_at?: string
+  note?: string
+  manifest_sha256?: string
+  zip_size?: number
+  total_files?: number
+  remote_file?: string
+  device_name?: string
+}
+
+export interface WebDAVSyncConflict {
+  account_id: string
+  snapshot_id: string
+  local_created_at?: string
+  remote_created_at?: string
+  local_manifest_sha256: string
+  remote_manifest_sha256: string
+  action: string
+  preserved_id?: string
+  remote_file?: string
+  reason: string
+}
+
+export interface WebDAVSyncPreview {
+  local_total: number
+  remote_total: number
+  to_upload: WebDAVSyncItem[]
+  to_download: WebDAVSyncItem[]
+  skipped_count: number
+  conflicts: WebDAVSyncConflict[]
+  checked_at: string
+}
+
+export interface WebDAVSyncResult {
+  direction: WebDAVSyncDirection | string
+  started_at: string
+  completed_at: string
+  uploaded: WebDAVSyncItem[]
+  downloaded: WebDAVSyncItem[]
+  skipped_count: number
+  conflicts: WebDAVSyncConflict[]
+  uploaded_bytes: number
+  downloaded_bytes: number
+  summary: string
 }

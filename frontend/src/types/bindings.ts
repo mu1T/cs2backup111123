@@ -55,6 +55,28 @@ import type {
   BackupCleanupResult,
   SnapshotIntegrityReport,
   SwitchLaunchConflict,
+  ExternalCFGFileLoadResult,
+  ExternalCFGImportPreview,
+  ExternalCFGApplyRequest,
+  ExternalCFGApplyResult,
+  ScenePresetSuggestion,
+  SceneProfile,
+  SaveSceneRequest,
+  ApplySceneRequest,
+  ApplySceneResult,
+  SmurfCloneRequest,
+  SmurfCloneResult,
+  NetcafeSessionStatus,
+  EnterNetcafeRequest,
+  ExitNetcafeRequest,
+  ExitNetcafeResult,
+  DemoScanReport,
+  DemoDeleteResult,
+  WebDAVConfigView,
+  WebDAVSaveConfigRequest,
+  WebDAVConnectionTestResult,
+  WebDAVSyncPreview,
+  WebDAVSyncResult,
 } from './index'
 
 export interface AppBindings {
@@ -72,6 +94,7 @@ export interface AppBindings {
   GetRemoteBackups: () => Promise<UserCardInfo[]>
   DeleteRemoteBackup: (remoteID: string) => Promise<void>
   SaveUserNote: (accountID: string, note: string) => Promise<void>
+  SaveUserTags: (accountID: string, tags: string[]) => Promise<string[]>
   ResolveUserName: (accountID: string) => Promise<string>
   GetBackupPath: () => Promise<string>
   SetBackupPath: (path: string) => Promise<void>
@@ -207,6 +230,27 @@ export interface AppBindings {
   CheckSwitchLaunchConflict: (accountID: string, serverMode: string) => Promise<SwitchLaunchConflict>
   ListGameCFGVersions: () => Promise<string[]>
   RestoreGameCFGVersion: (versionID: string) => Promise<number>
+  PickExternalCFGFile: () => Promise<ExternalCFGFileLoadResult>
+  PreviewExternalCFGImport: (rawText: string, selectedIDs: string[], useSelection: boolean) => Promise<ExternalCFGImportPreview>
+  ApplyExternalCFGImport: (req: ExternalCFGApplyRequest) => Promise<ExternalCFGApplyResult>
+  GetScenePresetSuggestions: () => Promise<ScenePresetSuggestion[]>
+  ListSceneProfiles: () => Promise<SceneProfile[]>
+  SaveSceneProfile: (req: SaveSceneRequest) => Promise<SceneProfile>
+  ApplySceneProfile: (req: ApplySceneRequest) => Promise<ApplySceneResult>
+  DeleteSceneProfile: (profileID: string) => Promise<void>
+  CloneAccountConfig: (req: SmurfCloneRequest) => Promise<SmurfCloneResult>
+  GetNetcafeSessionStatus: () => Promise<NetcafeSessionStatus>
+  PickNetcafePortablePackage: () => Promise<string>
+  EnterNetcafeSession: (req: EnterNetcafeRequest) => Promise<NetcafeSessionStatus>
+  ExitNetcafeSession: (req: ExitNetcafeRequest) => Promise<ExitNetcafeResult>
+  ScanDemoFiles: () => Promise<DemoScanReport>
+  DeleteDemoFiles: (relPaths: string[]) => Promise<DemoDeleteResult>
+  OpenDemoFolder: () => Promise<void>
+  GetWebDAVConfig: () => Promise<WebDAVConfigView>
+  SaveWebDAVConfig: (req: WebDAVSaveConfigRequest) => Promise<WebDAVConfigView>
+  TestWebDAVConnection: (req: WebDAVSaveConfigRequest) => Promise<WebDAVConnectionTestResult>
+  PreviewWebDAVSync: () => Promise<WebDAVSyncPreview>
+  SyncWebDAV: (direction: string) => Promise<WebDAVSyncResult>
 }
 
 /** 取某个绑定的返回值类型，例如 `BindingResult<'GetUsers'>` = `UserCardInfo[]`。 */

@@ -20,7 +20,7 @@
  * 重新生成绑定：`wails generate module`（需要 Wails v2 CLI）。
  */
 
-import type { app, backup, crosshair, lan, logger, settings, steam, vcfg, version, video, viewmodel } from '../../wailsjs/go/models'
+import type { app, backup, cfgimport, crosshair, lan, logger, profiles, settings, steam, vcfg, version, video, viewmodel, webdav } from '../../wailsjs/go/models'
 import type {
   ActiveAccountChanges,
   AppSettings,
@@ -93,6 +93,35 @@ import type {
   SnapshotIntegrityFile,
   SnapshotIntegrityReport,
   SwitchLaunchConflict,
+  ExternalCFGFileLoadResult,
+  ExternalCFGImportItem,
+  ExternalCFGStrippedItem,
+  ExternalCFGCategorySummary,
+  ExternalCFGImportPreview,
+  ExternalCFGApplyRequest,
+  ExternalCFGApplyResult,
+  ScenePresetSuggestion,
+  SceneProfile,
+  SaveSceneRequest,
+  ApplySceneRequest,
+  ApplySceneResult,
+  SmurfCloneRequest,
+  SmurfCloneTargetResult,
+  SmurfCloneResult,
+  NetcafeSessionStatus,
+  EnterNetcafeRequest,
+  ExitNetcafeRequest,
+  ExitNetcafeResult,
+  DemoFileInfo,
+  DemoScanReport,
+  DemoDeleteResult,
+  WebDAVConfigView,
+  WebDAVSaveConfigRequest,
+  WebDAVConnectionTestResult,
+  WebDAVSyncItem,
+  WebDAVSyncConflict,
+  WebDAVSyncPreview,
+  WebDAVSyncResult,
 } from './index'
 
 /** 只取数据字段，把方法剔掉。 */
@@ -180,6 +209,35 @@ assertCovers<Covers<BackupCleanupResult, backup.BackupCleanupResult>>()
 assertCovers<Covers<SnapshotIntegrityFile, backup.SnapshotIntegrityFile>>()
 assertCovers<Covers<SnapshotIntegrityReport, backup.SnapshotIntegrityReport>>()
 assertCovers<Covers<SwitchLaunchConflict, steam.SwitchLaunchConflict>>()
+assertCovers<Covers<ExternalCFGFileLoadResult, cfgimport.FileLoadResult>>()
+assertCovers<Covers<ExternalCFGImportItem, cfgimport.ImportItem>>()
+assertCovers<Covers<ExternalCFGStrippedItem, cfgimport.StrippedItem>>()
+assertCovers<Covers<ExternalCFGCategorySummary, cfgimport.CategorySummary>>()
+assertCovers<Covers<ExternalCFGImportPreview, cfgimport.ImportPreview>>()
+assertCovers<Covers<ExternalCFGApplyRequest, cfgimport.ApplyRequest>>()
+assertCovers<Covers<ExternalCFGApplyResult, cfgimport.ApplyResult>>()
+assertCovers<Covers<ScenePresetSuggestion, profiles.ScenePresetSuggestion>>()
+assertCovers<Covers<SceneProfile, profiles.SceneProfile>>()
+assertCovers<Covers<SaveSceneRequest, profiles.SaveSceneRequest>>()
+assertCovers<Covers<ApplySceneRequest, profiles.ApplySceneRequest>>()
+assertCovers<Covers<ApplySceneResult, profiles.ApplySceneResult>>()
+assertCovers<Covers<SmurfCloneRequest, profiles.SmurfCloneRequest>>()
+assertCovers<Covers<SmurfCloneTargetResult, profiles.SmurfCloneTargetResult>>()
+assertCovers<Covers<SmurfCloneResult, profiles.SmurfCloneResult>>()
+assertCovers<Covers<NetcafeSessionStatus, profiles.NetcafeSessionStatus>>()
+assertCovers<Covers<EnterNetcafeRequest, profiles.EnterNetcafeRequest>>()
+assertCovers<Covers<ExitNetcafeRequest, profiles.ExitNetcafeRequest>>()
+assertCovers<Covers<ExitNetcafeResult, profiles.ExitNetcafeResult>>()
+assertCovers<Covers<DemoFileInfo, backup.DemoFileInfo>>()
+assertCovers<Covers<DemoScanReport, backup.DemoScanReport>>()
+assertCovers<Covers<DemoDeleteResult, backup.DemoDeleteResult>>()
+assertCovers<Covers<WebDAVConfigView, webdav.ConfigView>>()
+assertCovers<Covers<WebDAVSaveConfigRequest, webdav.SaveConfigRequest>>()
+assertCovers<Covers<WebDAVConnectionTestResult, webdav.ConnectionTestResult>>()
+assertCovers<Covers<WebDAVSyncItem, webdav.SyncItem>>()
+assertCovers<Covers<WebDAVSyncConflict, webdav.SyncConflict>>()
+assertCovers<Covers<WebDAVSyncPreview, webdav.SyncPreview>>()
+assertCovers<Covers<WebDAVSyncResult, webdav.SyncResult>>()
 
 // 引用一下，避免被判为未使用。
 void assertCovers

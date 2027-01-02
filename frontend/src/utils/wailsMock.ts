@@ -55,6 +55,34 @@ import type {
   BackupCleanupResult,
   SnapshotIntegrityReport,
   SwitchLaunchConflict,
+  ExternalCFGFileLoadResult,
+  ExternalCFGImportItem,
+  ExternalCFGStrippedItem,
+  ExternalCFGCategorySummary,
+  ExternalCFGImportPreview,
+  ExternalCFGApplyRequest,
+  ExternalCFGApplyResult,
+  ScenePresetSuggestion,
+  SceneProfile,
+  SaveSceneRequest,
+  ApplySceneRequest,
+  ApplySceneResult,
+  SmurfCloneRequest,
+  SmurfCloneTargetResult,
+  SmurfCloneResult,
+  NetcafeSessionStatus,
+  EnterNetcafeRequest,
+  ExitNetcafeRequest,
+  ExitNetcafeResult,
+  DemoFileInfo,
+  DemoScanReport,
+  DemoDeleteResult,
+  WebDAVConfigView,
+  WebDAVSaveConfigRequest,
+  WebDAVConnectionTestResult,
+  WebDAVSyncItem,
+  WebDAVSyncPreview,
+  WebDAVSyncResult,
 } from '../types'
 import {
   mockUsers,
@@ -135,7 +163,32 @@ export const mockSelectSteamDirectory = (): string => {
   return prompt('请输入本地 Steam 安装目录路径:', 'C:\\Steam') || ''
 }
 
-export const mockGetUsers = (): UserCardInfo[] => mockUsers
+const mockUserTags: Record<string, string[]> = Object.fromEntries(
+  mockUsers.map((u) => [u.account_id, [...(u.tags || [])]]),
+)
+
+export const mockGetUsers = (): UserCardInfo[] =>
+  mockUsers.map((u) => ({
+    ...u,
+    tags: [...(mockUserTags[u.account_id] ?? u.tags ?? [])],
+  }))
+
+export const mockSaveUserTags = (accountID: string, tags: string[]): string[] => {
+  const seen = new Set<string>()
+  const normalized: string[] = []
+  for (const raw of tags || []) {
+    const trimmed = String(raw || '').trim()
+    if (!trimmed) continue
+    const clipped = [...trimmed].slice(0, 16).join('')
+    const key = clipped.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    normalized.push(clipped)
+    if (normalized.length >= 6) break
+  }
+  mockUserTags[accountID] = normalized
+  return [...normalized]
+}
 
 let mockDownloadedRemoteBackups: UserCardInfo[] = []
 
@@ -2214,4 +2267,760 @@ export const mockCheckSwitchLaunchConflict = (
   }
 
   return res
+}
+
+// ---- Wave 2 Mocks: External CFG Importer (B1) ----
+
+let mockAutoexecText = [
+  '// CS2 Backup Tool Managed Autoexec',
+  'sensitivity "1.20"',
+  'cl_radar_scale "0.40"',
+  'viewmodel_fov "68"',
+].join('\n')
+
+const MOCK_IMPORT_CATEGORY_LABELS: Record<string, string> = {
+  crosshair: '准星',
+  viewmodel: '持枪视角',
+  radar: '雷达',
+  sensitivity: '灵敏度',
+  keybinds: '按键绑定',
+  scripts: '脚本/Alias',
+  other_convars: '其他安全参数',
+}
+
+const MOCK_IMPORT_ORDER = [
+  'crosshair',
+  'viewmodel',
+  'radar',
+  'sensitivity',
+  'keybinds',
+  'scripts',
+  'other_convars',
+]
+
+export const mockPickExternalCFGFile = (): ExternalCFGFileLoadResult => {
+  const content = [
+    '// Pro CFG Sample (browser preview)',
+    'apply_crosshair_code CSGO-aBcDe-fGhIj-kLmNo-pQrSt-uVwXy',
+    'cl_crosshair_gap -2',
+    'cl_crosshair_length 2.5',
+    'viewmodel_fov 68',
+    'viewmodel_offset_x 2.5',
+    'cl_radar_scale 0.35',
+    'sensitivity 1.25',
+    'bind "mwheeldown" "+jump"',
+    'cl_righthand 0',
+    'sv_cheats 1',
+    'unbindall',
+  ].join('\n')
+  return {
+    cancelled: false,
+    file_path: 'C:\\Downloads\\pro_config_2026.cfg',
+    file_name: 'pro_config_2026.cfg',
+    content,
+    size_bytes: content.length,
+    has_bom: false,
+  }
+}
+
+export const mockPreviewExternalCFGImport = (
+  rawText: string,
+  selectedIDs: string[] = [],
+  useSelection = false,
+): ExternalCFGImportPreview => {
+  const lines = (rawText || '').replace(/\r\n/g, '\n').split('\n')
+  const items: ExternalCFGImportItem[] = []
+  const strippedItems: ExternalCFGStrippedItem[] = []
+  let detectedShareCode = ''
+  const selectedSet = new Set(selectedIDs || [])
+
+  lines.forEach((rawLine, idx) => {
+    const lineNum = idx + 1
+    const trimmed = rawLine.trim()
+    if (!trimmed || trimmed.startsWith('//')) return
+    const tokens = trimmed.split(/\s+/)
+    const cmd = tokens[0].toLowerCase()
+    const val = tokens.slice(1).join(' ').replace(/^"|"$/g, '')
+
+    if (cmd === 'unbindall' || cmd === 'quit' || cmd === 'exit' || cmd === 'exec') {
+      strippedItems.push({
+        category: 'destructive',
+        category_label: '破坏性/会话/外部调用',
+        command: cmd,
+        raw_line: trimmed,
+        line: lineNum,
+        reason: '高风险或外部调用命令，已强制拦截',
+      })
+      return
+    }
+    if (cmd.startsWith('sv_') || cmd === 'noclip' || cmd === 'god') {
+      strippedItems.push({
+        category: 'cheat',
+        category_label: '作弊/服务端参数',
+        command: cmd,
+        raw_line: trimmed,
+        line: lineNum,
+        reason: '作弊或服务端参数，已强制拦截',
+      })
+      return
+    }
+    if (cmd === 'cl_righthand' || cmd === 'cl_bob_lower_amt' || cmd === 'cl_interp_ratio') {
+      strippedItems.push({
+        category: 'removed_csgo',
+        category_label: 'CS2 已移除旧指令',
+        command: cmd,
+        raw_line: trimmed,
+        line: lineNum,
+        reason: 'CS:GO 旧版参数在 CS2 中已失效或移除',
+      })
+      return
+    }
+    if (cmd.startsWith('sound_device') || cmd.startsWith('setting.') || cmd.startsWith('sdl_')) {
+      strippedItems.push({
+        category: 'hardware',
+        category_label: '硬件/驱动/视频参数',
+        command: cmd,
+        raw_line: trimmed,
+        line: lineNum,
+        reason: '宿主机硬件/显示参数，不随外部 CFG 导入',
+      })
+      return
+    }
+
+    let category = 'other_convars'
+    let kind: ExternalCFGImportItem['kind'] = 'convar'
+    let key = cmd
+    let shareCode: string | undefined
+
+    if (cmd === 'apply_crosshair_code' || /^CS(GO)?-[A-Za-z0-9-]+$/.test(trimmed)) {
+      category = 'crosshair'
+      kind = 'sharecode'
+      key = 'crosshair_code'
+      shareCode = cmd === 'apply_crosshair_code' ? val : trimmed
+      detectedShareCode = shareCode
+    } else if (cmd.startsWith('cl_crosshair')) {
+      category = 'crosshair'
+    } else if (cmd.startsWith('viewmodel_')) {
+      category = 'viewmodel'
+    } else if (cmd.startsWith('cl_radar') || cmd.startsWith('cl_hud_radar')) {
+      category = 'radar'
+    } else if (cmd === 'sensitivity' || cmd.startsWith('zoom_sensitivity') || cmd === 'm_yaw') {
+      category = 'sensitivity'
+    } else if (cmd === 'bind') {
+      category = 'keybinds'
+      kind = 'keybind'
+      key = (tokens[1] || '').replace(/^"|"$/g, '')
+    } else if (cmd === 'alias') {
+      category = 'scripts'
+      kind = 'script'
+      key = (tokens[1] || '').replace(/^"|"$/g, '')
+    }
+
+    const id = `${category}:${key}:${lineNum}`
+    const selected = useSelection ? selectedSet.has(id) : true
+    items.push({
+      id,
+      category,
+      category_label: MOCK_IMPORT_CATEGORY_LABELS[category] || category,
+      kind,
+      key,
+      label: key,
+      value: val,
+      command: trimmed,
+      raw_line: trimmed,
+      line: lineNum,
+      selected,
+      ...(shareCode ? { share_code: shareCode } : {}),
+    })
+  })
+
+  const categories: ExternalCFGCategorySummary[] = MOCK_IMPORT_ORDER.map((cat) => {
+    const group = items.filter((it) => it.category === cat)
+    return {
+      category: cat,
+      label: MOCK_IMPORT_CATEGORY_LABELS[cat] || cat,
+      total_count: group.length,
+      selected_count: group.filter((it) => it.selected).length,
+    }
+  }).filter((c) => c.total_count > 0)
+
+  const selectedItems = items.filter((it) => it.selected)
+  const beforeText = mockAutoexecText
+  const addedBlock =
+    selectedItems.length > 0
+      ? `\n// --- Imported Safe Entries ---\n${selectedItems.map((it) => it.command).join('\n')}`
+      : ''
+  const afterText = beforeText + addedBlock
+
+  const beforeLines = beforeText.split('\n')
+  const afterLines = afterText.split('\n')
+  const diffLines: DiffResult['lines'] = beforeLines.map((content, i) => ({
+    type: 'same',
+    old_line_num: i + 1,
+    new_line_num: i + 1,
+    content,
+  }))
+  const extraLines = afterLines.slice(beforeLines.length)
+  extraLines.forEach((content, i) => {
+    diffLines.push({
+      type: 'add',
+      old_line_num: 0,
+      new_line_num: beforeLines.length + i + 1,
+      content,
+    })
+  })
+
+  return {
+    items,
+    stripped_items: strippedItems,
+    categories,
+    ...(detectedShareCode ? { detected_share_code: detectedShareCode } : {}),
+    autoexec_path: MOCK_AUTOEXEC_PATH,
+    autoexec_exists: true,
+    before_text: beforeText,
+    after_text: afterText,
+    diff: {
+      lines: diffLines,
+      add_count: extraLines.length,
+      del_count: 0,
+      mod_count: 0,
+    },
+    selected_count: selectedItems.length,
+    total_safe_count: items.length,
+    stripped_count: strippedItems.length,
+    has_changes: selectedItems.length > 0,
+    cs2_running: false,
+    warnings: [],
+  }
+}
+
+export const mockApplyExternalCFGImport = (
+  req: ExternalCFGApplyRequest,
+): ExternalCFGApplyResult => {
+  const preview = mockPreviewExternalCFGImport(
+    req.raw_text,
+    req.selected_ids || [],
+    req.use_selection,
+  )
+  const applied = preview.items.filter((it) => it.selected)
+  if (applied.length > 0) {
+    mockAutoexecText = preview.after_text
+  }
+  const appliedCategories = Array.from(new Set(applied.map((it) => it.category)))
+  return {
+    autoexec_path: MOCK_AUTOEXEC_PATH,
+    backup_path: `${MOCK_AUTOEXEC_PATH}.bak.20270102_145000`,
+    created: false,
+    applied_count: applied.length,
+    skipped_count: preview.total_safe_count - applied.length,
+    stripped_count: preview.stripped_count,
+    applied_categories: appliedCategories,
+    applied_items: applied,
+    diff: preview.diff,
+    cs2_running: false,
+    changes: applied.map((it) => ({
+      kind: it.kind === 'keybind' ? 'bind' : 'convar',
+      action: 'add',
+      key: it.key,
+      new_value: it.value,
+      note: req.source_name || '粘贴片段',
+    })),
+    warnings: [],
+  }
+}
+
+// ---- Wave 2 Mocks: Scene Profiles, Smurf Clone & Netcafe Temp Mode (B2) ----
+
+const MOCK_SCENE_PRESETS: ScenePresetSuggestion[] = [
+  {
+    key: 'competitive',
+    name: '天梯实战',
+    description: '高帧率实战画面与常规竞技 autoexec 配置',
+    icon: 'trophy',
+  },
+  {
+    key: 'practice',
+    name: '练枪跑图',
+    description: '跑图/练枪专用指令与独立练习配置',
+    icon: 'target',
+  },
+  {
+    key: 'recording',
+    name: '录集锦',
+    description: '高画质录制参数与观战演示配置',
+    icon: 'video',
+  },
+]
+
+let mockSceneProfiles: SceneProfile[] = [
+  {
+    id: 'scene_competitive_01',
+    name: '天梯实战',
+    description: '4:3 1280×960 拉伸 + 竞技 autoexec',
+    icon: 'trophy',
+    source_account_id: '123456789',
+    created_at: new Date(Date.now() - 5 * 86400 * 1000).toISOString(),
+    updated_at: new Date(Date.now() - 2 * 3600 * 1000).toISOString(),
+    has_autoexec: true,
+    has_video: true,
+    video_read_only: true,
+    has_launch_options: true,
+    launch_options: '-freq 240 -novid +exec autoexec.cfg',
+    has_userdata_730: false,
+    userdata_730_files: [],
+    autoexec_bytes: 4820,
+    video_bytes: 1036,
+    included_components: ['autoexec', 'video', 'launch_options'],
+  },
+  {
+    id: 'scene_practice_02',
+    name: '练枪跑图',
+    description: '跑图道具练习指令集 + 常规画质',
+    icon: 'target',
+    source_account_id: '123456789',
+    created_at: new Date(Date.now() - 2 * 86400 * 1000).toISOString(),
+    updated_at: new Date(Date.now() - 24 * 3600 * 1000).toISOString(),
+    has_autoexec: true,
+    has_video: false,
+    video_read_only: false,
+    has_launch_options: false,
+    has_userdata_730: false,
+    userdata_730_files: [],
+    autoexec_bytes: 3410,
+    included_components: ['autoexec'],
+  },
+]
+
+export const mockGetScenePresetSuggestions = (): ScenePresetSuggestion[] =>
+  MOCK_SCENE_PRESETS.map((p) => ({ ...p }))
+
+export const mockListSceneProfiles = (): SceneProfile[] =>
+  mockSceneProfiles.map((p) => ({
+    ...p,
+    userdata_730_files: [...p.userdata_730_files],
+    included_components: [...p.included_components],
+  }))
+
+export const mockSaveSceneProfile = (req: SaveSceneRequest): SceneProfile => {
+  const name = (req.name || '').trim()
+  if (!name) {
+    throw new Error('场景方案名称不能为空')
+  }
+  const included: string[] = []
+  if (req.include_autoexec) included.push('autoexec')
+  if (req.include_video) included.push('video')
+  if (req.include_launch_options) included.push('launch_options')
+  if (req.include_userdata_730) included.push('userdata_730')
+  if (included.length === 0) {
+    throw new Error('请至少勾选一项要保存的配置组件')
+  }
+  const now = new Date().toISOString()
+  const existingIdx = req.id ? mockSceneProfiles.findIndex((p) => p.id === req.id) : -1
+  const profile: SceneProfile = {
+    id: existingIdx >= 0 ? mockSceneProfiles[existingIdx].id : `scene_${Date.now()}`,
+    name,
+    description: (req.description || '').trim(),
+    icon: (req.icon || 'layers').trim(),
+    source_account_id: req.account_id || '123456789',
+    created_at: existingIdx >= 0 ? mockSceneProfiles[existingIdx].created_at : now,
+    updated_at: now,
+    has_autoexec: req.include_autoexec,
+    has_video: req.include_video,
+    video_read_only: req.include_video,
+    has_launch_options: req.include_launch_options,
+    launch_options: req.include_launch_options ? '-freq 240 +exec autoexec.cfg' : undefined,
+    has_userdata_730: req.include_userdata_730,
+    userdata_730_files: req.include_userdata_730
+      ? ['local/cfg/cs2_user_convars_0_slot0.vcfg', 'local/cfg/cs2_user_keys_0_slot0.vcfg']
+      : [],
+    autoexec_bytes: req.include_autoexec ? mockAutoexecText.length : undefined,
+    video_bytes: req.include_video ? 1036 : undefined,
+    included_components: included,
+  }
+  if (existingIdx >= 0) {
+    mockSceneProfiles[existingIdx] = profile
+  } else {
+    mockSceneProfiles = [profile, ...mockSceneProfiles]
+  }
+  return { ...profile }
+}
+
+export const mockApplySceneProfile = (req: ApplySceneRequest): ApplySceneResult => {
+  const profile = mockSceneProfiles.find((p) => p.id === req.profile_id)
+  if (!profile) {
+    throw new Error(`场景方案不存在: ${req.profile_id}`)
+  }
+  const useDefault =
+    !req.apply_autoexec && !req.apply_video && !req.apply_launch_options && !req.apply_userdata_730
+  const applyAutoexec = (useDefault ? profile.has_autoexec : req.apply_autoexec) && profile.has_autoexec
+  const applyVideo = (useDefault ? profile.has_video : req.apply_video) && profile.has_video
+  const applyLaunch = !useDefault && req.apply_launch_options && profile.has_launch_options
+  const applyUserdata =
+    (useDefault ? profile.has_userdata_730 : req.apply_userdata_730) && profile.has_userdata_730
+
+  const applied: string[] = []
+  if (applyAutoexec) applied.push('autoexec')
+  if (applyVideo) applied.push('video')
+  if (applyLaunch) applied.push('launch_options')
+  if (applyUserdata) applied.push('userdata_730')
+
+  return {
+    profile_id: profile.id,
+    profile_name: profile.name,
+    account_id: req.account_id || profile.source_account_id || '123456789',
+    rollback_snapshot_id: `scene_pre_${Date.now()}`,
+    autoexec_backup_path: applyAutoexec ? `${MOCK_AUTOEXEC_PATH}.bak.${Date.now()}` : undefined,
+    autoexec_applied: applyAutoexec,
+    video_applied: applyVideo,
+    video_read_only_kept: applyVideo && profile.video_read_only,
+    launch_options_applied: applyLaunch,
+    launch_options_value: applyLaunch ? profile.launch_options : undefined,
+    userdata_730_applied: applyUserdata,
+    userdata_730_files: applyUserdata ? [...profile.userdata_730_files] : [],
+    applied_components: applied,
+  }
+}
+
+export const mockDeleteSceneProfile = (profileID: string): void => {
+  mockSceneProfiles = mockSceneProfiles.filter((p) => p.id !== profileID)
+}
+
+export const mockCloneAccountConfig = (req: SmurfCloneRequest): SmurfCloneResult => {
+  const source = (req.source_account_id || '').trim()
+  const targets = (req.target_account_ids || []).filter(Boolean)
+  if (!source) throw new Error('请选择源账号')
+  if (targets.length === 0) throw new Error('请至少选择一个目标小号')
+  if (targets.includes(source)) throw new Error('不能将账号克隆到自身')
+
+  let categories = [...(req.categories || ['keys', 'convars', 'machine', 'other'])]
+  if (req.preserve_target_video) {
+    categories = categories.filter((c) => c !== 'video')
+  }
+  const results: SmurfCloneTargetResult[] = targets.map((targetID) => ({
+    target_account_id: targetID,
+    success: true,
+    rollback_snapshot_id: `clone_pre_${targetID}_${Date.now()}`,
+    copied_count: categories.length + 1,
+    restored_files: [
+      'local/cfg/cs2_user_keys_0_slot0.vcfg',
+      'local/cfg/cs2_user_convars_0_slot0.vcfg',
+    ],
+    launch_options_restored: categories.includes('launch_options'),
+    launch_options_skipped: !categories.includes('launch_options'),
+  }))
+  return {
+    source_account_id: source,
+    source_snapshot_id: `src_${Date.now()}`,
+    categories,
+    preserve_target_video: req.preserve_target_video,
+    total_targets: targets.length,
+    success_count: results.length,
+    failed_count: 0,
+    results,
+  }
+}
+
+let mockNetcafeSession: NetcafeSessionStatus = {
+  active: false,
+  baseline_had_730: false,
+  baseline_had_cfg: false,
+  baseline_video_read_only: false,
+  baseline_cfg_inventory: [],
+  added_cfg_files: [],
+  applied_userdata_730: false,
+  applied_cfg_count: 0,
+  launch_options_modified: false,
+}
+
+export const mockGetNetcafeSessionStatus = (): NetcafeSessionStatus => ({
+  ...mockNetcafeSession,
+  baseline_cfg_inventory: [...mockNetcafeSession.baseline_cfg_inventory],
+  added_cfg_files: [...mockNetcafeSession.added_cfg_files],
+})
+
+export const mockPickNetcafePortablePackage = (): string =>
+  'C:\\Users\\Player\\Desktop\\ZywOo_CS2_portable_20270102.zip'
+
+export const mockEnterNetcafeSession = (req: EnterNetcafeRequest): NetcafeSessionStatus => {
+  if (mockNetcafeSession.active) {
+    throw new Error('当前已处于网吧临时模式，请先退出并还原原机配置')
+  }
+  const sourceType = req.source_type || (req.zip_path ? 'zip' : 'backup')
+  const sourceLabel =
+    sourceType === 'zip'
+      ? (req.zip_path || 'ZywOo_CS2_portable.zip').split(/[\\/]/).pop() || 'portable.zip'
+      : `本地备份 (${req.source_backup_id || '123456789'})`
+  mockNetcafeSession = {
+    active: true,
+    session_id: `nc_${Date.now()}`,
+    target_account_id: req.target_account_id || '123456789',
+    source_type: sourceType,
+    source_label: sourceLabel,
+    source_id: req.source_backup_id || 'remote_temp_netcafe',
+    temp_imported_source_id: sourceType === 'zip' ? 'remote_temp_netcafe' : undefined,
+    started_at: new Date().toISOString(),
+    baseline_had_730: true,
+    baseline_had_cfg: true,
+    baseline_video_read_only: false,
+    baseline_cfg_inventory: ['autoexec.cfg', 'boot.vcfg'],
+    added_cfg_files: req.apply_game_cfg ? ['my_practice.cfg', 'nades.cfg'] : [],
+    applied_userdata_730: req.apply_userdata_730,
+    applied_cfg_count: req.apply_game_cfg ? 3 : 0,
+    launch_options_modified: req.apply_launch_options,
+    baseline_launch_options: '',
+    applied_launch_options: req.apply_launch_options ? '-freq 240 +exec autoexec.cfg' : undefined,
+  }
+  return mockGetNetcafeSessionStatus()
+}
+
+export const mockExitNetcafeSession = (req: ExitNetcafeRequest): ExitNetcafeResult => {
+  if (!mockNetcafeSession.active) {
+    throw new Error('当前没有进行中的网吧临时会话')
+  }
+  const prev = mockNetcafeSession
+  mockNetcafeSession = {
+    active: false,
+    baseline_had_730: false,
+    baseline_had_cfg: false,
+    baseline_video_read_only: false,
+    baseline_cfg_inventory: [],
+    added_cfg_files: [],
+    applied_userdata_730: false,
+    applied_cfg_count: 0,
+    launch_options_modified: false,
+  }
+  return {
+    session_id: prev.session_id || 'nc_mock',
+    target_account_id: prev.target_account_id || '123456789',
+    restored_userdata_730: prev.applied_userdata_730,
+    restored_cfg_files: [...prev.baseline_cfg_inventory],
+    deleted_cfg_files: [...prev.added_cfg_files],
+    restored_launch_options: prev.launch_options_modified && !req.skip_launch_options,
+    restored_launch_options_value: prev.baseline_launch_options || '',
+    deleted_temp_import_id: req.delete_temp_import ? prev.temp_imported_source_id : undefined,
+    warnings: [],
+  }
+}
+
+// ---- Wave 2 Mocks: Demo Recording Manager (B3) ----
+
+let mockDemoFiles: DemoFileInfo[] = [
+  {
+    name: 'match730_0037124891023481923_1849201923_129.dem',
+    rel_path: 'replays/match730_0037124891023481923_1849201923_129.dem',
+    folder: 'replays',
+    size_bytes: 492 * 1024 * 1024,
+    has_info_sidecar: true,
+    info_size_bytes: 64 * 1024,
+    mod_time: new Date(Date.now() - 45 * 86400 * 1000).toISOString(),
+    age_days: 45,
+  },
+  {
+    name: 'match730_0037289104829102384_0928371625_130.dem',
+    rel_path: 'replays/match730_0037289104829102384_0928371625_130.dem',
+    folder: 'replays',
+    size_bytes: 318 * 1024 * 1024,
+    has_info_sidecar: true,
+    info_size_bytes: 48 * 1024,
+    mod_time: new Date(Date.now() - 12 * 86400 * 1000).toISOString(),
+    age_days: 12,
+  },
+  {
+    name: 'mirage_clutch_pov.dem',
+    rel_path: 'csgo/mirage_clutch_pov.dem',
+    folder: 'csgo',
+    size_bytes: 126 * 1024 * 1024,
+    has_info_sidecar: false,
+    info_size_bytes: 0,
+    mod_time: new Date(Date.now() - 2 * 86400 * 1000).toISOString(),
+    age_days: 2,
+  },
+]
+
+export const mockScanDemoFiles = (): DemoScanReport => {
+  const items = mockDemoFiles.map((d) => ({ ...d }))
+  const totalBytes = items.reduce((sum, d) => sum + d.size_bytes + d.info_size_bytes, 0)
+  return {
+    items,
+    total_count: items.length,
+    total_bytes: totalBytes,
+    replays_dir:
+      'C:\\Steam\\steamapps\\common\\Counter-Strike Global Offensive\\game\\csgo\\replays',
+    csgo_dir: 'C:\\Steam\\steamapps\\common\\Counter-Strike Global Offensive\\game\\csgo',
+    skipped_symlinks: 0,
+  }
+}
+
+export const mockDeleteDemoFiles = (relPaths: string[]): DemoDeleteResult => {
+  const targetSet = new Set(relPaths || [])
+  const deletedRelPaths: string[] = []
+  const skippedRelPaths: string[] = []
+  let sidecarsDeleted = 0
+  let freedBytes = 0
+
+  const remaining: DemoFileInfo[] = []
+  for (const item of mockDemoFiles) {
+    if (targetSet.has(item.rel_path)) {
+      deletedRelPaths.push(item.rel_path)
+      freedBytes += item.size_bytes + item.info_size_bytes
+      if (item.has_info_sidecar) sidecarsDeleted += 1
+      targetSet.delete(item.rel_path)
+    } else {
+      remaining.push(item)
+    }
+  }
+  for (const missing of targetSet) {
+    skippedRelPaths.push(missing)
+  }
+  mockDemoFiles = remaining
+  return {
+    deleted_count: deletedRelPaths.length,
+    sidecars_deleted: sidecarsDeleted,
+    freed_bytes: freedBytes,
+    skipped_symlinks: 0,
+    deleted_rel_paths: deletedRelPaths,
+    skipped_rel_paths: skippedRelPaths,
+    failed_rel_paths: [],
+  }
+}
+
+export const mockOpenDemoFolder = (): void => {
+  console.log('[Mock] Opened CS2 Demo replays folder')
+}
+
+// ---- Wave 2 Mocks: WebDAV Cloud Snapshot Sync (B4) ----
+
+let mockWebDAVConfig: WebDAVConfigView = {
+  enabled: false,
+  endpoint_url: 'https://dav.jianguoyun.com/dav',
+  remote_path: '/cs2backup',
+  username: '',
+  has_password: false,
+  allow_insecure_http: false,
+  last_sync_at: '',
+  last_sync_summary: '',
+}
+
+let mockWebDAVToUpload: WebDAVSyncItem[] = [
+  {
+    account_id: '123456789',
+    snapshot_id: '20261104_183000',
+    created_at: new Date(Date.now() - 2 * 3600 * 1000).toISOString(),
+    note: '天梯实战配置快照',
+    manifest_sha256: 'a1b2c3d4e5f6000011223344',
+    zip_size: 18432,
+    total_files: 4,
+    remote_file: 'snapshots/123456789/20261104_183000.zip',
+    device_name: 'DESKTOP-CS2',
+  },
+]
+
+let mockWebDAVToDownload: WebDAVSyncItem[] = [
+  {
+    account_id: '12345678',
+    snapshot_id: '20261220_211500',
+    created_at: new Date(Date.now() - 4 * 86400 * 1000).toISOString(),
+    note: '网吧便携端上传快照',
+    manifest_sha256: 'ffeeddccbbaa998877665544',
+    zip_size: 14200,
+    total_files: 3,
+    remote_file: 'snapshots/12345678/20261220_211500.zip',
+    device_name: 'LAPTOP-AWAY',
+  },
+]
+
+export const mockGetWebDAVConfig = (): WebDAVConfigView => ({ ...mockWebDAVConfig })
+
+export const mockSaveWebDAVConfig = (req: WebDAVSaveConfigRequest): WebDAVConfigView => {
+  const endpoint = (req.endpoint_url || '').trim().replace(/\/+$/, '')
+  if (req.enabled && !endpoint) {
+    throw new Error('WebDAV 服务器地址不能为空')
+  }
+  if (endpoint.toLowerCase().startsWith('http://') && !req.allow_insecure_http) {
+    throw new Error('默认仅允许 HTTPS 连接；如确需连接局域网 HTTP NAS，请开启允许不安全 HTTP 选项')
+  }
+  let hasPassword = mockWebDAVConfig.has_password
+  if (req.clear_password) {
+    hasPassword = false
+  } else if (req.password && req.password.trim() !== '') {
+    hasPassword = true
+  }
+  mockWebDAVConfig = {
+    ...mockWebDAVConfig,
+    enabled: Boolean(req.enabled),
+    endpoint_url: endpoint,
+    remote_path: (req.remote_path || '/cs2backup').trim() || '/cs2backup',
+    username: (req.username || '').trim(),
+    has_password: hasPassword,
+    allow_insecure_http: Boolean(req.allow_insecure_http),
+  }
+  return { ...mockWebDAVConfig }
+}
+
+export const mockTestWebDAVConnection = (
+  req: WebDAVSaveConfigRequest,
+): WebDAVConnectionTestResult => {
+  const endpoint = (req.endpoint_url || '').trim()
+  if (!endpoint) {
+    throw new Error('WebDAV 服务器地址不能为空')
+  }
+  if (endpoint.toLowerCase().startsWith('http://') && !req.allow_insecure_http) {
+    throw new Error('默认仅允许 HTTPS 连接；如确需连接局域网 HTTP NAS，请开启允许不安全 HTTP 选项')
+  }
+  return {
+    success: true,
+    status_code: 207,
+    remote_path_exists: true,
+    latency_ms: 82,
+    server: 'MockWebDAV/2.5',
+    message: 'WebDAV 连接与凭据验证成功（预览模式模拟）',
+  }
+}
+
+export const mockPreviewWebDAVSync = (): WebDAVSyncPreview => ({
+  local_total: 2 + mockWebDAVToUpload.length,
+  remote_total: 2 + mockWebDAVToDownload.length,
+  to_upload: mockWebDAVToUpload.map((it) => ({ ...it })),
+  to_download: mockWebDAVToDownload.map((it) => ({ ...it })),
+  skipped_count: 2,
+  conflicts: [],
+  checked_at: new Date().toISOString(),
+})
+
+export const mockSyncWebDAV = (direction: string): WebDAVSyncResult => {
+  const dir = (direction || 'both').toLowerCase()
+  const startedAt = new Date().toISOString()
+  let uploaded: WebDAVSyncItem[] = []
+  let downloaded: WebDAVSyncItem[] = []
+
+  if (dir === 'push' || dir === 'both') {
+    uploaded = mockWebDAVToUpload.map((it) => ({ ...it }))
+    mockWebDAVToUpload = []
+  }
+  if (dir === 'pull' || dir === 'both') {
+    downloaded = mockWebDAVToDownload.map((it) => ({ ...it }))
+    mockWebDAVToDownload = []
+  }
+
+  const uploadedBytes = uploaded.reduce((sum, it) => sum + (it.zip_size || 0), 0)
+  const downloadedBytes = downloaded.reduce((sum, it) => sum + (it.zip_size || 0), 0)
+  const completedAt = new Date().toISOString()
+  const summary = `WebDAV 同步完成（${dir}）：上传 ${uploaded.length} 个，下载 ${downloaded.length} 个，跳过 2 个，冲突 0 个`
+  mockWebDAVConfig = {
+    ...mockWebDAVConfig,
+    last_sync_at: completedAt,
+    last_sync_summary: summary,
+  }
+  return {
+    direction: dir,
+    started_at: startedAt,
+    completed_at: completedAt,
+    uploaded,
+    downloaded,
+    skipped_count: 2,
+    conflicts: [],
+    uploaded_bytes: uploadedBytes,
+    downloaded_bytes: downloadedBytes,
+    summary,
+  }
 }

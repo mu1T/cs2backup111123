@@ -49,13 +49,44 @@ import type {
   BackupCleanupResult,
   SnapshotIntegrityReport,
   SwitchLaunchConflict,
+  ExternalCFGFileLoadResult,
+  ExternalCFGImportPreview,
+  ExternalCFGApplyRequest,
+  ExternalCFGApplyResult,
+  ScenePresetSuggestion,
+  SceneProfile,
+  SaveSceneRequest,
+  ApplySceneRequest,
+  ApplySceneResult,
+  SmurfCloneRequest,
+  SmurfCloneResult,
+  NetcafeSessionStatus,
+  EnterNetcafeRequest,
+  ExitNetcafeRequest,
+  ExitNetcafeResult,
+  DemoScanReport,
+  DemoDeleteResult,
+  WebDAVSyncDirection,
+  WebDAVConfigView,
+  WebDAVSaveConfigRequest,
+  WebDAVConnectionTestResult,
+  WebDAVSyncPreview,
+  WebDAVSyncResult,
 } from '../types'
 // 生成的绑定层：每个函数就是 App.X 的薄封装。
 // 用它而不是直接写 App.X，是为了让调用签名由 Go 侧决定——
 // 后端改了参数或方法名，这里会编译失败，而不是运行时静默返回 undefined。
 import * as App from '../../wailsjs/go/main/App'
 import { WindowFullscreen, WindowUnfullscreen } from '../../wailsjs/runtime/runtime'
-import type { crosshair as WireCrosshair, settings as WireSettings, vcfg as WireVCFG, viewmodel as WireViewmodel } from '../../wailsjs/go/models'
+import type {
+  cfgimport as WireCfgImport,
+  crosshair as WireCrosshair,
+  profiles as WireProfiles,
+  settings as WireSettings,
+  vcfg as WireVCFG,
+  viewmodel as WireViewmodel,
+  webdav as WireWebDAV,
+} from '../../wailsjs/go/models'
 
 /**
  * 生成绑定与前端类型之间有两处固有摩擦，都在这一层一次性断言掉：
@@ -84,6 +115,13 @@ const keybindMutationArg = (req: ManagedKeybindMutation) => wire<WireVCFG.Manage
 const scriptMutationArg = (req: ManagedScriptMutation) => wire<WireVCFG.ManagedScriptMutation>(req)
 const scriptDeleteArg = (req: ManagedScriptDeleteRequest) => wire<WireVCFG.ManagedScriptDeleteRequest>(req)
 const convarsMutationArg = (req: ManagedConvarsMutation) => wire<WireVCFG.ManagedConvarsMutation>(req)
+const cfgImportApplyArg = (req: ExternalCFGApplyRequest) => wire<WireCfgImport.ApplyRequest>(req)
+const saveSceneArg = (req: SaveSceneRequest) => wire<WireProfiles.SaveSceneRequest>(req)
+const applySceneArg = (req: ApplySceneRequest) => wire<WireProfiles.ApplySceneRequest>(req)
+const smurfCloneArg = (req: SmurfCloneRequest) => wire<WireProfiles.SmurfCloneRequest>(req)
+const enterNetcafeArg = (req: EnterNetcafeRequest) => wire<WireProfiles.EnterNetcafeRequest>(req)
+const exitNetcafeArg = (req: ExitNetcafeRequest) => wire<WireProfiles.ExitNetcafeRequest>(req)
+const webdavSaveConfigArg = (req: WebDAVSaveConfigRequest) => wire<WireWebDAV.SaveConfigRequest>(req)
 
 /**
  * Lazily loads browser-preview mock state & fallback handlers on demand so
@@ -293,6 +331,16 @@ export const saveUserNote = async (accountID: string, note: string): Promise<voi
     return await App.SaveUserNote(accountID, note)
   }
   ;(await loadWailsMock()).mockSaveUserNote(accountID, note)
+}
+
+/**
+ * Normalizes and persists custom tags for an account ID.
+ */
+export const saveUserTags = async (accountID: string, tags: string[]): Promise<string[]> => {
+  if (window.go?.main?.App?.SaveUserTags) {
+    return await App.SaveUserTags(accountID, tags)
+  }
+  return (await loadWailsMock()).mockSaveUserTags(accountID, tags)
 }
 
 /**
@@ -1596,6 +1644,179 @@ export const checkSwitchLaunchConflict = async (
     return wire<SwitchLaunchConflict>(await App.CheckSwitchLaunchConflict(accountID, serverMode))
   }
   return (await loadWailsMock()).mockCheckSwitchLaunchConflict(accountID, serverMode)
+}
+
+// ---- Wave 2: External CFG & Snippet Safe Cherry-Pick Importer (B1) ----
+
+export const pickExternalCFGFile = async (): Promise<ExternalCFGFileLoadResult> => {
+  if (window.go?.main?.App?.PickExternalCFGFile) {
+    return wire<ExternalCFGFileLoadResult>(await App.PickExternalCFGFile())
+  }
+  return (await loadWailsMock()).mockPickExternalCFGFile()
+}
+
+export const previewExternalCFGImport = async (
+  rawText: string,
+  selectedIDs: string[] = [],
+  useSelection = false,
+): Promise<ExternalCFGImportPreview> => {
+  if (window.go?.main?.App?.PreviewExternalCFGImport) {
+    return wire<ExternalCFGImportPreview>(
+      await App.PreviewExternalCFGImport(rawText, selectedIDs, useSelection),
+    )
+  }
+  return (await loadWailsMock()).mockPreviewExternalCFGImport(rawText, selectedIDs, useSelection)
+}
+
+export const applyExternalCFGImport = async (
+  req: ExternalCFGApplyRequest,
+): Promise<ExternalCFGApplyResult> => {
+  if (window.go?.main?.App?.ApplyExternalCFGImport) {
+    return wire<ExternalCFGApplyResult>(await App.ApplyExternalCFGImport(cfgImportApplyArg(req)))
+  }
+  return (await loadWailsMock()).mockApplyExternalCFGImport(req)
+}
+
+// ---- Wave 2: Multi-Scene Profiles, Smurf Clone & Netcafe Temp Mode (B2) ----
+
+export const getScenePresetSuggestions = async (): Promise<ScenePresetSuggestion[]> => {
+  if (window.go?.main?.App?.GetScenePresetSuggestions) {
+    return wire<ScenePresetSuggestion[]>(await App.GetScenePresetSuggestions())
+  }
+  return (await loadWailsMock()).mockGetScenePresetSuggestions()
+}
+
+export const listSceneProfiles = async (): Promise<SceneProfile[]> => {
+  if (window.go?.main?.App?.ListSceneProfiles) {
+    return wire<SceneProfile[]>(await App.ListSceneProfiles())
+  }
+  return (await loadWailsMock()).mockListSceneProfiles()
+}
+
+export const saveSceneProfile = async (req: SaveSceneRequest): Promise<SceneProfile> => {
+  if (window.go?.main?.App?.SaveSceneProfile) {
+    return wire<SceneProfile>(await App.SaveSceneProfile(saveSceneArg(req)))
+  }
+  return (await loadWailsMock()).mockSaveSceneProfile(req)
+}
+
+export const applySceneProfile = async (req: ApplySceneRequest): Promise<ApplySceneResult> => {
+  if (window.go?.main?.App?.ApplySceneProfile) {
+    return wire<ApplySceneResult>(await App.ApplySceneProfile(applySceneArg(req)))
+  }
+  return (await loadWailsMock()).mockApplySceneProfile(req)
+}
+
+export const deleteSceneProfile = async (profileID: string): Promise<void> => {
+  if (window.go?.main?.App?.DeleteSceneProfile) {
+    await App.DeleteSceneProfile(profileID)
+    return
+  }
+  ;(await loadWailsMock()).mockDeleteSceneProfile(profileID)
+}
+
+export const cloneAccountConfig = async (req: SmurfCloneRequest): Promise<SmurfCloneResult> => {
+  if (window.go?.main?.App?.CloneAccountConfig) {
+    return wire<SmurfCloneResult>(await App.CloneAccountConfig(smurfCloneArg(req)))
+  }
+  return (await loadWailsMock()).mockCloneAccountConfig(req)
+}
+
+export const getNetcafeSessionStatus = async (): Promise<NetcafeSessionStatus> => {
+  if (window.go?.main?.App?.GetNetcafeSessionStatus) {
+    return wire<NetcafeSessionStatus>(await App.GetNetcafeSessionStatus())
+  }
+  return (await loadWailsMock()).mockGetNetcafeSessionStatus()
+}
+
+export const pickNetcafePortablePackage = async (): Promise<string> => {
+  if (window.go?.main?.App?.PickNetcafePortablePackage) {
+    return await App.PickNetcafePortablePackage()
+  }
+  return (await loadWailsMock()).mockPickNetcafePortablePackage()
+}
+
+export const enterNetcafeSession = async (
+  req: EnterNetcafeRequest,
+): Promise<NetcafeSessionStatus> => {
+  if (window.go?.main?.App?.EnterNetcafeSession) {
+    return wire<NetcafeSessionStatus>(await App.EnterNetcafeSession(enterNetcafeArg(req)))
+  }
+  return (await loadWailsMock()).mockEnterNetcafeSession(req)
+}
+
+export const exitNetcafeSession = async (req: ExitNetcafeRequest): Promise<ExitNetcafeResult> => {
+  if (window.go?.main?.App?.ExitNetcafeSession) {
+    return wire<ExitNetcafeResult>(await App.ExitNetcafeSession(exitNetcafeArg(req)))
+  }
+  return (await loadWailsMock()).mockExitNetcafeSession(req)
+}
+
+// ---- Wave 2: Demo Recording Manager (B3) ----
+
+export const scanDemoFiles = async (): Promise<DemoScanReport> => {
+  if (window.go?.main?.App?.ScanDemoFiles) {
+    return wire<DemoScanReport>(await App.ScanDemoFiles())
+  }
+  return (await loadWailsMock()).mockScanDemoFiles()
+}
+
+export const deleteDemoFiles = async (relPaths: string[]): Promise<DemoDeleteResult> => {
+  if (window.go?.main?.App?.DeleteDemoFiles) {
+    return wire<DemoDeleteResult>(await App.DeleteDemoFiles(relPaths))
+  }
+  return (await loadWailsMock()).mockDeleteDemoFiles(relPaths)
+}
+
+export const openDemoFolder = async (): Promise<void> => {
+  if (window.go?.main?.App?.OpenDemoFolder) {
+    await App.OpenDemoFolder()
+    return
+  }
+  ;(await loadWailsMock()).mockOpenDemoFolder()
+}
+
+// ---- Wave 2: WebDAV Cloud Snapshot Sync (B4) ----
+
+export const getWebDAVConfig = async (): Promise<WebDAVConfigView> => {
+  if (window.go?.main?.App?.GetWebDAVConfig) {
+    return wire<WebDAVConfigView>(await App.GetWebDAVConfig())
+  }
+  return (await loadWailsMock()).mockGetWebDAVConfig()
+}
+
+export const saveWebDAVConfig = async (
+  req: WebDAVSaveConfigRequest,
+): Promise<WebDAVConfigView> => {
+  if (window.go?.main?.App?.SaveWebDAVConfig) {
+    return wire<WebDAVConfigView>(await App.SaveWebDAVConfig(webdavSaveConfigArg(req)))
+  }
+  return (await loadWailsMock()).mockSaveWebDAVConfig(req)
+}
+
+export const testWebDAVConnection = async (
+  req: WebDAVSaveConfigRequest,
+): Promise<WebDAVConnectionTestResult> => {
+  if (window.go?.main?.App?.TestWebDAVConnection) {
+    return wire<WebDAVConnectionTestResult>(await App.TestWebDAVConnection(webdavSaveConfigArg(req)))
+  }
+  return (await loadWailsMock()).mockTestWebDAVConnection(req)
+}
+
+export const previewWebDAVSync = async (): Promise<WebDAVSyncPreview> => {
+  if (window.go?.main?.App?.PreviewWebDAVSync) {
+    return wire<WebDAVSyncPreview>(await App.PreviewWebDAVSync())
+  }
+  return (await loadWailsMock()).mockPreviewWebDAVSync()
+}
+
+export const syncWebDAV = async (
+  direction: WebDAVSyncDirection | string,
+): Promise<WebDAVSyncResult> => {
+  if (window.go?.main?.App?.SyncWebDAV) {
+    return wire<WebDAVSyncResult>(await App.SyncWebDAV(direction))
+  }
+  return (await loadWailsMock()).mockSyncWebDAV(direction)
 }
 
 /**
