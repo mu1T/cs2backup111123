@@ -58,6 +58,9 @@ const LocalViewStub = defineComponent({
   },
   template: '<div class="local-view-stub" :data-sync-seq="backupSyncSeq" />',
 })
+const CloudViewStub = defineComponent({
+  template: '<div class="cloud-view-stub" />',
+})
 
 describe('App.vue single-instance, hibernation, and active account change sniffer', () => {
   beforeEach(() => {
@@ -371,5 +374,182 @@ describe('App.vue single-instance, hibernation, and active account change sniffe
     release()
     wrapper.unmount()
     expect(unsubscribers.get('app:auto-backup-completed')).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders third TopBar tab 云同步, switches to CloudSyncView, and hibernates it when hidden', async () => {
+    const wrapper = mount(App, {
+      global: {
+        stubs: {
+          LogDrawer: Stub,
+          PathSettingsModal: Stub,
+          LocalBackupView: LocalViewStub,
+          LanSharingView: Stub,
+          CloudSyncView: CloudViewStub,
+          LanWebShare: Stub,
+        },
+      },
+    })
+
+    await flushPromises()
+
+    const cloudTab = wrapper.find('[data-testid="tab-cloud"]')
+    expect(cloudTab.exists()).toBe(true)
+    expect(cloudTab.text()).toContain('云同步')
+    expect(cloudTab.attributes('aria-selected')).toBe('false')
+    expect(wrapper.find('.cloud-view-stub').exists()).toBe(false)
+
+    await cloudTab.trigger('click')
+    await wrapper.vm.$nextTick()
+
+    expect(cloudTab.attributes('aria-selected')).toBe('true')
+    expect(wrapper.find('.cloud-view-stub').exists()).toBe(true)
+    expect(wrapper.find('.local-view-stub').exists()).toBe(false)
+
+    // Hide to tray -> CloudSyncView unmounts after hibernation delay just like other desktop views.
+    listeners.get('app:window-hidden')?.()
+    vi.advanceTimersByTime(4000)
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.cloud-view-stub').exists()).toBe(false)
+
+    // Restore from tray -> CloudSyncView remounts on the same active tab.
+    await listeners.get('app:window-shown')?.()
+    await flushPromises()
+    expect(wrapper.find('.cloud-view-stub').exists()).toBe(true)
+
+    wrapper.unmount()
+  })
+
+  it('shows tray:action-result notices with success/blocked/error tones and unsubscribes on unmount', async () => {
+    const wrapper = mount(App, {
+      global: {
+        stubs: {
+          TopBar: Stub,
+          LogDrawer: Stub,
+          PathSettingsModal: Stub,
+          LocalBackupView: LocalViewStub,
+          LanSharingView: Stub,
+          CloudSyncView: CloudViewStub,
+          LanWebShare: Stub,
+        },
+      },
+    })
+
+    await flushPromises()
+
+    const trayHandler = listeners.get('tray:action-result')
+    expect(trayHandler).toBeTypeOf('function')
+
+    // Success tone
+    trayHandler!({
+      action: 'backup',
+      success: true,
+      blocked: false,
+      code: 'ok',
+      account_id: '123456',
+      account_name: 'PlayerOne',
+      message: '托盘一键备份账号 [PlayerOne] 成功',
+    })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.system-notice').exists()).toBe(true)
+    expect(wrapper.find('.system-notice').attributes('data-tone')).toBe('success')
+    expect(wrapper.find('.system-notice').text()).toContain('托盘一键备份账号 [PlayerOne] 成功')
+
+    vi.advanceTimersByTime(3500)
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.system-notice').exists()).toBe(false)
+
+    // Blocked tone (warning)
+    trayHandler!({
+      action: 'switch_account',
+      success: false,
+      blocked: true,
+      code: 'cs2_running',
+      account_id: '123456',
+      account_name: 'PlayerOne',
+      message: '已阻止托盘快捷切换账号 [PlayerOne]：检测到 CS2 正在运行',
+    })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.system-notice').attributes('data-tone')).toBe('warning')
+    expect(wrapper.find('.system-notice').text()).toContain('CS2 正在运行')
+
+    // Failed tone (error)
+    trayHandler!({
+      action: 'backup',
+      success: false,
+      blocked: false,
+      code: 'backup_failed',
+      account_id: '123456',
+      account_name: 'PlayerOne',
+      message: '托盘一键备份失败：权限不足',
+    })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.system-notice').attributes('data-tone')).toBe('error')
+    expect(wrapper.find('.system-notice').text()).toContain('托盘一键备份失败')
+
+    vi.advanceTimersByTime(5000)
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.system-notice').exists()).toBe(false)
+
+    wrapper.unmount()
+    expect(unsubscribers.get('tray:action-result')).toHaveBeenCalledTimes(1)
+  })
+
+  it('reacts to backup:updated by clearing matching active changes and syncing backupSyncSeq without waking hidden views', async () => {
+    checkActiveAccountChangesMock.mockResolvedValue({
+      accountId: '123456789',
+      username: 'PlayerOne',
+      hasBackup: true,
+      hasChanges: true,
+      changedCount: 1,
+      addedCount: 0,
+      modifiedCount: 1,
+      deletedCount: 0,
+      changedFiles: ['local/cfg/cs2_video.txt'],
+      fingerprint: 'fp-tray-1',
+    })
+
+    const wrapper = mount(App, {
+      global: {
+        stubs: {
+          TopBar: Stub,
+          LogDrawer: Stub,
+          PathSettingsModal: Stub,
+          LocalBackupView: LocalViewStub,
+          LanSharingView: Stub,
+          CloudSyncView: CloudViewStub,
+          LanWebShare: Stub,
+        },
+      },
+    })
+
+    await flushPromises()
+    expect(wrapper.find('.backup-sniff-banner').exists()).toBe(true)
+    expect(wrapper.find('.local-view-stub').attributes('data-sync-seq')).toBe('0')
+
+    const backupUpdatedHandler = listeners.get('backup:updated')
+    expect(backupUpdatedHandler).toBeTypeOf('function')
+
+    backupUpdatedHandler!('123456789')
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.find('.backup-sniff-banner').exists()).toBe(false)
+    expect(wrapper.find('.local-view-stub').attributes('data-sync-seq')).toBe('1')
+
+    // Hidden with lock held: defers sync until window is shown again.
+    const release = acquireHibernationLock()
+    listeners.get('app:window-hidden')?.()
+    await wrapper.vm.$nextTick()
+
+    backupUpdatedHandler!('webdav')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.local-view-stub').attributes('data-sync-seq')).toBe('1')
+
+    await listeners.get('app:window-shown')?.()
+    await flushPromises()
+    expect(wrapper.find('.local-view-stub').attributes('data-sync-seq')).toBe('2')
+
+    release()
+    wrapper.unmount()
+    expect(unsubscribers.get('backup:updated')).toHaveBeenCalledTimes(1)
   })
 })

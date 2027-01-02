@@ -1,12 +1,21 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import TopBar from './components/TopBar.vue'
+import SvgIcon from './components/SvgIcon.vue'
 import LogDrawer from './components/LogDrawer.vue'
 import PathSettingsModal from './components/PathSettingsModal.vue'
 import LocalBackupView from './views/LocalBackupView.vue'
 import LanSharingView from './views/LanSharingView.vue'
+import CloudSyncView from './views/CloudSyncView.vue'
 import LanWebShare from './views/LanWebShare.vue'
-import type { ActiveTab, ActiveAccountChanges, AppSettings, LogEntry, AppInfo } from './types'
+import type {
+  ActiveTab,
+  ActiveAccountChanges,
+  AppSettings,
+  LogEntry,
+  AppInfo,
+  TrayActionResult,
+} from './types'
 import { isHibernationBlocked } from './utils/hibernation'
 import {
   getAppInfo,
@@ -50,7 +59,9 @@ let unsubscribeSecondInstance: (() => void) | null = null
 let unsubscribeWindowHidden: (() => void) | null = null
 let unsubscribeWindowShown: (() => void) | null = null
 let unsubscribeBackupCompleted: (() => void) | null = null
+let unsubscribeBackupUpdated: (() => void) | null = null
 let unsubscribeAutoBackupCompleted: (() => void) | null = null
+let unsubscribeTrayActionResult: (() => void) | null = null
 let lanPollTimer: number | null = null
 let sniffTimer: number | null = null
 let hibernateTimer: number | null = null
@@ -59,6 +70,7 @@ let sniffEpoch = 0
 let pendingAutoBackupSync = false
 let unmounted = false
 const systemNotice = ref('')
+const systemNoticeTone = ref<'info' | 'success' | 'warning' | 'error'>('info')
 const showSettingsModal = ref(false)
 const settingsInitialTab = ref<'general' | 'paths'>('general')
 
@@ -275,18 +287,37 @@ const handleWindowShown = async () => {
   }
 }
 
-const showSystemNotice = (message: string) => {
+const showSystemNotice = (
+  message: string,
+  tone: 'info' | 'success' | 'warning' | 'error' = 'info'
+) => {
   systemNotice.value = message
+  systemNoticeTone.value = tone
   if (noticeTimer !== null) {
     window.clearTimeout(noticeTimer)
   }
+  const durationMs = tone === 'warning' || tone === 'error' ? 5000 : 3500
   noticeTimer = window.setTimeout(() => {
     if (systemNotice.value === message) {
       systemNotice.value = ''
+      systemNoticeTone.value = 'info'
     }
     noticeTimer = null
-  }, 3500)
+  }, durationMs)
 }
+
+const systemNoticeIcon = computed(() => {
+  switch (systemNoticeTone.value) {
+    case 'success':
+      return 'check'
+    case 'warning':
+      return 'shield-alert'
+    case 'error':
+      return 'alert-triangle'
+    default:
+      return 'info'
+  }
+})
 
 const handleTabChange = (tab: ActiveTab) => {
   activeTab.value = tab
@@ -352,6 +383,20 @@ onMounted(async () => {
 
   unsubscribeWindowHidden = onWailsEvent('app:window-hidden', handleWindowHidden)
   unsubscribeWindowShown = onWailsEvent('app:window-shown', handleWindowShown)
+  const handleBackupSyncEvent = (payload?: string | { account_id?: string }) => {
+    const accountID = typeof payload === 'string' ? payload : payload?.account_id
+    if (!accountID || activeChanges.value?.accountId === accountID) {
+      sniffEpoch++
+      activeChanges.value = null
+      dismissedFingerprint.value = ''
+    }
+    if (isWindowHidden.value || isBackgroundSuspended.value) {
+      pendingAutoBackupSync = true
+      return
+    }
+    backupSyncSeq.value++
+  }
+
   unsubscribeBackupCompleted = onWailsEvent('app:backup-completed', (accountID?: string) => {
     if (!accountID || activeChanges.value?.accountId === accountID) {
       sniffEpoch++
@@ -360,20 +405,20 @@ onMounted(async () => {
     }
   })
 
+  unsubscribeBackupUpdated = onWailsEvent('backup:updated', handleBackupSyncEvent)
+
   unsubscribeAutoBackupCompleted = onWailsEvent(
     'app:auto-backup-completed',
-    (payload?: string | { account_id?: string }) => {
-      const accountID = typeof payload === 'string' ? payload : payload?.account_id
-      if (!accountID || activeChanges.value?.accountId === accountID) {
-        sniffEpoch++
-        activeChanges.value = null
-        dismissedFingerprint.value = ''
-      }
-      if (isWindowHidden.value || isBackgroundSuspended.value) {
-        pendingAutoBackupSync = true
-        return
-      }
-      backupSyncSeq.value++
+    handleBackupSyncEvent
+  )
+
+  unsubscribeTrayActionResult = onWailsEvent(
+    'tray:action-result',
+    (payload?: TrayActionResult) => {
+      const msg = payload?.message?.trim()
+      if (!msg) return
+      const tone = payload?.success ? 'success' : payload?.blocked ? 'warning' : 'error'
+      showSystemNotice(msg, tone)
     }
   )
 
@@ -404,7 +449,9 @@ onUnmounted(() => {
   if (unsubscribeWindowHidden) unsubscribeWindowHidden()
   if (unsubscribeWindowShown) unsubscribeWindowShown()
   if (unsubscribeBackupCompleted) unsubscribeBackupCompleted()
+  if (unsubscribeBackupUpdated) unsubscribeBackupUpdated()
   if (unsubscribeAutoBackupCompleted) unsubscribeAutoBackupCompleted()
+  if (unsubscribeTrayActionResult) unsubscribeTrayActionResult()
   stopLanPolling()
   stopChangeSniffing()
   clearHibernateTimer()
@@ -437,8 +484,16 @@ onUnmounted(() => {
     />
 
     <transition name="fade">
-      <div v-if="systemNotice" class="system-notice" role="status" aria-live="polite">
-        {{ systemNotice }}
+      <div
+        v-if="systemNotice"
+        class="system-notice"
+        :class="`is-${systemNoticeTone}`"
+        :data-tone="systemNoticeTone"
+        role="status"
+        aria-live="polite"
+      >
+        <SvgIcon :name="systemNoticeIcon" :size="14" class="system-notice-icon" />
+        <span>{{ systemNotice }}</span>
       </div>
     </transition>
 
@@ -459,6 +514,11 @@ onUnmounted(() => {
           v-else-if="activeTab === 'lan'"
           key="lan"
           @lan-status-change="(running) => (lanRunning = running)"
+          @log-action="(msg) => addLog(msg, 'info')"
+        />
+        <CloudSyncView
+          v-else-if="activeTab === 'cloud'"
+          key="cloud"
           @log-action="(msg) => addLog(msg, 'info')"
         />
       </template>
@@ -526,14 +586,46 @@ onUnmounted(() => {
   left: 50%;
   transform: translateX(-50%);
   z-index: 1200;
-  padding: 8px 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(640px, calc(100vw - 32px));
+  padding: 8px 14px;
   border-radius: 6px;
   background-color: var(--bg-surface-alt);
   border: 1px solid var(--tone-info-stroke);
   color: var(--color-text);
   font-size: 13px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
+  box-shadow: var(--shadow-flyout);
   pointer-events: none;
+}
+
+.system-notice-icon {
+  color: var(--level-info);
+}
+
+.system-notice.is-success {
+  border-color: var(--status-success-stroke);
+}
+
+.system-notice.is-success .system-notice-icon {
+  color: var(--level-success);
+}
+
+.system-notice.is-warning {
+  border-color: var(--status-warning-stroke);
+}
+
+.system-notice.is-warning .system-notice-icon {
+  color: var(--level-warning);
+}
+
+.system-notice.is-error {
+  border-color: var(--status-error-stroke);
+}
+
+.system-notice.is-error .system-notice-icon {
+  color: var(--level-error);
 }
 
 .backup-sniff-banner {

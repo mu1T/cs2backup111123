@@ -76,7 +76,7 @@ export interface TrayActionResult {
   message: string
 }
 
-export type ActiveTab = 'local' | 'lan'
+export type ActiveTab = 'local' | 'lan' | 'cloud'
 
 // Snapshot types
 export interface SnapshotInfo {

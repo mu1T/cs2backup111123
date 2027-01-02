@@ -58,6 +58,18 @@ const emit = defineEmits<{
         <SvgIcon name="wifi" :size="16" />
         <span class="tab-label">局域网共享</span>
       </button>
+
+      <button
+        class="nav-tab"
+        :class="{ active: activeTab === 'cloud' }"
+        role="tab"
+        :aria-selected="activeTab === 'cloud'"
+        data-testid="tab-cloud"
+        @click="emit('change-tab', 'cloud')"
+      >
+        <SvgIcon name="cloud" :size="16" />
+        <span class="tab-label">云同步</span>
+      </button>
     </nav>
 
     <div class="status-section">
