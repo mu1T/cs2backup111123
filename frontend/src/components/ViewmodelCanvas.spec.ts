@@ -238,4 +238,42 @@ describe('ViewmodelCanvas', () => {
     await wrapper.setProps({ showCrosshair: false })
     expect((canvas.element as HTMLCanvasElement).style.display).toBe('none')
   })
+
+  it('tracks left-hand calibration state across toggles and preserves stretched projection & FOV HUD', async () => {
+    const mock = createMockSceneFactory()
+    const wrapper = mount(ViewmodelCanvas, {
+      props: {
+        viewmodel: makeViewmodel({ fov: 68, offset_x: 2.5, left_handed: true }),
+        aspectMode: '4:3-stretched',
+        ghostViewmodel: makeViewmodel({ fov: 60, offset_x: 1.0, left_handed: false }),
+        showGhost: true,
+        sceneFactory: mock.factory,
+      },
+    })
+
+    const viewport = wrapper.find('.vm-viewport')
+    const stageEl = wrapper.find('.vm-stage').element as HTMLElement
+
+    expect(viewport.attributes('data-left-handed')).toBe('true')
+    expect(mock.getOptions()?.initialState.viewmodel.left_handed).toBe(true)
+    expect(mock.getOptions()?.initialState.ghostViewmodel?.left_handed).toBe(false)
+    expect(parseFloat(stageEl.style.width)).toBeCloseTo(75, 2)
+    expect(stageEl.style.transform).toContain('scaleX(1.333333)')
+    expect(wrapper.text()).toContain('VFOV 53.7°')
+    expect(wrapper.text()).toContain('HFOV 68.0°')
+    expect(wrapper.find('.vm-chip-ghost').exists()).toBe(true)
+
+    // Switch back to right-handed: HUD FOV and stretched stage transform stay invariant
+    await wrapper.setProps({
+      viewmodel: makeViewmodel({ fov: 68, offset_x: 2.5, left_handed: false }),
+    })
+    await nextTick()
+
+    expect(viewport.attributes('data-left-handed')).toBe('false')
+    const lastCall = mock.update.mock.calls[mock.update.mock.calls.length - 1][0]
+    expect(lastCall.viewmodel.left_handed).toBe(false)
+    expect(stageEl.style.transform).toContain('scaleX(1.333333)')
+    expect(wrapper.text()).toContain('VFOV 53.7°')
+    expect(wrapper.text()).toContain('HFOV 68.0°')
+  })
 })

@@ -1,0 +1,34 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+
+PackageIdentifier: mu1T.CS2Backup
+PackageVersion: 2.5.0
+PackageLocale: en-US
+Publisher: mu1T
+PublisherUrl: https://github.com/mu1T/cs2backup111123
+PublisherSupportUrl: https://github.com/mu1T/cs2backup111123/issues
+PackageName: CS2 Config Backup & Sync
+PackageUrl: https://github.com/mu1T/cs2backup111123
+License: MIT
+LicenseUrl: https://github.com/mu1T/cs2backup111123/blob/main/LICENSE
+Copyright: Copyright (c) 2026 mu1T
+ShortDescription: Portable desktop tool for CS2 config backup, selective restore, viewmodel/crosshair editing, and LAN/WebDAV sync.
+Description: |-
+  Single-executable Windows desktop app for managing Counter-Strike 2 personal configs:
+  multi-account backup and selective restore with SHA-256 snapshot verification,
+  scene profiles, smurf config cloning, temporary netcafe mode, external CFG cherry-pick importer,
+  1:1 3D viewmodel & pixel crosshair workshops, CodeMirror CFG editor, demo cleanup,
+  LAN QR streaming share, and DPAPI-encrypted WebDAV incremental snapshot sync.
+Moniker: cs2backup
+Tags:
+  - cs2
+  - counter-strike-2
+  - config
+  - backup
+  - sync
+  - webdav
+  - crosshair
+  - viewmodel
+  - steam
+ReleaseNotesUrl: https://github.com/mu1T/cs2backup111123/releases/tag/v2.5.0
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

@@ -6,6 +6,7 @@ import {
   ASPECT_MODES,
   VIEWMODEL_WEAPONS,
   clampViewmodel,
+  computeGhostViewmodelTransform,
   computeVFOV,
   computeViewmodelCameraOffset,
   type AspectModeKey,
@@ -417,19 +418,28 @@ function buildFallbackAk47AndArms(): THREE.Group {
   return group
 }
 
-function disposeMaterial(mat: THREE.Material, sharedSkip?: Set<THREE.Material>): void {
-  if (sharedSkip?.has(mat)) return
+function disposeMaterial(
+  mat: THREE.Material,
+  sharedSkip?: Set<THREE.Material>,
+  disposedMaterials?: Set<THREE.Material>,
+  disposedTextures?: Set<THREE.Texture>,
+): void {
+  if (sharedSkip?.has(mat) || disposedMaterials?.has(mat)) return
+  disposedMaterials?.add(mat)
   const record = mat as unknown as Record<string, unknown>
   for (const key of TEXTURE_KEYS) {
-    const tex = record[key]
-    if (tex && typeof (tex as THREE.Texture).dispose === 'function') {
-      ;(tex as THREE.Texture).dispose()
+    const tex = record[key] as THREE.Texture | undefined
+    if (tex && typeof tex.dispose === 'function' && !disposedTextures?.has(tex)) {
+      disposedTextures?.add(tex)
+      tex.dispose()
     }
   }
   mat.dispose()
 }
 
 function disposeObject3D(root: THREE.Object3D, sharedSkip?: Set<THREE.Material>): void {
+  const disposedMaterials = new Set<THREE.Material>()
+  const disposedTextures = new Set<THREE.Texture>()
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh
     if (mesh.geometry && typeof mesh.geometry.dispose === 'function') {
@@ -437,11 +447,49 @@ function disposeObject3D(root: THREE.Object3D, sharedSkip?: Set<THREE.Material>)
     }
     if (mesh.material) {
       if (Array.isArray(mesh.material)) {
-        for (const mat of mesh.material) disposeMaterial(mat, sharedSkip)
+        for (const mat of mesh.material) {
+          disposeMaterial(mat, sharedSkip, disposedMaterials, disposedTextures)
+        }
       } else {
-        disposeMaterial(mesh.material, sharedSkip)
+        disposeMaterial(mesh.material, sharedSkip, disposedMaterials, disposedTextures)
       }
     }
+  })
+}
+
+/**
+ * 复用主枪 GLB 的同名 PBR 材质给精简去重后的弹匣 GLB：
+ * 若弹匣材质未内嵌贴图（无 `map`），直接共享主枪已调校好的同名材质，避免重复存储与重复上传显存。
+ */
+function bindSharedWeaponMaterials(magRoot: THREE.Object3D, weaponRoot: THREE.Object3D): void {
+  const weaponMaterials = new Map<string, THREE.Material>()
+  weaponRoot.traverse((obj) => {
+    const mesh = obj as THREE.Mesh
+    if (!mesh.isMesh || !mesh.material) return
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+    for (const mat of mats) {
+      if (mat.name && (mat as THREE.MeshStandardMaterial).map) {
+        weaponMaterials.set(mat.name, mat)
+      }
+    }
+  })
+  if (weaponMaterials.size === 0) return
+
+  magRoot.traverse((obj) => {
+    const mesh = obj as THREE.Mesh
+    if (!mesh.isMesh || !mesh.material) return
+    const replaceIfStub = (mat: THREE.Material): THREE.Material => {
+      const std = mat as THREE.MeshStandardMaterial
+      if (!std.map && mat.name && weaponMaterials.has(mat.name)) {
+        const shared = weaponMaterials.get(mat.name)!
+        mat.dispose()
+        return shared
+      }
+      return mat
+    }
+    mesh.material = Array.isArray(mesh.material)
+      ? mesh.material.map(replaceIfStub)
+      : replaceIfStub(mesh.material)
   })
 }
 
@@ -449,12 +497,17 @@ function setDoubleSideForMirror(
   root: THREE.Object3D,
   mirrored: boolean,
   originalSides: WeakMap<THREE.Material, THREE.Side>,
+  originalNormalScaleY: WeakMap<THREE.Material, number>,
 ): void {
+  const visited = new Set<THREE.Material>()
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh
     if (!mesh.isMesh || !mesh.material) return
     const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
     for (const mat of mats) {
+      if (visited.has(mat)) continue
+      visited.add(mat)
+
       if (!originalSides.has(mat)) {
         originalSides.set(mat, mat.side)
       }
@@ -462,6 +515,17 @@ function setDoubleSideForMirror(
       if (mat.side !== nextSide) {
         mat.side = nextSide
         mat.needsUpdate = true
+      }
+
+      // 左手 X 轴镜像（det = -1）会使带顶点 TANGENT 的网格在着色器中 cross(N, T) 得到的副切线反向；
+      // 按镜像符号翻转 normalScale.y，使左手模式的法线贴图光影与右手保持严格镜像一致。
+      const std = mat as THREE.MeshStandardMaterial
+      if (std.normalMap && std.normalScale) {
+        if (!originalNormalScaleY.has(mat)) {
+          originalNormalScaleY.set(mat, std.normalScale.y)
+        }
+        const baseY = originalNormalScaleY.get(mat) ?? 1
+        std.normalScale.y = mirrored ? -baseY : baseY
       }
     }
   })
@@ -547,6 +611,7 @@ export function createViewmodelSceneController(options: ViewmodelSceneOptions): 
   })
   const sharedMaterials = new Set<THREE.Material>([ghostMaterial])
   const originalSides = new WeakMap<THREE.Material, THREE.Side>()
+  const originalNormalScaleY = new WeakMap<THREE.Material, number>()
 
   const setStatus = (next: ViewmodelSceneStatus, detail?: string) => {
     if (disposed) return
@@ -578,26 +643,32 @@ export function createViewmodelSceneController(options: ViewmodelSceneOptions): 
     camera.aspect = spec.gameRatio
     camera.updateProjectionMatrix()
 
-    const offset = computeViewmodelCameraOffset(vm)
+    const weaponSpec = resolveWeaponSpec(currentState.weaponId)
+    const offset = computeViewmodelCameraOffset(vm, true, weaponSpec.calibration.scale)
     vmOffsetGroup.position.set(offset.x, offset.y, offset.z)
     vmOffsetGroup.scale.set(offset.scaleX, 1, 1)
-    setDoubleSideForMirror(vmOffsetGroup, offset.scaleX < 0, originalSides)
+    setDoubleSideForMirror(vmOffsetGroup, offset.scaleX < 0, originalSides, originalNormalScaleY)
 
     const ghostVm = currentState.ghostViewmodel ? clampViewmodel(currentState.ghostViewmodel) : null
     const showGhost = Boolean(currentState.showGhost && ghostVm)
     ghostOffsetGroup.visible = showGhost
     if (showGhost && ghostVm) {
-      const ghostOffset = computeViewmodelCameraOffset(ghostVm)
-      const ghostVfov = computeVFOV(ghostVm.fov)
-      // 当 A/B 对比双方 FOV 不同时，按透视正切比补偿虚影相对屏幕占比
-      const fovScale =
-        Math.tan((vfov * DEG_TO_RAD) / 2) / Math.tan((ghostVfov * DEG_TO_RAD) / 2)
-      ghostOffsetGroup.position.set(
-        ghostOffset.x * fovScale,
-        ghostOffset.y * fovScale,
-        ghostOffset.z * fovScale,
+      const ghostTransform = computeGhostViewmodelTransform(
+        vm,
+        ghostVm,
+        true,
+        weaponSpec.calibration.scale,
       )
-      ghostOffsetGroup.scale.set(ghostOffset.scaleX * fovScale, fovScale, fovScale)
+      ghostOffsetGroup.position.set(
+        ghostTransform.position.x,
+        ghostTransform.position.y,
+        ghostTransform.position.z,
+      )
+      ghostOffsetGroup.scale.set(
+        ghostTransform.scale.x,
+        ghostTransform.scale.y,
+        ghostTransform.scale.z,
+      )
     }
 
     scheduleRender()
@@ -704,6 +775,7 @@ export function createViewmodelSceneController(options: ViewmodelSceneOptions): 
       vmRoot.add(akRoot)
 
       tuneMaterials(magRoot)
+      bindSharedWeaponMaterials(magRoot, akRoot)
       vmRoot.add(magRoot)
 
       applyIdlePose(poseData, armsRoot, akRoot, magRoot, clipBone, bindCache)

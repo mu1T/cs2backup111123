@@ -261,6 +261,7 @@ onUnmounted(() => {
     :data-aspect-mode="aspectMode"
     :data-background="backgroundId"
     :data-status="sceneStatus"
+    :data-left-handed="clampedVm.left_handed ? 'true' : 'false'"
   >
     <!-- 逻辑 R_game 视口：黑边模式居中留黑，拉伸模式投影后图像空间 scaleX(S_x) -->
     <div class="vm-stage" :style="stageStyle">

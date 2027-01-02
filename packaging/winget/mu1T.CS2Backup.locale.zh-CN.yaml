@@ -1,0 +1,29 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.locale.1.6.0.schema.json
+
+PackageIdentifier: mu1T.CS2Backup
+PackageVersion: 2.5.0
+PackageLocale: zh-CN
+Publisher: mu1T
+PublisherUrl: https://github.com/mu1T/cs2backup111123
+PublisherSupportUrl: https://github.com/mu1T/cs2backup111123/issues
+PackageName: CS2 个人配置备份工具
+PackageUrl: https://github.com/mu1T/cs2backup111123
+License: MIT
+LicenseUrl: https://github.com/mu1T/cs2backup111123/blob/main/LICENSE
+Copyright: Copyright (c) 2026 mu1T
+ShortDescription: 单文件 CS2 个人配置备份、选择性还原、持枪视角/准星工坊与局域网/WebDAV 云同步工具。
+Description: |-
+  专为 Counter-Strike 2 玩家设计的单文件 Windows 桌面工具，支持多账号双轨备份与 6 类选择性还原、
+  快照 SHA-256 完整性校验、多场景方案、一键克隆到小号与网吧临时模式、外部 CFG 安全精选导入、
+  1:1 持枪视角工坊与 2026 像素制准星工坊、内置 CFG 编辑器、Demo 录像清理、
+  局域网扫码流式共享以及基于 Windows DPAPI 加密的 WebDAV 增量快照云同步。
+Tags:
+  - cs2
+  - 配置备份
+  - 准星
+  - 持枪视角
+  - webdav
+  - steam
+ReleaseNotesUrl: https://github.com/mu1T/cs2backup111123/releases/tag/v2.5.0
+ManifestType: locale
+ManifestVersion: 1.6.0

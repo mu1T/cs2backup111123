@@ -1,16 +1,20 @@
 import { describe, expect, it } from 'vitest'
 import {
+  AK47_CALIBRATION,
   ASPECT_MODES,
   VIEWMODEL_LIMITS,
   VIEWMODEL_MAP_BACKGROUNDS,
   VIEWMODEL_WEAPONS,
   clampViewmodel,
+  computeGhostViewmodelTransform,
   computeHFOV,
   computeStretchFactor,
   computeVFOV,
   computeViewmodelCameraOffset,
   generateViewmodelAutoexecBlock,
   inferAspectModeFromResolution,
+  type AspectModeKey,
+  type ViewmodelParams,
 } from './viewmodelProjection'
 
 describe('viewmodelProjection - Hor+ FOV & aspect stretch', () => {
@@ -169,6 +173,120 @@ describe('viewmodelProjection - camera offset & left-hand mirror', () => {
     expect(offset.x).toBeCloseTo(-0.0508, 6)
     expect(offset.y).toBe(0)
     expect(offset.z).toBe(0)
+  })
+
+  it('mirrors calibrated AK-47 anchor & full offset_x range symmetrically across X=0 in NDC', () => {
+    const DEG_TO_RAD = Math.PI / 180
+    const anchor = AK47_CALIBRATION.basePos
+    const projectPoint = (vm: ViewmodelParams, mode: AspectModeKey) => {
+      const off = computeViewmodelCameraOffset(vm, true, AK47_CALIBRATION.scale)
+      const wx = off.scaleX * anchor.x + off.x
+      const wy = anchor.y + off.y
+      const wz = anchor.z + off.z
+      const vfov = computeVFOV(clampViewmodel(vm).fov)
+      const tanHalfV = Math.tan((vfov * DEG_TO_RAD) / 2)
+      const ratio = ASPECT_MODES[mode].gameRatio
+      return {
+        wx,
+        wy,
+        wz,
+        ndcX: wx / (-wz * ratio * tanHalfV),
+        ndcY: wy / (-wz * tanHalfV),
+      }
+    }
+
+    const offsetXSamples = [-2.0, -1.0, 0, 1.0, 2.5]
+    const modes: AspectModeKey[] = [
+      '16:9-native',
+      '4:3-stretched',
+      '4:3-blackbars',
+      '16:10-stretched',
+      '16:10-blackbars',
+    ]
+
+    for (const ox of offsetXSamples) {
+      const rightVm: ViewmodelParams = {
+        fov: 68,
+        offset_x: ox,
+        offset_y: 1.5,
+        offset_z: -1.5,
+        left_handed: false,
+      }
+      const leftVm: ViewmodelParams = { ...rightVm, left_handed: true }
+
+      for (const mode of modes) {
+        const right = projectPoint(rightVm, mode)
+        const left = projectPoint(leftVm, mode)
+
+        // Exact horizontal mirror in camera space and projected NDC across all aspect ratios
+        expect(left.wx).toBeCloseTo(-right.wx, 6)
+        expect(left.wy).toBeCloseTo(right.wy, 6)
+        expect(left.wz).toBeCloseTo(right.wz, 6)
+        expect(left.ndcX).toBeCloseTo(-right.ndcX, 6)
+        expect(left.ndcY).toBeCloseTo(right.ndcY, 6)
+      }
+    }
+
+    // Increasing offset_x in left-hand mode moves outward (more negative X), matching CS2 behavior
+    const leftInward = projectPoint(
+      { fov: 68, offset_x: -2.0, offset_y: 0, offset_z: -1.5, left_handed: true },
+      '16:9-native',
+    )
+    const leftOutward = projectPoint(
+      { fov: 68, offset_x: 2.5, offset_y: 0, offset_z: -1.5, left_handed: true },
+      '16:9-native',
+    )
+    expect(leftOutward.wx).toBeLessThan(leftInward.wx)
+    expect(leftOutward.ndcX).toBeLessThan(leftInward.ndcX)
+  })
+
+  it('computes A/B ghost FOV compensation without cancelling in Z for same-hand and cross-hand pairs', () => {
+    const DEG_TO_RAD = Math.PI / 180
+    const anchor = AK47_CALIBRATION.basePos
+    const gameRatio = ASPECT_MODES['4:3-stretched'].gameRatio
+
+    const cases: Array<{ primary: ViewmodelParams; ghost: ViewmodelParams }> = [
+      {
+        primary: { fov: 68, offset_x: 2.5, offset_y: 0, offset_z: -1.5, left_handed: false },
+        ghost: { fov: 54, offset_x: 2.5, offset_y: 0, offset_z: -1.5, left_handed: false },
+      },
+      {
+        primary: { fov: 68, offset_x: 2.5, offset_y: 1.0, offset_z: -1.5, left_handed: false },
+        ghost: { fov: 60, offset_x: 1.5, offset_y: -1.0, offset_z: -2.0, left_handed: true },
+      },
+      {
+        primary: { fov: 54, offset_x: -2.0, offset_y: 2.0, offset_z: 1.0, left_handed: true },
+        ghost: { fov: 68, offset_x: 2.5, offset_y: 0.0, offset_z: -1.5, left_handed: false },
+      },
+    ]
+
+    for (const { primary, ghost } of cases) {
+      const tr = computeGhostViewmodelTransform(primary, ghost, true, AK47_CALIBRATION.scale)
+
+      // Z scale must stay 1 so fovScale does not cancel under perspective division
+      expect(tr.scale.z).toBe(1)
+      expect(tr.scaleX).toBe(ghost.left_handed ? -1 : 1)
+
+      // Projected through primary camera using ghost transform
+      const gx = tr.scale.x * anchor.x + tr.position.x
+      const gy = tr.scale.y * anchor.y + tr.position.y
+      const gz = tr.scale.z * anchor.z + tr.position.z
+      const tanPrimary = Math.tan((computeVFOV(primary.fov) * DEG_TO_RAD) / 2)
+      const ghostNdcThroughPrimaryX = gx / (-gz * gameRatio * tanPrimary)
+      const ghostNdcThroughPrimaryY = gy / (-gz * tanPrimary)
+
+      // Ground truth: projected natively through ghost's own camera FOV
+      const nativeOff = computeViewmodelCameraOffset(ghost, true, AK47_CALIBRATION.scale)
+      const nx = nativeOff.scaleX * anchor.x + nativeOff.x
+      const ny = anchor.y + nativeOff.y
+      const nz = anchor.z + nativeOff.z
+      const tanGhost = Math.tan((computeVFOV(ghost.fov) * DEG_TO_RAD) / 2)
+      const expectedNdcX = nx / (-nz * gameRatio * tanGhost)
+      const expectedNdcY = ny / (-nz * tanGhost)
+
+      expect(ghostNdcThroughPrimaryX).toBeCloseTo(expectedNdcX, 6)
+      expect(ghostNdcThroughPrimaryY).toBeCloseTo(expectedNdcY, 6)
+    }
   })
 })
 

@@ -1,0 +1,35 @@
+{
+  "$schema": "https://raw.githubusercontent.com/ScoopInstaller/Scoop/master/schema.json",
+  "version": "2.5.0",
+  "description": "Portable CS2 personal config backup, selective restore, viewmodel/crosshair workshop, and LAN/WebDAV sync tool",
+  "homepage": "https://github.com/mu1T/cs2backup111123",
+  "license": "MIT",
+  "notes": [
+    "Release template: before publishing v2.5.0, replace the placeholder hash with the SHA-256 from SHA256SUMS.txt on GitHub Releases.",
+    "Backups and app settings are stored locally and never upload Steam credentials."
+  ],
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/mu1T/cs2backup111123/releases/download/v2.5.0/cs2backup.exe",
+      "hash": "REPLACE_WITH_SHA256_FROM_RELEASE_SHA256SUMS_TXT"
+    }
+  },
+  "bin": "cs2backup.exe",
+  "shortcuts": [
+    [
+      "cs2backup.exe",
+      "CS2 Config Backup & Sync"
+    ]
+  ],
+  "checkver": "github",
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/mu1T/cs2backup111123/releases/download/v$version/cs2backup.exe",
+        "hash": {
+          "url": "$baseurl/SHA256SUMS.txt"
+        }
+      }
+    }
+  }
+}

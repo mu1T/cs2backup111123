@@ -191,6 +191,53 @@ export function computeViewmodelCameraOffset(
   }
 }
 
+export interface GhostViewmodelTransform {
+  position: { x: number; y: number; z: number }
+  scale: { x: number; y: number; z: number }
+  fovScale: number
+  scaleX: 1 | -1
+}
+
+/**
+ * 计算 A/B 虚影在主视角相机（位于原点，垂直视角 `primaryVm.fov`）下的补偿变换：
+ * - 当对比双方 `fov` 不同时，仅按正切比 `fovScale = tan(primaryVfov/2) / tan(ghostVfov/2)`
+ *   缩放 X/Y 轴（位置与缩放），保持 Z 轴比例为 1，避免三轴等比缩放导致中心投影下 `fovScale` 互相抵消。
+ * - 支持同手或左右手交叉对比（`scale.x = ghostOffset.scaleX * fovScale`）。
+ */
+export function computeGhostViewmodelTransform(
+  primaryVm: ViewmodelParams,
+  ghostVm: ViewmodelParams,
+  leftHandFlipX = true,
+  scale: { kx: number; ky: number; kz: number } = {
+    kx: SOURCE_UNIT_TO_METERS,
+    ky: SOURCE_UNIT_TO_METERS,
+    kz: SOURCE_UNIT_TO_METERS,
+  },
+): GhostViewmodelTransform {
+  const clampedPrimary = clampViewmodel(primaryVm)
+  const clampedGhost = clampViewmodel(ghostVm)
+  const primaryVfov = computeVFOV(clampedPrimary.fov)
+  const ghostVfov = computeVFOV(clampedGhost.fov)
+  const fovScale =
+    Math.tan((primaryVfov * DEG_TO_RAD) / 2) / Math.tan((ghostVfov * DEG_TO_RAD) / 2)
+  const ghostOffset = computeViewmodelCameraOffset(clampedGhost, leftHandFlipX, scale)
+  const normalizeZero = (v: number) => (v === 0 ? 0 : v)
+  return {
+    position: {
+      x: normalizeZero(ghostOffset.x * fovScale),
+      y: normalizeZero(ghostOffset.y * fovScale),
+      z: normalizeZero(ghostOffset.z),
+    },
+    scale: {
+      x: normalizeZero(ghostOffset.scaleX * fovScale),
+      y: normalizeZero(fovScale),
+      z: 1,
+    },
+    fovScale,
+    scaleX: ghostOffset.scaleX,
+  }
+}
+
 /**
  * 返回指定纵横比模式下的图像空间 X 轴拉伸系数 S_x。
  */
