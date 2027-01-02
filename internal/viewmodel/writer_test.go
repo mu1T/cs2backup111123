@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"cs2backup/internal/testutil"
 )
 
 func TestRenderManagedBlock_NormalizesAndPlacesPresetPosZeroFirst(t *testing.T) {
@@ -250,7 +252,7 @@ func TestWriteToAutoexecText_CommentsScatteredLinesAndPreservesCrosshairBlock(t 
 }
 
 func TestWriteAutoexecFile_CreatesParentDirsAndUpdatesAtomically(t *testing.T) {
-	tmp := t.TempDir()
+	tmp := testutil.TempDir(t)
 	autoexecPath := filepath.Join(tmp, "game", "csgo", "cfg", "autoexec.cfg")
 
 	vm := Viewmodel{
@@ -325,7 +327,7 @@ func TestWriteAutoexecFile_CreatesParentDirsAndUpdatesAtomically(t *testing.T) {
 }
 
 func TestExportStandaloneFile_CreatesParentDirsAndWritesCFG(t *testing.T) {
-	tmp := t.TempDir()
+	tmp := testutil.TempDir(t)
 	targetPath := filepath.Join(tmp, "exports", "nested", "viewmodel.cfg")
 
 	vm := Viewmodel{

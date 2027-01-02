@@ -20,7 +20,7 @@ import (
 // 撞上，而且频率不低（本机实测 internal/app 约一半）。
 //
 // 这个窗口只有几毫秒，重试几次就过去了。
-func TempDir(t *testing.T) string {
+func TempDir(t testing.TB) string {
 	t.Helper()
 
 	dir, err := os.MkdirTemp("", sanitize(t.Name()))

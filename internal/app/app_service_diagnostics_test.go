@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"cs2backup/internal/logger"
 	"cs2backup/internal/testutil"
 )
 
@@ -154,5 +155,92 @@ func TestAppServiceCheckForUpdatesAndOpenReleasePage(t *testing.T) {
 
 	if _, err := os.Stat(filepath.Join(tmp, "appconfig", "logs", "app.log")); err != nil {
 		t.Fatalf("expected rotating log file on disk: %v", err)
+	}
+}
+
+// TestDiagnosticRedactionContract verifies that every real LAN PIN, Steam switch,
+// AutoLoginUser, loginusers.vdf, user-path, Steam64, and token log format is completely
+// scrubbed across both structured JSON and rotating plain-text logs while keeping all
+// exported JSON files strictly valid.
+func TestDiagnosticRedactionContract(t *testing.T) {
+	tmp := testutil.TempDir(t)
+	svc := NewAppServiceWithConfigDir(filepath.Join(tmp, "appconfig"))
+
+	svc.LogSuccess("局域网共享服务已启动: http://192.168.1.5:18080 (PIN: 112233, 保护: true)")
+	svc.LogSuccess("已开启局域网 PIN 码保护: 223344")
+	svc.LogSuccess("已重新生成局域网访问 PIN 码: 334455")
+	svc.LogInfo("正在切换 Steam 登录账号至 [alice_secret]并启动 CS2（国服）...")
+	svc.LogError("切换 Steam 账号失败 [bob_secret]: access denied at C:\\Users\\DeltaUser\\Steam")
+	svc.LogSuccessDetail("steam", "charlie_secret",
+		"成功切换 Steam 账号至 [charlie_secret]，Steam 客户端正在启动",
+		[]logger.LogChange{
+			{
+				Kind:     "kv",
+				Action:   "set",
+				Key:      `HKCU\Software\Valve\Steam\AutoLoginUser`,
+				OldValue: "old_secret_acct",
+				NewValue: "charlie_secret",
+			},
+			{
+				Kind:     "kv",
+				Action:   "replace",
+				Key:      "loginusers.vdf[charlie_secret].MostRecent",
+				OldValue: "0",
+				NewValue: "1",
+			},
+		},
+	)
+	svc.LogInfo("debug /home/foxtrot_user 76561198376490947 Bearer superSecretJwt999 token=querySecretToken888")
+
+	outZip := filepath.Join(tmp, "diag_contract.zip")
+	svc.SetSaveFilePicker(func(title, defaultFilename, filterDisplay, filterPattern string) (string, error) {
+		return outZip, nil
+	})
+	saved, err := svc.ExportDiagnosticBundle()
+	if err != nil {
+		t.Fatalf("ExportDiagnosticBundle: %v", err)
+	}
+
+	zr, err := zip.OpenReader(saved)
+	if err != nil {
+		t.Fatalf("open diagnostic zip: %v", err)
+	}
+	defer zr.Close()
+
+	secrets := []string{
+		"112233", "223344", "334455",
+		"alice_secret", "bob_secret", "charlie_secret", "old_secret_acct",
+		"DeltaUser", "foxtrot_user",
+		"76561198376490947",
+		"superSecretJwt999", "querySecretToken888",
+	}
+
+	jsonCount := 0
+	for _, f := range zr.File {
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatalf("open %s: %v", f.Name, err)
+		}
+		raw, err := io.ReadAll(rc)
+		_ = rc.Close()
+		if err != nil {
+			t.Fatalf("read %s: %v", f.Name, err)
+		}
+		content := string(raw)
+
+		if strings.HasSuffix(f.Name, ".json") {
+			jsonCount++
+			if !json.Valid(raw) {
+				t.Errorf("exported %s is invalid JSON after redaction:\n%s", f.Name, content)
+			}
+		}
+		for _, secret := range secrets {
+			if strings.Contains(content, secret) {
+				t.Errorf("secret %q leaked in %s:\n%s", secret, f.Name, content)
+			}
+		}
+	}
+	if jsonCount < 4 {
+		t.Fatalf("expected at least 4 JSON files validated in diagnostic bundle, got %d", jsonCount)
 	}
 }

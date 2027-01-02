@@ -11,21 +11,25 @@ import (
 )
 
 // TestExportedDeleteFunctionsGuardSymlinks enforces the mechanical safety invariant:
-// every exported Delete* function under internal/{backup,lan,app} that calls
-// os.Remove or os.RemoveAll directly must inspect the target via os.Lstat or
-// atomicfile.LstatNoSymlink (never blindly following symlinks/junctions).
+// every exported Delete* or Fix* function under internal/{backup,lan,app,vcfg,video}
+// that calls os.Remove or os.RemoveAll directly must inspect the target via os.Lstat
+// or atomicfile.LstatNoSymlink (never blindly following symlinks/junctions).
 func TestExportedDeleteFunctionsGuardSymlinks(t *testing.T) {
 	internalRoot := filepath.Clean("..")
 	dirs := []string{
 		filepath.Join(internalRoot, "backup"),
 		filepath.Join(internalRoot, "lan"),
 		filepath.Join(internalRoot, "app"),
+		filepath.Join(internalRoot, "vcfg"),
+		filepath.Join(internalRoot, "video"),
 	}
 
 	fset := token.NewFileSet()
 	checked := 0
+	checkedByDir := make(map[string]int)
 
 	for _, dir := range dirs {
+		dirKey := filepath.Base(dir)
 		err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return walkErr
@@ -40,7 +44,7 @@ func TestExportedDeleteFunctionsGuardSymlinks(t *testing.T) {
 
 			for _, decl := range file.Decls {
 				fn, ok := decl.(*ast.FuncDecl)
-				if !ok || fn.Body == nil || !strings.HasPrefix(fn.Name.Name, "Delete") {
+				if !ok || fn.Body == nil || (!strings.HasPrefix(fn.Name.Name, "Delete") && !strings.HasPrefix(fn.Name.Name, "Fix")) {
 					continue
 				}
 
@@ -71,6 +75,7 @@ func TestExportedDeleteFunctionsGuardSymlinks(t *testing.T) {
 
 				if hasRemove {
 					checked++
+					checkedByDir[dirKey]++
 					if !hasLstatGuard {
 						pos := fset.Position(fn.Pos())
 						t.Errorf("%s:%d: exported %s calls os.Remove/RemoveAll without os.Lstat or atomicfile.LstatNoSymlink guard",
@@ -86,6 +91,11 @@ func TestExportedDeleteFunctionsGuardSymlinks(t *testing.T) {
 	}
 
 	if checked == 0 {
-		t.Fatal("expected at least one exported Delete* function calling os.Remove/RemoveAll to be verified")
+		t.Fatal("expected at least one exported Delete*/Fix* function calling os.Remove/RemoveAll to be verified")
+	}
+	for _, mustCover := range []string{"backup", "vcfg", "video"} {
+		if checkedByDir[mustCover] == 0 {
+			t.Errorf("expected at least one checked Delete*/Fix* function in internal/%s, got 0", mustCover)
+		}
 	}
 }

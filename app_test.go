@@ -448,6 +448,11 @@ func TestApp_SwitchSteamAccountAndConfigTextEditing(t *testing.T) {
 	_ = app.SetSteamPath(steamDir)
 	_ = app.SetBackupPath(backupDir)
 
+	restoreCS2 := steam.SetCS2RunningCheckerForTesting(func() (bool, error) {
+		return false, nil
+	})
+	defer restoreCS2()
+
 	restoreStarter := steam.SetProcessStarterForTesting(func(p string, args ...string) error {
 		return nil
 	})

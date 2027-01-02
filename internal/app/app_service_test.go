@@ -923,6 +923,11 @@ func TestAppService_SwitchSteamAccount(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(steamPath, "config", "loginusers.vdf"), []byte(vdfContent), 0644)
 	_ = appSvc.SetSteamPath(steamPath)
 
+	restoreCS2 := steam.SetCS2RunningCheckerForTesting(func() (bool, error) {
+		return false, nil
+	})
+	defer restoreCS2()
+
 	restoreStarter := steam.SetProcessStarterForTesting(func(p string, args ...string) error {
 		return nil
 	})

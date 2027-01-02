@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"cs2backup/internal/testutil"
 )
 
 func TestBuiltinPresetsIncludeOfficialAndProWithValidValues(t *testing.T) {
@@ -82,7 +84,7 @@ func TestBuiltinPresetsIncludeOfficialAndProWithValidValues(t *testing.T) {
 
 func newTestPresetStore(t *testing.T) (*PresetStore, string) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "config", "viewmodel_presets.json")
+	path := filepath.Join(testutil.TempDir(t), "config", "viewmodel_presets.json")
 	store, err := NewPresetStore(path)
 	if err != nil {
 		t.Fatalf("NewPresetStore(%q) failed: %v", path, err)
@@ -114,7 +116,7 @@ func TestPresetStoreListDefaultsAndFallbackOnMissingOrCorruptFile(t *testing.T) 
 	})
 
 	t.Run("empty file falls back gracefully", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "viewmodel_presets.json")
+		path := filepath.Join(testutil.TempDir(t), "viewmodel_presets.json")
 		if err := os.WriteFile(path, []byte("   \n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -132,7 +134,7 @@ func TestPresetStoreListDefaultsAndFallbackOnMissingOrCorruptFile(t *testing.T) 
 	})
 
 	t.Run("corrupt JSON falls back gracefully", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "viewmodel_presets.json")
+		path := filepath.Join(testutil.TempDir(t), "viewmodel_presets.json")
 		if err := os.WriteFile(path, []byte("{corrupt json"), 0o644); err != nil {
 			t.Fatal(err)
 		}

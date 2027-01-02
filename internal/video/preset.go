@@ -271,7 +271,13 @@ func (pm *PresetManager) DeletePreset(presetID string) error {
 	}
 
 	targetFile := m.Presets[idx].FilePath
-	_ = os.Remove(targetFile)
+	if targetFile != "" {
+		if absTarget, _, err := atomicfile.ResolveSingleChild(pm.dir, targetFile); err == nil {
+			if _, err := atomicfile.LstatNoSymlink(absTarget); err == nil {
+				_ = os.Remove(absTarget)
+			}
+		}
+	}
 
 	m.Presets = append(m.Presets[:idx], m.Presets[idx+1:]...)
 

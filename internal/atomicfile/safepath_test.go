@@ -7,10 +7,12 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"cs2backup/internal/testutil"
 )
 
 func TestResolveSingleChild(t *testing.T) {
-	base := t.TempDir()
+	base := testutil.TempDir(t)
 
 	// Bare single-segment name
 	absTarget, rel, err := ResolveSingleChild(base, "remote_20261227_010000")
@@ -53,7 +55,7 @@ func TestResolveSingleChild(t *testing.T) {
 }
 
 func TestLstatNoSymlink_RejectsLinkAndAllowsRegular(t *testing.T) {
-	root := t.TempDir()
+	root := testutil.TempDir(t)
 	realDir := filepath.Join(root, "real")
 	if err := os.MkdirAll(realDir, 0755); err != nil {
 		t.Fatal(err)

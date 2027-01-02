@@ -136,6 +136,9 @@ func TestSwitchSteamAccount_Lifecycle(t *testing.T) {
 	}
 
 	// Save and restore hooks
+	restoreCS2 := SetCS2RunningCheckerForTesting(func() (bool, error) { return false, nil })
+	defer restoreCS2()
+
 	origChecker := runningChecker
 	origShutdowner := steamShutdowner
 	origRegistry := registrySetter
@@ -207,6 +210,9 @@ func TestSwitchSteamAccount_SteamNotRunning(t *testing.T) {
 	vdfPath := filepath.Join(configDir, "loginusers.vdf")
 	_ = os.WriteFile(vdfPath, []byte(sampleSwitchUsersVDF), 0644)
 	_ = os.WriteFile(filepath.Join(tempDir, "steam.exe"), []byte("fake-steam"), 0755)
+
+	restoreCS2 := SetCS2RunningCheckerForTesting(func() (bool, error) { return false, nil })
+	defer restoreCS2()
 
 	origChecker := runningChecker
 	origShutdowner := steamShutdowner
@@ -297,6 +303,9 @@ func TestSwitchSteamAccount_ValidationErrors(t *testing.T) {
 	if err := SwitchSteamAccount("dummy", ""); err == nil {
 		t.Error("expected error for empty accountName, got nil")
 	}
+
+	restoreCS2 := SetCS2RunningCheckerForTesting(func() (bool, error) { return false, nil })
+	defer restoreCS2()
 
 	origChecker := runningChecker
 	origShutdowner := steamShutdowner

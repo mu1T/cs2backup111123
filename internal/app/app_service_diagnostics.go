@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"cs2backup/internal/atomicfile"
+	"cs2backup/internal/logger"
 	"cs2backup/internal/version"
 )
 
@@ -33,13 +34,15 @@ var defaultURLOpener = func(targetURL string) error {
 }
 
 var (
-	reWinUserPath      = regexp.MustCompile(`(?i)([A-Z]:(?:\\\\|\\|/)Users(?:\\\\|\\|/))([^\\/"'\s\r\n]+)`)
-	reUnixUserPath     = regexp.MustCompile(`(/(?:Users|home)/)([^/\s"'\\\r\n]+)`)
-	reSteam64ID        = regexp.MustCompile(`\b(7656119)\d{10}\b`)
-	rePinDigits        = regexp.MustCompile(`(?i)(PIN[^\d\r\n]{0,16})\b\d{4,8}\b`)
-	reBearerToken      = regexp.MustCompile(`(?i)(Bearer\s+|token=)[A-Za-z0-9._-]{8,}`)
-	reAutoLoginUserKV  = regexp.MustCompile(`(?i)(AutoLoginUser["']?\s*[:：=]\s*["']?)([^"'\s\r\n,}]+)`)
-	reSwitchAccountLog = regexp.MustCompile(`(切换 Steam (?:登录)?账号至 \[)([^\]]+)(\])`)
+	reWinUserPath          = regexp.MustCompile(`(?i)([A-Z]:(?:\\\\|\\|/)Users(?:\\\\|\\|/))([^\\/"'\s\r\n]+)`)
+	reUnixUserPath         = regexp.MustCompile(`(/(?:Users|home)/)([^/\s"'\\\r\n]+)`)
+	reSteam64ID            = regexp.MustCompile(`\b(7656119)\d{10}\b`)
+	rePinDigits            = regexp.MustCompile(`(?i)(PIN[^\d\r\n]{0,16})\b\d{4,8}\b`)
+	reBearerToken          = regexp.MustCompile(`(?i)(Bearer\s+|token=)[A-Za-z0-9._-]{8,}`)
+	reAutoLoginUserKV      = regexp.MustCompile(`(?i)(AutoLoginUser["']?\s*[:：=]\s*["']?)([^"'\s\r\n,}]+(?:\s*->\s*[^"'\s\r\n,}]+)?)`)
+	reSwitchAccountLog     = regexp.MustCompile(`(切换 Steam (?:登录)?账号(?:至|失败) \[)([^\]]+)(\])`)
+	reSteamLogTarget       = regexp.MustCompile(`(\[steam\] \()([^)\r\n]+)(\))`)
+	reLoginUsersMostRecent = regexp.MustCompile(`(loginusers\.vdf\[)([^\]]+)(\]\.MostRecent)`)
 )
 
 // RedactSensitiveText strips OS usernames in paths, Steam64 IDs, LAN PINs, Steam login names,
@@ -52,6 +55,43 @@ func RedactSensitiveText(raw string) string {
 	out = reBearerToken.ReplaceAllString(out, "${1}REDACTED_TOKEN")
 	out = reAutoLoginUserKV.ReplaceAllString(out, "${1}REDACTED_ACCOUNT")
 	out = reSwitchAccountLog.ReplaceAllString(out, "${1}REDACTED_ACCOUNT${3}")
+	out = reSteamLogTarget.ReplaceAllString(out, "${1}REDACTED_ACCOUNT${3}")
+	out = reLoginUsersMostRecent.ReplaceAllString(out, "${1}REDACTED_ACCOUNT${3}")
+	return out
+}
+
+func sanitizeLogEntriesForDiagnostics(entries []logger.LogEntry) []logger.LogEntry {
+	out := make([]logger.LogEntry, len(entries))
+	for i, e := range entries {
+		e.Message = RedactSensitiveText(e.Message)
+		if strings.EqualFold(e.Category, "steam") && strings.TrimSpace(e.Target) != "" {
+			e.Target = "REDACTED_ACCOUNT"
+		} else {
+			e.Target = RedactSensitiveText(e.Target)
+		}
+		if len(e.Changes) > 0 {
+			changes := make([]logger.LogChange, len(e.Changes))
+			for j, c := range e.Changes {
+				isAutoLogin := strings.Contains(strings.ToLower(c.Key), "autologinuser")
+				c.Key = RedactSensitiveText(c.Key)
+				if isAutoLogin {
+					if strings.TrimSpace(c.OldValue) != "" {
+						c.OldValue = "REDACTED_ACCOUNT"
+					}
+					if strings.TrimSpace(c.NewValue) != "" {
+						c.NewValue = "REDACTED_ACCOUNT"
+					}
+				} else {
+					c.OldValue = RedactSensitiveText(c.OldValue)
+					c.NewValue = RedactSensitiveText(c.NewValue)
+				}
+				c.Note = RedactSensitiveText(c.Note)
+				changes[j] = c
+			}
+			e.Changes = changes
+		}
+		out[i] = e
+	}
 	return out
 }
 
@@ -191,7 +231,7 @@ func (s *AppService) ExportDiagnosticBundle() (string, error) {
 	}
 
 	if logBuf != nil {
-		if err := addJSON("logs/memory_logs.json", logBuf.GetAll()); err != nil {
+		if err := addJSON("logs/memory_logs.json", sanitizeLogEntriesForDiagnostics(logBuf.GetAll())); err != nil {
 			return "", fmt.Errorf("写入内存日志失败: %w", err)
 		}
 		for _, logFile := range logBuf.ListLogFiles() {

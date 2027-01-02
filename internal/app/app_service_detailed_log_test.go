@@ -238,6 +238,8 @@ func TestAppService_DetailedLogs_SwitchAccount(t *testing.T) {
 }`
 	_ = os.WriteFile(filepath.Join(steamDir, "config", "loginusers.vdf"), []byte(loginVDF), 0644)
 
+	restoreCS2 := steam.SetCS2RunningCheckerForTesting(func() (bool, error) { return false, nil })
+	defer restoreCS2()
 	restoreReg := steam.SetRegistrySetterForTesting(func(accountName string) error { return nil })
 	defer restoreReg()
 	restoreShutdown := steam.SetSteamShutdownerForTesting(func(p string) error { return nil })

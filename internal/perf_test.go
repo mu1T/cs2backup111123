@@ -136,7 +136,7 @@ func BenchmarkVDFKeyValuesParsing(b *testing.B) {
 
 // BenchmarkBufferPoolFileCopy tests streaming file copy reusing 64KB sync.Pool buffers.
 func BenchmarkBufferPoolFileCopy(b *testing.B) {
-	tempDir := b.TempDir()
+	tempDir := testutil.TempDir(b)
 	srcPath := filepath.Join(tempDir, "src_bench.bin")
 	dstPath := filepath.Join(tempDir, "dst_bench.bin")
 
@@ -178,7 +178,7 @@ func BenchmarkDiffEngineLineComparison(b *testing.B) {
 
 // BenchmarkSnapshotSHA256Calculation tests streaming SHA-256 hash computation.
 func BenchmarkSnapshotSHA256Calculation(b *testing.B) {
-	tempDir := b.TempDir()
+	tempDir := testutil.TempDir(b)
 	filePath := filepath.Join(tempDir, "test_sha.dat")
 	data := make([]byte, 128*1024) // 128KB
 	for i := range data {
@@ -205,7 +205,7 @@ func BenchmarkSnapshotSHA256Calculation(b *testing.B) {
 
 // BenchmarkLaunchOptionsParsingAndEscaping tests launch option sanitization, escaping, and parsing.
 func BenchmarkLaunchOptionsParsingAndEscaping(b *testing.B) {
-	tempDir := b.TempDir()
+	tempDir := testutil.TempDir(b)
 	steamDir := filepath.Join(tempDir, "Steam")
 	accID := "12345"
 	userCfgDir := filepath.Join(steamDir, "userdata", accID, "config")
@@ -257,7 +257,7 @@ func BenchmarkLaunchOptionsParsingAndEscaping(b *testing.B) {
 
 // BenchmarkVideoSettingsParsingAndSerialization tests loading and saving cs2_video.txt.
 func BenchmarkVideoSettingsParsingAndSerialization(b *testing.B) {
-	tempDir := b.TempDir()
+	tempDir := testutil.TempDir(b)
 	videoPath := filepath.Join(tempDir, "cs2_video.txt")
 	if err := os.WriteFile(videoPath, []byte(sampleBenchmarkVideoCfg), 0644); err != nil {
 		b.Fatalf("failed to write test video config: %v", err)

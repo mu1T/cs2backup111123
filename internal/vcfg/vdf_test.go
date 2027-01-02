@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"cs2backup/internal/testutil"
 )
 
 func TestStripVersionSuffix(t *testing.T) {
@@ -127,7 +129,7 @@ func TestParseVCFG_VersionZeroBeatsUnversioned(t *testing.T) {
 }
 
 func TestParseVCFGFile_MissingReturnsNotExist(t *testing.T) {
-	tmp := t.TempDir()
+	tmp := testutil.TempDir(t)
 	_, err := ParseVCFGFile(filepath.Join(tmp, "missing.vcfg"))
 	if !os.IsNotExist(err) {
 		t.Fatalf("expected os.IsNotExist, got %v", err)

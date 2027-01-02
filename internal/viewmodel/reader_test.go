@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"cs2backup/internal/testutil"
 )
 
 func TestParseVCFGConvars(t *testing.T) {
@@ -143,7 +145,7 @@ func writeTestFile(t *testing.T, path, content string) {
 }
 
 func TestLoadEffectiveMissingAllFilesFallsBackToDefault(t *testing.T) {
-	tmp := t.TempDir()
+	tmp := testutil.TempDir(t)
 	res, err := LoadEffective(tmp, tmp, "123456")
 	if err != nil {
 		t.Fatalf("LoadEffective returned unexpected error: %v", err)
@@ -165,8 +167,8 @@ func TestLoadEffectiveMissingAllFilesFallsBackToDefault(t *testing.T) {
 }
 
 func TestLoadEffectiveFourLayerPrecedence(t *testing.T) {
-	steamDir := t.TempDir()
-	cs2Dir := t.TempDir()
+	steamDir := testutil.TempDir(t)
+	cs2Dir := testutil.TempDir(t)
 	accountID := "987654321"
 	localCfgDir := filepath.Join(steamDir, "userdata", accountID, "730", "local", "cfg")
 
@@ -233,7 +235,7 @@ viewmodel_offset_x "2.0"
 }
 
 func TestLoadEffectiveMachineOnlyAndPresetPosExpansion(t *testing.T) {
-	steamDir := t.TempDir()
+	steamDir := testutil.TempDir(t)
 	accountID := "555"
 	localCfgDir := filepath.Join(steamDir, "userdata", accountID, "730", "local", "cfg")
 
@@ -273,8 +275,8 @@ func TestLoadEffectiveMachineOnlyAndPresetPosExpansion(t *testing.T) {
 }
 
 func TestLoadEffectiveAutoexecPresetPosOverridesUserConvarsAndAcceptsDirectCFGDir(t *testing.T) {
-	steamDir := t.TempDir()
-	cfgDir := filepath.Join(t.TempDir(), "game", "csgo", "cfg")
+	steamDir := testutil.TempDir(t)
+	cfgDir := filepath.Join(testutil.TempDir(t), "game", "csgo", "cfg")
 	accountID := "777"
 	localCfgDir := filepath.Join(steamDir, "userdata", accountID, "730", "local", "cfg")
 

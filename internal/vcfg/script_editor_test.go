@@ -7,10 +7,12 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"cs2backup/internal/testutil"
 )
 
 func TestCompileAndRoundTripAllSixScriptKinds(t *testing.T) {
-	cfgDir := filepath.Join(t.TempDir(), "cfg")
+	cfgDir := filepath.Join(testutil.TempDir(t), "cfg")
 	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
 		t.Fatalf("mkdir cfg: %v", err)
 	}
@@ -228,7 +230,7 @@ func TestScriptValidationCyclesReservedAndValveCompliance(t *testing.T) {
 }
 
 func TestDualBlockOrderingAtomicBindRenameDeleteAndClear(t *testing.T) {
-	cfgDir := filepath.Join(t.TempDir(), "cfg")
+	cfgDir := filepath.Join(testutil.TempDir(t), "cfg")
 	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
 		t.Fatalf("mkdir cfg: %v", err)
 	}
@@ -374,7 +376,7 @@ func TestScriptFallbackInferenceAndMalformedBlockRefusal(t *testing.T) {
 	}
 
 	// 3. Included exec sub-CFG & launch +exec handwritten alias conflicts detected
-	cfgDir := filepath.Join(t.TempDir(), "cfg")
+	cfgDir := filepath.Join(testutil.TempDir(t), "cfg")
 	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
 		t.Fatalf("mkdir cfg: %v", err)
 	}

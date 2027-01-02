@@ -409,9 +409,9 @@ func (s *Service) RenameConfigFile(accountID, oldRelPath, newName string) (strin
 	if err != nil {
 		return "", err
 	}
-	fi, err := os.Stat(oldTarget)
+	fi, err := atomicfile.LstatNoSymlink(oldTarget)
 	if err != nil {
-		return "", fmt.Errorf("找不到原配置文件 %s: %w", oldRelPath, err)
+		return "", fmt.Errorf("检查原配置文件 %s 失败: %w", oldRelPath, err)
 	}
 	if fi.IsDir() {
 		return "", fmt.Errorf("不能重命名目录: %s", oldRelPath)

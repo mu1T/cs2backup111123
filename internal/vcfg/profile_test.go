@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"cs2backup/internal/testutil"
 )
 
 func writeFixture(t *testing.T, path, content string) {
@@ -17,8 +19,8 @@ func writeFixture(t *testing.T, path, content string) {
 }
 
 func TestResolveProfile_FourLayerPrecedenceAndAttribution(t *testing.T) {
-	steamDir := t.TempDir()
-	cs2Dir := t.TempDir()
+	steamDir := testutil.TempDir(t)
+	cs2Dir := testutil.TempDir(t)
 	accountID := "123456789"
 	localCFG := filepath.Join(steamDir, "userdata", accountID, "730", "local", "cfg")
 	gameCFG := filepath.Join(cs2Dir, "game", "csgo", "cfg")
@@ -186,8 +188,8 @@ bind "c" "+jt"
 }
 
 func TestResolveProfile_UnbindAllClearsPreviousBindings(t *testing.T) {
-	localCFG := t.TempDir()
-	gameCFG := t.TempDir()
+	localCFG := testutil.TempDir(t)
+	gameCFG := testutil.TempDir(t)
 
 	writeFixture(t, filepath.Join(localCFG, "cs2_user_keys_0_slot0.vcfg"), `"config"
 {
@@ -227,7 +229,7 @@ bind "w" "+forward"
 }
 
 func TestResolveSnapshotProfile_IgnoresGameCFG(t *testing.T) {
-	snapshotDir := t.TempDir()
+	snapshotDir := testutil.TempDir(t)
 	writeFixture(t, filepath.Join(snapshotDir, "local", "cfg", "cs2_user_convars_0_slot0.vcfg"), `"config"
 {
 	"convars"
@@ -261,7 +263,7 @@ func TestResolveSnapshotProfile_IgnoresGameCFG(t *testing.T) {
 }
 
 func TestResolveProfile_RecursiveExecDepthLimitCycleAndContainment(t *testing.T) {
-	outerDir := t.TempDir()
+	outerDir := testutil.TempDir(t)
 	gameCFG := filepath.Join(outerDir, "game", "csgo", "cfg")
 
 	// Secret file outside Game CFG that MUST NOT be readable via exec traversal
@@ -343,7 +345,7 @@ exec sub/level4.cfg
 }
 
 func TestResolveProfile_ExecCycleDetection(t *testing.T) {
-	gameCFG := t.TempDir()
+	gameCFG := testutil.TempDir(t)
 	writeFixture(t, filepath.Join(gameCFG, "autoexec.cfg"), `sensitivity 1.5
 exec a.cfg
 `)
@@ -382,8 +384,8 @@ exec autoexec.cfg
 }
 
 func TestResolveProfile_StrictlyReadOnly(t *testing.T) {
-	localCFG := t.TempDir()
-	gameCFG := t.TempDir()
+	localCFG := testutil.TempDir(t)
+	gameCFG := testutil.TempDir(t)
 
 	vcfgPath := filepath.Join(localCFG, UserConvarsFileName)
 	cfgPath := filepath.Join(gameCFG, AutoexecFileName)
